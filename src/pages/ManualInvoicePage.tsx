@@ -1,15 +1,31 @@
-import { ArrowLeft, Building2, Landmark, MapPin, ReceiptText, Send } from "lucide-react";
+import {
+  ArrowLeft,
+  BadgeDollarSign,
+  Building2,
+  CalendarClock,
+  CircleCheckBig,
+  Landmark,
+  MapPin,
+  MessageSquareText,
+  ReceiptText,
+  Search,
+  Send,
+} from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { useAuth } from "../hooks/useAuth";
+import { createClientUuid } from "../lib/clientUuid";
+import { trpc } from "../providers/trpc";
 import type { InvoicePreviewRecord } from "./InvoiceRecordsPage";
 
 type InvoiceMethod = "bank_flow" | "order";
+type BankFlowLookupMethod = "account_name" | "reference_no";
 
 const fieldClassName = "h-10 border-sky-100 bg-white focus-visible:border-sky-400 focus-visible:ring-sky-100";
-let nextPreviewRecordId = 9;
+let nextPreviewRecordId = 10;
 
 function RequiredMark() {
   return <span className="text-rose-500" aria-hidden="true">*</span>;
@@ -27,17 +43,23 @@ function formatLocalDateTime(date: Date) {
 function FormField({
   id,
   label,
+  required = true,
   children,
 }: {
   id: string;
   label: string;
+  required?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="space-y-2">
       <Label htmlFor={id} className="text-slate-700">
         {label}
-        <RequiredMark />
+        {required ? (
+          <RequiredMark />
+        ) : (
+          <span className="ml-1.5 text-xs font-normal text-slate-400">选填</span>
+        )}
       </Label>
       {children}
     </div>
@@ -46,11 +68,20 @@ function FormField({
 
 export default function ManualInvoicePage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [method, setMethod] = useState<InvoiceMethod>("bank_flow");
+  const [bankFlowLookupMethod, setBankFlowLookupMethod] = useState<BankFlowLookupMethod>("account_name");
+  const [submitError, setSubmitError] = useState("");
+  const [queuedRequestId, setQueuedRequestId] = useState<number | null>(null);
+  const [idempotencyKey] = useState(createClientUuid);
+  const createInvoice = trpc.invoice.create.useMutation();
+  const applicantName = user?.name || user?.username || "";
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSubmitError("");
     const formData = new FormData(event.currentTarget);
+    const amountInput = String(formData.get("amount") || "").trim();
     const orderNos = method === "order"
       ? Array.from(new Set(
         String(formData.get("orderNos") || "")
@@ -72,16 +103,55 @@ export default function ManualInvoicePage() {
         return;
       }
     }
+    if (method === "bank_flow") {
+      try {
+        const created = await createInvoice.mutateAsync({
+          idempotencyKey,
+          lookupMethod: bankFlowLookupMethod === "account_name"
+            ? "account_name_date"
+            : "bank_reference",
+          arrivalDate: bankFlowLookupMethod === "account_name"
+            ? String(formData.get("arrivalDate") || "")
+            : undefined,
+          accountName: bankFlowLookupMethod === "account_name"
+            ? String(formData.get("accountName") || "")
+            : undefined,
+          bankName: bankFlowLookupMethod === "reference_no"
+            ? String(formData.get("bank") || "")
+            : undefined,
+          referenceNo: bankFlowLookupMethod === "reference_no"
+            ? String(formData.get("referenceNo") || "")
+            : undefined,
+          amountMode: amountInput ? "specified" : "full_available",
+          requestedAmount: amountInput ? Number(amountInput) : undefined,
+          title: String(formData.get("title") || ""),
+          taxNo: String(formData.get("taxNo") || ""),
+          applicantPhone: String(formData.get("applicantPhone") || ""),
+          applicantEmail: String(formData.get("applicantEmail") || ""),
+          mailingAddress: String(formData.get("mailingAddress") || ""),
+          remarks: String(formData.get("remarks") || ""),
+        });
+        if (created.status !== "queued") {
+          setSubmitError("申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
+          return;
+        }
+        setQueuedRequestId(created.id);
+      } catch (error) {
+        setSubmitError(error instanceof Error ? error.message : "提交开票申请失败");
+      }
+      return;
+    }
+
     const submittedAt = new Date();
     const submittedRecord: InvoicePreviewRecord = {
       id: nextPreviewRecordId++,
       requestTime: formatLocalDateTime(submittedAt),
       source: "人工开票",
-      method: method === "bank_flow" ? "流水开票" : "订单开票",
-      bank: method === "bank_flow" ? String(formData.get("bank") || "-") : "-",
-      referenceNo: method === "bank_flow" ? String(formData.get("referenceNo") || "-") : "-",
-      orderNo: method === "order" ? orderNos.join("\n") : "-",
-      amount: 0,
+      method: "订单开票",
+      bank: "-",
+      referenceNo: "-",
+      orderNo: orderNos.join("\n"),
+      amount: Number(formData.get("amount") || 0),
       title: String(formData.get("title") || "-"),
       taxNo: String(formData.get("taxNo") || "-"),
       status: "queued",
@@ -134,7 +204,7 @@ export default function ManualInvoicePage() {
                 </span>
                 <span>
                   <span className="block text-sm font-semibold text-slate-800">流水开票</span>
-                  <span className="mt-1 block text-xs text-slate-500">按银行和流水号查找到款记录</span>
+                  <span className="mt-1 block text-xs text-slate-500">通过到账户名或流水号申请开票</span>
                 </span>
               </button>
               <button
@@ -161,24 +231,86 @@ export default function ManualInvoicePage() {
           <div className="grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-2">
             {method === "bank_flow" ? (
               <>
-                <FormField id="bank" label="银行">
-                  <select
-                    id="bank"
-                    name="bank"
-                    required
-                    defaultValue=""
-                    className={`${fieldClassName} w-full rounded-md border px-3 text-sm text-slate-700 outline-none transition-shadow focus:border-sky-400 focus:ring-4 focus:ring-sky-100`}
-                  >
-                    <option value="" disabled>请选择银行</option>
-                    <option>中国工商银行</option>
-                    <option>中国建设银行</option>
-                    <option>招商银行</option>
-                    <option>广发银行</option>
-                  </select>
-                </FormField>
-                <FormField id="referenceNo" label="流水号">
-                  <Input id="referenceNo" name="referenceNo" required maxLength={100} placeholder="请输入银行流水号" className={fieldClassName} />
-                </FormField>
+                <fieldset className="sm:col-span-2">
+                  <legend className="mb-3 text-sm font-medium text-slate-700">
+                    到账记录查找方式 <RequiredMark />
+                  </legend>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                        bankFlowLookupMethod === "account_name"
+                          ? "border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40"
+                      }`}
+                      onClick={() => setBankFlowLookupMethod("account_name")}
+                      aria-pressed={bankFlowLookupMethod === "account_name"}
+                    >
+                      <Search className="size-4" aria-hidden="true" />
+                      通过到账户名查找
+                    </button>
+                    <button
+                      type="button"
+                      className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                        bankFlowLookupMethod === "reference_no"
+                          ? "border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40"
+                      }`}
+                      onClick={() => setBankFlowLookupMethod("reference_no")}
+                      aria-pressed={bankFlowLookupMethod === "reference_no"}
+                    >
+                      <Search className="size-4" aria-hidden="true" />
+                      通过流水号查找
+                    </button>
+                  </div>
+                </fieldset>
+
+                {bankFlowLookupMethod === "account_name" ? (
+                  <>
+                    <FormField id="arrivalDate" label="到账日期">
+                      <div className="relative">
+                        <CalendarClock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                        <Input
+                          id="arrivalDate"
+                          name="arrivalDate"
+                          type="date"
+                          required
+                          className={`${fieldClassName} pl-9`}
+                        />
+                      </div>
+                    </FormField>
+                    <FormField id="accountName" label="到账户名">
+                      <Input
+                        id="accountName"
+                        name="accountName"
+                        required
+                        maxLength={200}
+                        placeholder="请输入银行流水中的对方户名"
+                        className={fieldClassName}
+                      />
+                    </FormField>
+                  </>
+                ) : (
+                  <>
+                    <FormField id="bank" label="银行">
+                      <select
+                        id="bank"
+                        name="bank"
+                        required
+                        defaultValue=""
+                        className={`${fieldClassName} w-full rounded-md border px-3 text-sm text-slate-700 outline-none transition-shadow focus:border-sky-400 focus:ring-4 focus:ring-sky-100`}
+                      >
+                        <option value="" disabled>请选择银行</option>
+                        <option>工商银行</option>
+                        <option>广发银行</option>
+                        <option>中国银行</option>
+                      </select>
+                    </FormField>
+                    <FormField id="referenceNo" label="流水号">
+                      <Input id="referenceNo" name="referenceNo" required maxLength={100} placeholder="请输入银行流水号" className={fieldClassName} />
+                    </FormField>
+                  </>
+                )}
               </>
             ) : (
               <div className="sm:col-span-2">
@@ -212,23 +344,53 @@ export default function ManualInvoicePage() {
             <FormField id="taxNo" label="统一社会信用代码">
               <Input id="taxNo" name="taxNo" required minLength={18} maxLength={18} pattern="[0-9A-Za-z]{18}" placeholder="请输入18位统一社会信用代码" className={`${fieldClassName} uppercase`} />
             </FormField>
+            <FormField id="amount" label="申请开票金额" required={method === "order"}>
+              <div className="relative">
+                <BadgeDollarSign className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                <Input
+                  id="amount"
+                  name="amount"
+                  type="number"
+                  required={method === "order"}
+                  min="0.01"
+                  step="0.01"
+                  inputMode="decimal"
+                  placeholder={method === "bank_flow"
+                    ? "选填，不填则按到账剩余可开票金额全额开票"
+                    : "请输入申请开票金额"}
+                  className={`${fieldClassName} pl-9`}
+                />
+              </div>
+              {method === "bank_flow" ? (
+                <p className="text-xs leading-5 text-slate-400">
+                  不填写时，系统将在匹配或确认流水时按该流水当前剩余可开票金额全额预占。
+                </p>
+              ) : null}
+            </FormField>
             <FormField id="applicantName" label="申请人姓名">
-              <Input id="applicantName" name="applicantName" required maxLength={100} placeholder="请输入申请人姓名" className={fieldClassName} />
+              <Input
+                id="applicantName"
+                name="applicantName"
+                required
+                readOnly
+                aria-readonly="true"
+                value={applicantName}
+                className="h-10 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-500 focus-visible:border-slate-200 focus-visible:ring-0"
+              />
             </FormField>
             <FormField id="applicantPhone" label="申请人手机号">
               <Input id="applicantPhone" name="applicantPhone" type="tel" required inputMode="numeric" pattern="1[3-9][0-9]{9}" maxLength={11} placeholder="请输入11位手机号" className={fieldClassName} />
             </FormField>
-            <FormField id="applicantEmail" label="申请人邮箱">
-              <Input id="applicantEmail" name="applicantEmail" type="email" required maxLength={255} placeholder="name@example.com" className={fieldClassName} />
+            <FormField id="applicantEmail" label="申请人邮箱" required={false}>
+              <Input id="applicantEmail" name="applicantEmail" type="email" maxLength={255} placeholder="name@example.com" className={fieldClassName} />
             </FormField>
             <div className="sm:col-span-2">
-              <FormField id="mailingAddress" label="邮寄地址">
+              <FormField id="mailingAddress" label="邮寄地址" required={false}>
                 <div className="relative">
                   <MapPin className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400" aria-hidden="true" />
                   <textarea
                     id="mailingAddress"
                     name="mailingAddress"
-                    required
                     rows={3}
                     maxLength={500}
                     placeholder="请输入省、市、区及详细街道门牌信息"
@@ -237,19 +399,73 @@ export default function ManualInvoicePage() {
                 </div>
               </FormField>
             </div>
+            <div className="sm:col-span-2">
+              <FormField id="remarks" label="备注" required={false}>
+                <div className="relative">
+                  <MessageSquareText className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400" aria-hidden="true" />
+                  <textarea
+                    id="remarks"
+                    name="remarks"
+                    rows={3}
+                    maxLength={1000}
+                    placeholder="请输入需要补充说明的信息"
+                    className="w-full resize-y rounded-md border border-sky-100 bg-white py-2.5 pl-9 pr-3 text-sm leading-6 text-slate-700 shadow-xs outline-none transition-[color,box-shadow] placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                  />
+                </div>
+              </FormField>
+            </div>
           </div>
         </div>
+
+        {submitError ? (
+          <div className="border-t border-rose-100 bg-rose-50 px-5 py-3 text-sm text-rose-700 sm:px-7">
+            {submitError}
+          </div>
+        ) : null}
 
         <div className="flex items-center justify-end gap-3 border-t border-sky-100 bg-sky-50/40 px-5 py-4 sm:px-7">
           <Button type="button" variant="outline" className="h-10 min-w-24 border-slate-200 bg-white" onClick={() => navigate("/invoices")}>
             取消
           </Button>
-          <Button type="submit" className="h-10 min-w-24 bg-sky-600 text-white hover:bg-sky-700">
+          <Button
+            type="submit"
+            disabled={createInvoice.isPending || queuedRequestId !== null}
+            className="h-10 min-w-24 bg-sky-600 text-white hover:bg-sky-700"
+          >
             <Send className="size-4" aria-hidden="true" />
-            提交
+            {createInvoice.isPending ? "提交中..." : "提交"}
           </Button>
         </div>
       </form>
+
+      {queuedRequestId !== null ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[1px]"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="invoice-submit-success-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-emerald-100 bg-white p-6 text-center shadow-2xl">
+            <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+              <CircleCheckBig className="size-6" aria-hidden="true" />
+            </span>
+            <h2 id="invoice-submit-success-title" className="mt-4 text-lg font-semibold text-slate-900">
+              提交成功
+            </h2>
+            <Button
+              type="button"
+              autoFocus
+              className="mt-6 h-10 w-full bg-sky-600 text-white hover:bg-sky-700"
+              onClick={() => {
+                setQueuedRequestId(null);
+                navigate("/invoices", { replace: true });
+              }}
+            >
+              确定
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

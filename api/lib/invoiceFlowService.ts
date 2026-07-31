@@ -1,0 +1,1615 @@
+import { randomUUID } from "node:crypto";
+import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { createMysqlConnection } from "../queries/connection";
+import {
+  calculateInvoiceAllocationSummary,
+  formatCents,
+  resolveInvoiceRequestCents,
+  toCents,
+  type InvoiceAmountMode,
+  type InvoiceAllocationRow,
+} from "./invoiceAmounts";
+import { shouldWaitForRecognition } from "./invoiceMatchDecision";
+
+export type InvoiceRequestStatus =
+  | "queued"
+  | "matching"
+  | "waiting_recognition"
+  | "pending_confirmation"
+  | "pending_review"
+  | "invoicing"
+  | "invoice_success"
+  | "match_failed"
+  | "cancelled";
+
+type LookupMethod = "account_name_date" | "bank_reference";
+
+type InvoiceRequestRow = RowDataPacket & {
+  id: number;
+  requestNo: string;
+  idempotencyKey: string;
+  lookupMethod: LookupMethod;
+  arrivalDate: string | null;
+  accountName: string | null;
+  bankName: string | null;
+  referenceNo: string | null;
+  amountMode: InvoiceAmountMode;
+  requestedAmount: string;
+  invoiceAmount: string;
+  title: string;
+  taxNo: string;
+  applicantId: number;
+  applicantName: string;
+  applicantPhone: string;
+  applicantEmail: string | null;
+  mailingAddress: string | null;
+  remarks: string | null;
+  selectedBankFlowId: number | null;
+  status: InvoiceRequestStatus;
+  failureCode: string | null;
+  failureMessage: string | null;
+  submittedAt: string;
+  matchedAt: string | null;
+  invoicedAt: string | null;
+};
+
+type CandidateQueryRow = RowDataPacket & {
+  bankFlowId: number;
+  bankName: string;
+  referenceNo: string;
+  transactionTime: string;
+  counterpartyName: string | null;
+  recognitionStatus: "unrecognized" | "partial_matched" | "recognized" | "large_variance";
+  flowAmount: string;
+  pendingAmount: string;
+  invoicedAmount: string;
+};
+
+type CandidateEvaluationRow = Pick<
+  CandidateQueryRow,
+  "recognitionStatus" | "flowAmount" | "pendingAmount" | "invoicedAmount"
+>;
+
+type StoredCandidateRow = RowDataPacket & {
+  id: number;
+  requestId: number;
+  bankFlowId: number;
+  rankOrder: number;
+  bankName: string;
+  referenceNo: string;
+  transactionTime: string;
+  counterpartyName: string | null;
+  flowAmount: string;
+  pendingAmount: string;
+  invoicedAmount: string;
+  availableAmount: string;
+  isEligible: number;
+  exclusionCode: string | null;
+  exclusionMessage: string | null;
+  isSelected: number;
+};
+
+type AllocationDbRow = RowDataPacket & {
+  id: number;
+  requestId: number;
+  bankFlowId: number;
+  status: InvoiceAllocationRow["status"];
+  reservedAmount: string;
+  invoicedAmount: string;
+};
+
+type FlowDbRow = RowDataPacket & {
+  id: number;
+  bankName: string;
+  referenceNo: string;
+  transactionTime: string;
+  counterpartyName: string | null;
+  income: string;
+  recognitionStatus: CandidateQueryRow["recognitionStatus"];
+};
+
+type MatchTaskDbRow = RowDataPacket & {
+  id: number;
+  status: "queued" | "running" | "retry_wait" | "succeeded" | "failed";
+};
+
+export type CreateInvoiceRequestInput = {
+  idempotencyKey: string;
+  lookupMethod: LookupMethod;
+  arrivalDate?: string;
+  accountName?: string;
+  bankName?: string;
+  referenceNo?: string;
+  amountMode: InvoiceAmountMode;
+  requestedAmount?: number;
+  title: string;
+  taxNo: string;
+  applicantId: number;
+  applicantName: string;
+  applicantPhone: string;
+  applicantEmail?: string;
+  mailingAddress?: string;
+  remarks?: string;
+};
+
+export class InvoiceFlowConflictError extends Error {
+  constructor(
+    public readonly code:
+      | "REQUEST_STATE_CHANGED"
+      | "FLOW_NOT_RECOGNIZED"
+      | "FLOW_AMOUNT_INSUFFICIENT"
+      | "CANDIDATE_NOT_AVAILABLE",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function cleanOptional(value: string | null | undefined) {
+  const cleaned = String(value ?? "").trim();
+  return cleaned || null;
+}
+
+function formatRequestNo(now = new Date()) {
+  const datePart = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("");
+  return `INV-${datePart}-${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
+}
+
+function addDays(date: string, days: number) {
+  const [year, month, day] = date.split("-").map(Number);
+  const value = new Date(Date.UTC(year, month - 1, day + days));
+  return [
+    value.getUTCFullYear(),
+    String(value.getUTCMonth() + 1).padStart(2, "0"),
+    String(value.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+function publicRequest(row: InvoiceRequestRow & Partial<{
+  selectedBankName: string | null;
+  selectedReferenceNo: string | null;
+  selectedTransactionTime: string | null;
+  selectedCounterpartyName: string | null;
+  flowAmount: string | null;
+  pendingAmount: string | null;
+  invoicedFlowAmount: string | null;
+  availableAmount: string | null;
+}>) {
+  return {
+    id: Number(row.id),
+    requestNo: row.requestNo,
+    lookupMethod: row.lookupMethod,
+    arrivalDate: row.arrivalDate,
+    accountName: row.accountName,
+    bankName: row.selectedBankName || row.bankName,
+    referenceNo: row.selectedReferenceNo || row.referenceNo,
+    amountMode: row.amountMode,
+    requestedAmount: Number(row.requestedAmount || 0),
+    invoiceAmount: Number(row.invoiceAmount || 0),
+    title: row.title,
+    taxNo: row.taxNo,
+    applicantId: Number(row.applicantId),
+    applicantName: row.applicantName,
+    applicantPhone: row.applicantPhone,
+    applicantEmail: row.applicantEmail,
+    mailingAddress: row.mailingAddress,
+    remarks: row.remarks,
+    selectedBankFlowId: row.selectedBankFlowId ? Number(row.selectedBankFlowId) : null,
+    selectedTransactionTime: row.selectedTransactionTime || null,
+    selectedCounterpartyName: row.selectedCounterpartyName || null,
+    flowAmount: Number(row.flowAmount || 0),
+    pendingAmount: Number(row.pendingAmount || 0),
+    invoicedFlowAmount: Number(row.invoicedFlowAmount || 0),
+    availableAmount: Number(row.availableAmount || 0),
+    status: row.status,
+    failureCode: row.failureCode,
+    failureMessage: row.failureMessage,
+    submittedAt: row.submittedAt,
+    matchedAt: row.matchedAt,
+    invoicedAt: row.invoicedAt,
+  };
+}
+
+async function selectRequestById(connection: Awaited<ReturnType<typeof createMysqlConnection>>, id: number) {
+  const [rows] = await connection.query<InvoiceRequestRow[]>(
+    `SELECT
+       id,
+       request_no AS requestNo,
+       idempotency_key AS idempotencyKey,
+       lookup_method AS lookupMethod,
+       arrival_date AS arrivalDate,
+       account_name AS accountName,
+       bank_name AS bankName,
+       reference_no AS referenceNo,
+       amount_mode AS amountMode,
+       requested_amount AS requestedAmount,
+       invoice_amount AS invoiceAmount,
+       title,
+       tax_no AS taxNo,
+       applicant_id AS applicantId,
+       applicant_name AS applicantName,
+       applicant_phone AS applicantPhone,
+       applicant_email AS applicantEmail,
+       mailing_address AS mailingAddress,
+       remarks,
+       selected_bank_flow_id AS selectedBankFlowId,
+       status,
+       failure_code AS failureCode,
+       failure_message AS failureMessage,
+       submitted_at AS submittedAt,
+       matched_at AS matchedAt,
+       invoiced_at AS invoicedAt
+     FROM invoice_requests
+     WHERE id = ?
+     LIMIT 1`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+async function selectRequestByIdForUpdate(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  id: number,
+) {
+  const [rows] = await connection.query<InvoiceRequestRow[]>(
+    `SELECT
+       id,
+       request_no AS requestNo,
+       idempotency_key AS idempotencyKey,
+       lookup_method AS lookupMethod,
+       arrival_date AS arrivalDate,
+       account_name AS accountName,
+       bank_name AS bankName,
+       reference_no AS referenceNo,
+       amount_mode AS amountMode,
+       requested_amount AS requestedAmount,
+       invoice_amount AS invoiceAmount,
+       title,
+       tax_no AS taxNo,
+       applicant_id AS applicantId,
+       applicant_name AS applicantName,
+       applicant_phone AS applicantPhone,
+       applicant_email AS applicantEmail,
+       mailing_address AS mailingAddress,
+       remarks,
+       selected_bank_flow_id AS selectedBankFlowId,
+       status,
+       failure_code AS failureCode,
+       failure_message AS failureMessage,
+       submitted_at AS submittedAt,
+       matched_at AS matchedAt,
+       invoiced_at AS invoicedAt
+     FROM invoice_requests
+     WHERE id = ?
+     LIMIT 1
+     FOR UPDATE`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+async function selectRequestByIdempotencyKey(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  idempotencyKey: string,
+) {
+  const [rows] = await connection.query<Array<RowDataPacket & { id: number }>>(
+    `SELECT id
+     FROM invoice_requests
+     WHERE idempotency_key = ?
+     LIMIT 1`,
+    [idempotencyKey],
+  );
+  return rows[0] ? selectRequestById(connection, Number(rows[0].id)) : null;
+}
+
+async function addStatusEvent(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  requestId: number,
+  fromStatus: string | null,
+  toStatus: string,
+  actorId: number | null,
+  reason: string | null,
+) {
+  await connection.execute(
+    `INSERT INTO invoice_status_events
+       (request_id, from_status, to_status, actor_id, reason)
+     VALUES (?, ?, ?, ?, ?)`,
+    [requestId, fromStatus, toStatus, actorId, reason],
+  );
+}
+
+export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
+  const connection = await createMysqlConnection();
+  const requestedAmount = input.amountMode === "full_available"
+    ? "0.00"
+    : formatCents(toCents(input.requestedAmount));
+  const requestNo = formatRequestNo();
+
+  try {
+    await connection.beginTransaction();
+    const [existingRows] = await connection.query<InvoiceRequestRow[]>(
+      `SELECT
+         id,
+         request_no AS requestNo,
+         idempotency_key AS idempotencyKey,
+         lookup_method AS lookupMethod,
+         arrival_date AS arrivalDate,
+         account_name AS accountName,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         amount_mode AS amountMode,
+         requested_amount AS requestedAmount,
+         invoice_amount AS invoiceAmount,
+         title,
+         tax_no AS taxNo,
+         applicant_id AS applicantId,
+         applicant_name AS applicantName,
+         applicant_phone AS applicantPhone,
+         applicant_email AS applicantEmail,
+         mailing_address AS mailingAddress,
+         remarks,
+         selected_bank_flow_id AS selectedBankFlowId,
+         status,
+         failure_code AS failureCode,
+         failure_message AS failureMessage,
+         submitted_at AS submittedAt,
+         matched_at AS matchedAt,
+         invoiced_at AS invoicedAt
+       FROM invoice_requests
+       WHERE idempotency_key = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [input.idempotencyKey],
+    );
+    if (existingRows[0]) {
+      await connection.commit();
+      return publicRequest(existingRows[0]);
+    }
+
+    const [insertResult] = await connection.execute<ResultSetHeader>(
+      `INSERT INTO invoice_requests (
+         request_no,
+         idempotency_key,
+         source,
+         invoice_method,
+         lookup_method,
+         arrival_date,
+         account_name,
+         bank_name,
+         reference_no,
+         amount_mode,
+         requested_amount,
+         title,
+         tax_no,
+         applicant_id,
+         applicant_name,
+         applicant_phone,
+         applicant_email,
+         mailing_address,
+         remarks,
+         status
+       ) VALUES (?, ?, 'manual', 'bank_flow', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
+      [
+        requestNo,
+        input.idempotencyKey,
+        input.lookupMethod,
+        cleanOptional(input.arrivalDate),
+        cleanOptional(input.accountName),
+        cleanOptional(input.bankName),
+        cleanOptional(input.referenceNo),
+        input.amountMode,
+        requestedAmount,
+        input.title.trim(),
+        input.taxNo.trim().toUpperCase(),
+        input.applicantId,
+        input.applicantName.trim(),
+        input.applicantPhone.trim(),
+        cleanOptional(input.applicantEmail),
+        cleanOptional(input.mailingAddress),
+        cleanOptional(input.remarks),
+      ],
+    );
+    const requestId = Number(insertResult.insertId);
+    await connection.execute(
+      `INSERT INTO invoice_match_tasks (request_id, status, available_at)
+       VALUES (?, 'queued', NOW())`,
+      [requestId],
+    );
+    await addStatusEvent(connection, requestId, null, "queued", input.applicantId, "提交流水开票申请");
+    await connection.commit();
+
+    const created = await selectRequestById(connection, requestId);
+    if (!created) throw new Error("开票申请创建后读取失败");
+    return publicRequest(created);
+  } catch (error) {
+    await connection.rollback();
+    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
+      const existing = await selectRequestByIdempotencyKey(connection, input.idempotencyKey);
+      if (existing) return publicRequest(existing);
+    }
+    throw error;
+  } finally {
+    await connection.end();
+  }
+}
+
+export async function listInvoiceRequests() {
+  const connection = await createMysqlConnection();
+  try {
+    const [rows] = await connection.query<Array<InvoiceRequestRow & RowDataPacket & {
+      selectedBankName: string | null;
+      selectedReferenceNo: string | null;
+      selectedTransactionTime: string | null;
+      selectedCounterpartyName: string | null;
+    }>>(
+      `SELECT
+         ir.id,
+         ir.request_no AS requestNo,
+         ir.idempotency_key AS idempotencyKey,
+         ir.lookup_method AS lookupMethod,
+         ir.arrival_date AS arrivalDate,
+         ir.account_name AS accountName,
+         ir.bank_name AS bankName,
+         ir.reference_no AS referenceNo,
+         ir.amount_mode AS amountMode,
+         ir.requested_amount AS requestedAmount,
+         ir.invoice_amount AS invoiceAmount,
+         ir.title,
+         ir.tax_no AS taxNo,
+         ir.applicant_id AS applicantId,
+         ir.applicant_name AS applicantName,
+         ir.applicant_phone AS applicantPhone,
+         ir.applicant_email AS applicantEmail,
+         ir.mailing_address AS mailingAddress,
+         ir.remarks,
+         ir.selected_bank_flow_id AS selectedBankFlowId,
+         ir.status,
+         ir.failure_code AS failureCode,
+         ir.failure_message AS failureMessage,
+         ir.submitted_at AS submittedAt,
+         ir.matched_at AS matchedAt,
+         ir.invoiced_at AS invoicedAt,
+         selected_candidate.bank_name AS selectedBankName,
+         selected_candidate.reference_no AS selectedReferenceNo,
+         selected_candidate.transaction_time AS selectedTransactionTime,
+         selected_candidate.counterparty_name AS selectedCounterpartyName
+       FROM invoice_requests ir
+       LEFT JOIN invoice_flow_candidates selected_candidate
+         ON selected_candidate.request_id = ir.id
+        AND selected_candidate.is_selected = 1
+       ORDER BY ir.id DESC
+       LIMIT 500`,
+    );
+    return rows.map(publicRequest);
+  } finally {
+    await connection.end();
+  }
+}
+
+export async function getInvoiceRequestDetail(requestId: number) {
+  const connection = await createMysqlConnection();
+  try {
+    const [rows] = await connection.query<Array<InvoiceRequestRow & RowDataPacket & {
+      selectedBankName: string | null;
+      selectedReferenceNo: string | null;
+      selectedTransactionTime: string | null;
+      selectedCounterpartyName: string | null;
+      flowAmount: string | null;
+      pendingAmount: string | null;
+      invoicedFlowAmount: string | null;
+      availableAmount: string | null;
+    }>>(
+      `SELECT
+         ir.id,
+         ir.request_no AS requestNo,
+         ir.idempotency_key AS idempotencyKey,
+         ir.lookup_method AS lookupMethod,
+         ir.arrival_date AS arrivalDate,
+         ir.account_name AS accountName,
+         ir.bank_name AS bankName,
+         ir.reference_no AS referenceNo,
+         ir.amount_mode AS amountMode,
+         ir.requested_amount AS requestedAmount,
+         ir.invoice_amount AS invoiceAmount,
+         ir.title,
+         ir.tax_no AS taxNo,
+         ir.applicant_id AS applicantId,
+         ir.applicant_name AS applicantName,
+         ir.applicant_phone AS applicantPhone,
+         ir.applicant_email AS applicantEmail,
+         ir.mailing_address AS mailingAddress,
+         ir.remarks,
+         ir.selected_bank_flow_id AS selectedBankFlowId,
+         ir.status,
+         ir.failure_code AS failureCode,
+         ir.failure_message AS failureMessage,
+         ir.submitted_at AS submittedAt,
+         ir.matched_at AS matchedAt,
+         ir.invoiced_at AS invoicedAt,
+         selected_candidate.bank_name AS selectedBankName,
+         selected_candidate.reference_no AS selectedReferenceNo,
+         selected_candidate.transaction_time AS selectedTransactionTime,
+         selected_candidate.counterparty_name AS selectedCounterpartyName,
+         selected_candidate.flow_amount AS flowAmount,
+         selected_candidate.pending_amount AS pendingAmount,
+         selected_candidate.invoiced_amount AS invoicedFlowAmount,
+         selected_candidate.available_amount AS availableAmount
+       FROM invoice_requests ir
+       LEFT JOIN invoice_flow_candidates selected_candidate
+         ON selected_candidate.request_id = ir.id
+        AND selected_candidate.is_selected = 1
+       WHERE ir.id = ?
+       LIMIT 1`,
+      [requestId],
+    );
+    const row = rows[0];
+    if (!row) return null;
+
+    const [candidateRows] = await connection.query<StoredCandidateRow[]>(
+      `SELECT
+         id,
+         request_id AS requestId,
+         bank_flow_id AS bankFlowId,
+         rank_order AS rankOrder,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         transaction_time AS transactionTime,
+         counterparty_name AS counterpartyName,
+         flow_amount AS flowAmount,
+         pending_amount AS pendingAmount,
+         invoiced_amount AS invoicedAmount,
+         available_amount AS availableAmount,
+         is_eligible AS isEligible,
+         exclusion_code AS exclusionCode,
+         exclusion_message AS exclusionMessage,
+         is_selected AS isSelected
+       FROM invoice_flow_candidates
+       WHERE request_id = ?
+       ORDER BY rank_order, id`,
+      [requestId],
+    );
+
+    return {
+      ...publicRequest(row),
+      candidates: candidateRows.map((candidate) => ({
+        id: Number(candidate.id),
+        bankFlowId: Number(candidate.bankFlowId),
+        bankName: candidate.bankName,
+        referenceNo: candidate.referenceNo,
+        transactionTime: candidate.transactionTime,
+        counterpartyName: candidate.counterpartyName,
+        flowAmount: Number(candidate.flowAmount || 0),
+        pendingAmount: Number(candidate.pendingAmount || 0),
+        invoicedAmount: Number(candidate.invoicedAmount || 0),
+        availableAmount: Number(candidate.availableAmount || 0),
+        isEligible: Boolean(candidate.isEligible),
+        exclusionCode: candidate.exclusionCode,
+        exclusionMessage: candidate.exclusionMessage,
+        isSelected: Boolean(candidate.isSelected),
+      })),
+    };
+  } finally {
+    await connection.end();
+  }
+}
+
+function evaluateCandidate(
+  row: CandidateEvaluationRow,
+  requestedCents: number,
+  amountMode: InvoiceAmountMode,
+) {
+  const flowCents = Math.max(0, toCents(row.flowAmount));
+  const pendingCents = Math.max(0, toCents(row.pendingAmount));
+  const invoicedCents = Math.max(0, toCents(row.invoicedAmount));
+  const availableCents = Math.max(0, flowCents - pendingCents - invoicedCents);
+
+  if (row.recognitionStatus !== "recognized") {
+    return {
+      isEligible: false,
+      availableCents,
+      exclusionCode: "FLOW_NOT_RECOGNIZED",
+      exclusionMessage: "流水尚未完成认账",
+    };
+  }
+  const effectiveRequestCents = resolveInvoiceRequestCents(
+    amountMode,
+    requestedCents,
+    availableCents,
+  );
+  if (effectiveRequestCents <= 0 || effectiveRequestCents > availableCents) {
+    const exclusionCode = invoicedCents >= flowCents
+      ? "FLOW_FULLY_INVOICED"
+      : pendingCents + invoicedCents >= flowCents
+        ? "FLOW_FULLY_RESERVED"
+        : "AVAILABLE_AMOUNT_INSUFFICIENT";
+    const exclusionMessage = exclusionCode === "FLOW_FULLY_INVOICED"
+      ? "流水可开票金额已全部开票"
+      : exclusionCode === "FLOW_FULLY_RESERVED"
+        ? "流水可开票金额已全部进入待审或开票中"
+        : `剩余可开票金额为 ¥${formatCents(availableCents)}，不足本次申请金额`;
+    return { isEligible: false, availableCents, exclusionCode, exclusionMessage };
+  }
+  return {
+    isEligible: true,
+    availableCents,
+    exclusionCode: null,
+    exclusionMessage: null,
+  };
+}
+
+async function loadMatchingFlows(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  request: InvoiceRequestRow,
+) {
+  const usageSql = `
+    COALESCE(SUM(
+      CASE
+        WHEN allocation.status IN ('reserved', 'invoicing') THEN allocation.reserved_amount
+        ELSE 0
+      END
+    ), 0.00) AS pendingAmount,
+    COALESCE(SUM(
+      CASE
+        WHEN allocation.status = 'invoiced' THEN allocation.invoiced_amount
+        ELSE 0
+      END
+    ), 0.00) AS invoicedAmount
+  `;
+  const baseSelect = `
+    SELECT
+      flow.id AS bankFlowId,
+      flow.bank_name AS bankName,
+      flow.reference_no AS referenceNo,
+      flow.transaction_time AS transactionTime,
+      flow.counterparty_name AS counterpartyName,
+      flow.recognition_status AS recognitionStatus,
+      flow.income AS flowAmount,
+      ${usageSql}
+    FROM bank_flows flow
+    LEFT JOIN invoice_flow_allocations allocation
+      ON allocation.bank_flow_id = flow.id
+     AND allocation.status <> 'released'
+  `;
+
+  if (request.lookupMethod === "account_name_date") {
+    if (!request.arrivalDate || !request.accountName) return [];
+    const [rows] = await connection.query<CandidateQueryRow[]>(
+      `${baseSelect}
+       WHERE flow.transaction_time >= ?
+         AND flow.transaction_time < ?
+         AND flow.counterparty_name = ?
+         AND CAST(flow.income AS DECIMAL(18,2)) > 0
+       GROUP BY
+         flow.id,
+         flow.bank_name,
+         flow.reference_no,
+         flow.transaction_time,
+         flow.counterparty_name,
+         flow.recognition_status,
+         flow.income
+       ORDER BY flow.transaction_time, flow.id
+       LIMIT 500`,
+      [
+        `${request.arrivalDate} 00:00:00`,
+        `${addDays(request.arrivalDate, 1)} 00:00:00`,
+        request.accountName,
+      ],
+    );
+    return rows;
+  }
+
+  if (!request.bankName || !request.referenceNo) return [];
+  const [rows] = await connection.query<CandidateQueryRow[]>(
+    `${baseSelect}
+     WHERE flow.reference_no = ?
+       AND flow.bank_name = ?
+       AND CAST(flow.income AS DECIMAL(18,2)) > 0
+     GROUP BY
+       flow.id,
+       flow.bank_name,
+       flow.reference_no,
+       flow.transaction_time,
+       flow.counterparty_name,
+       flow.recognition_status,
+       flow.income
+     ORDER BY flow.transaction_time, flow.id
+     LIMIT 500`,
+    [request.referenceNo, request.bankName],
+  );
+  return rows;
+}
+
+async function replaceCandidates(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  requestId: number,
+  rows: CandidateQueryRow[],
+  requestedCents: number,
+  amountMode: InvoiceAmountMode,
+) {
+  await connection.beginTransaction();
+  try {
+    await connection.execute("DELETE FROM invoice_flow_candidates WHERE request_id = ?", [requestId]);
+    if (rows.length > 0) {
+      const values = rows.flatMap((row, index) => {
+        const rankOrder = index + 1;
+        const evaluated = evaluateCandidate(row, requestedCents, amountMode);
+        return [
+          requestId,
+          row.bankFlowId,
+          rankOrder,
+          row.bankName,
+          row.referenceNo,
+          row.transactionTime,
+          row.counterpartyName,
+          formatCents(toCents(row.flowAmount)),
+          formatCents(toCents(row.pendingAmount)),
+          formatCents(toCents(row.invoicedAmount)),
+          formatCents(evaluated.availableCents),
+          evaluated.isEligible ? 1 : 0,
+          evaluated.exclusionCode,
+          evaluated.exclusionMessage,
+        ];
+      });
+      const placeholders = rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)").join(", ");
+      await connection.execute(
+        `INSERT INTO invoice_flow_candidates (
+           request_id,
+           bank_flow_id,
+           rank_order,
+           bank_name,
+           reference_no,
+           transaction_time,
+           counterparty_name,
+           flow_amount,
+           pending_amount,
+           invoiced_amount,
+           available_amount,
+           is_eligible,
+           exclusion_code,
+           exclusion_message,
+           is_selected
+         ) VALUES ${placeholders}`,
+        values,
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  }
+}
+
+export async function reserveFlowForRequest(
+  requestId: number,
+  bankFlowId: number,
+  actorId: number | null,
+) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const [requestRows] = await connection.query<InvoiceRequestRow[]>(
+      `SELECT
+         id,
+         request_no AS requestNo,
+         idempotency_key AS idempotencyKey,
+         lookup_method AS lookupMethod,
+         arrival_date AS arrivalDate,
+         account_name AS accountName,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         amount_mode AS amountMode,
+         requested_amount AS requestedAmount,
+         invoice_amount AS invoiceAmount,
+         title,
+         tax_no AS taxNo,
+         applicant_id AS applicantId,
+         applicant_name AS applicantName,
+         applicant_phone AS applicantPhone,
+         applicant_email AS applicantEmail,
+         mailing_address AS mailingAddress,
+         remarks,
+         selected_bank_flow_id AS selectedBankFlowId,
+         status,
+         failure_code AS failureCode,
+         failure_message AS failureMessage,
+         submitted_at AS submittedAt,
+         matched_at AS matchedAt,
+         invoiced_at AS invoicedAt
+       FROM invoice_requests
+       WHERE id = ?
+       FOR UPDATE`,
+      [requestId],
+    );
+    const request = requestRows[0];
+    if (!request) throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "开票申请不存在");
+    if (request.status === "pending_review" && Number(request.selectedBankFlowId) === bankFlowId) {
+      await connection.commit();
+      return;
+    }
+    if (request.status !== "matching" && request.status !== "pending_confirmation") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请状态已变化，请刷新后重试");
+    }
+
+    const [candidateRows] = await connection.query<StoredCandidateRow[]>(
+      `SELECT
+         id,
+         request_id AS requestId,
+         bank_flow_id AS bankFlowId,
+         rank_order AS rankOrder,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         transaction_time AS transactionTime,
+         counterparty_name AS counterpartyName,
+         flow_amount AS flowAmount,
+         pending_amount AS pendingAmount,
+         invoiced_amount AS invoicedAmount,
+         available_amount AS availableAmount,
+         is_eligible AS isEligible,
+         exclusion_code AS exclusionCode,
+         exclusion_message AS exclusionMessage,
+         is_selected AS isSelected
+       FROM invoice_flow_candidates
+       WHERE request_id = ?
+         AND bank_flow_id = ?
+         AND is_eligible = 1
+       FOR UPDATE`,
+      [requestId, bankFlowId],
+    );
+    const candidate = candidateRows[0];
+    if (!candidate) {
+      throw new InvoiceFlowConflictError("CANDIDATE_NOT_AVAILABLE", "候选流水已不可用，请重新匹配");
+    }
+
+    const [flowRows] = await connection.query<FlowDbRow[]>(
+      `SELECT
+         id,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         transaction_time AS transactionTime,
+         counterparty_name AS counterpartyName,
+         income,
+         recognition_status AS recognitionStatus
+       FROM bank_flows
+       WHERE id = ?
+       FOR UPDATE`,
+      [bankFlowId],
+    );
+    const flow = flowRows[0];
+    if (!flow || flow.recognitionStatus !== "recognized") {
+      throw new InvoiceFlowConflictError("FLOW_NOT_RECOGNIZED", "流水当前不是已认账状态");
+    }
+
+    const [allocationRows] = await connection.query<AllocationDbRow[]>(
+      `SELECT
+         id,
+         request_id AS requestId,
+         bank_flow_id AS bankFlowId,
+         status,
+         reserved_amount AS reservedAmount,
+         invoiced_amount AS invoicedAmount
+       FROM invoice_flow_allocations
+       WHERE bank_flow_id = ?
+       FOR UPDATE`,
+      [bankFlowId],
+    );
+    const summary = calculateInvoiceAllocationSummary(flow.income, allocationRows);
+    const requestedCents = resolveInvoiceRequestCents(
+      request.amountMode,
+      toCents(request.requestedAmount),
+      summary.availableCents,
+    );
+    if (requestedCents <= 0 || requestedCents > summary.availableCents) {
+      throw new InvoiceFlowConflictError(
+        "FLOW_AMOUNT_INSUFFICIENT",
+        summary.availableCents <= 0
+          ? "流水当前没有剩余可开票金额"
+          : `流水剩余可开票金额为 ¥${formatCents(summary.availableCents)}，不足本次申请金额`,
+      );
+    }
+
+    const existingAllocation = allocationRows.find((row) => Number(row.requestId) === requestId);
+    if (existingAllocation && existingAllocation.status !== "released") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "该申请已经占用其他流水");
+    }
+    if (existingAllocation) {
+      await connection.execute(
+        `UPDATE invoice_flow_allocations
+         SET bank_flow_id = ?,
+             status = 'reserved',
+             reserved_amount = ?,
+             invoiced_amount = 0.00,
+             release_reason = NULL,
+             reserved_at = NOW(),
+             invoiced_at = NULL,
+             released_at = NULL
+         WHERE request_id = ?`,
+        [bankFlowId, formatCents(requestedCents), requestId],
+      );
+    } else {
+      await connection.execute(
+        `INSERT INTO invoice_flow_allocations
+           (request_id, bank_flow_id, status, reserved_amount, invoiced_amount)
+         VALUES (?, ?, 'reserved', ?, 0.00)`,
+        [requestId, bankFlowId, formatCents(requestedCents)],
+      );
+    }
+
+    await connection.execute(
+      `UPDATE invoice_flow_candidates
+       SET is_selected = 0
+       WHERE request_id = ?`,
+      [requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_flow_candidates
+       SET is_selected = 1,
+           pending_amount = ?,
+           invoiced_amount = ?,
+           available_amount = ?
+       WHERE request_id = ?
+         AND bank_flow_id = ?`,
+      [
+        formatCents(summary.pendingCents + requestedCents),
+        formatCents(summary.invoicedCents),
+        formatCents(summary.availableCents - requestedCents),
+        requestId,
+        bankFlowId,
+      ],
+    );
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET requested_amount = ?,
+           selected_bank_flow_id = ?,
+           status = 'pending_review',
+           failure_code = NULL,
+           failure_message = NULL,
+           matched_at = NOW()
+       WHERE id = ?`,
+      [formatCents(requestedCents), bankFlowId, requestId],
+    );
+    await addStatusEvent(
+      connection,
+      requestId,
+      request.status,
+      "pending_review",
+      actorId,
+      `确认流水 ${flow.referenceNo}，预占 ¥${formatCents(requestedCents)}`,
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
+}
+
+async function updateRequestAndTaskForRetry(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  request: InvoiceRequestRow,
+  taskId: number,
+  message: string,
+) {
+  await connection.beginTransaction();
+  try {
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET status = 'waiting_recognition',
+           failure_code = 'WAITING_RECOGNITION',
+           failure_message = ?
+       WHERE id = ?`,
+      [message, request.id],
+    );
+    await connection.execute(
+      `UPDATE invoice_match_tasks
+       SET status = 'retry_wait',
+           system_error_count = 0,
+           available_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE),
+           lease_owner = NULL,
+           lease_expires_at = NULL,
+           last_error = ?,
+           finished_at = NOW()
+       WHERE id = ?`,
+      [message, taskId],
+    );
+    await addStatusEvent(connection, request.id, "matching", "waiting_recognition", null, message);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  }
+}
+
+export async function processInvoiceMatchTask(
+  taskId: number,
+  requestId: number,
+  attemptCount: number,
+) {
+  const connection = await createMysqlConnection();
+  let connectionClosed = false;
+  try {
+    const request = await selectRequestById(connection, requestId);
+    if (!request) {
+      await connection.execute(
+        `UPDATE invoice_match_tasks
+         SET status = 'failed', last_error = '开票申请不存在', finished_at = NOW()
+         WHERE id = ?`,
+        [taskId],
+      );
+      return;
+    }
+    if (
+      request.status === "pending_confirmation"
+      || request.status === "pending_review"
+      || request.status === "invoicing"
+      || request.status === "invoice_success"
+      || request.status === "cancelled"
+    ) {
+      await connection.execute(
+        `UPDATE invoice_match_tasks
+         SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL, finished_at = NOW()
+         WHERE id = ?`,
+        [taskId],
+      );
+      return;
+    }
+
+    await connection.beginTransaction();
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET status = 'matching', failure_code = NULL, failure_message = NULL
+       WHERE id = ?`,
+      [requestId],
+    );
+    if (request.status !== "matching") {
+      await addStatusEvent(connection, requestId, request.status, "matching", null, "开始查找银行流水");
+    }
+    await connection.commit();
+    request.status = "matching";
+
+    const flowRows = await loadMatchingFlows(connection, request);
+    const requestedCents = toCents(request.requestedAmount);
+    await replaceCandidates(connection, requestId, flowRows, requestedCents, request.amountMode);
+    const eligibleRows = flowRows.filter((row) =>
+      evaluateCandidate(row, requestedCents, request.amountMode).isEligible,
+    );
+
+    if (eligibleRows.length === 1) {
+      await connection.end();
+      connectionClosed = true;
+      await reserveFlowForRequest(requestId, Number(eligibleRows[0]?.bankFlowId), null);
+      const completionConnection = await createMysqlConnection();
+      try {
+        await completionConnection.execute(
+          `UPDATE invoice_match_tasks
+         SET status = 'succeeded',
+               system_error_count = 0,
+               lease_owner = NULL,
+               lease_expires_at = NULL,
+               last_error = NULL,
+               finished_at = NOW()
+           WHERE id = ?`,
+          [taskId],
+        );
+      } finally {
+        await completionConnection.end();
+      }
+      return;
+    }
+
+    if (eligibleRows.length > 1) {
+      await connection.beginTransaction();
+      await connection.execute(
+        `UPDATE invoice_requests
+         SET status = 'pending_confirmation',
+             failure_code = NULL,
+             failure_message = NULL,
+             matched_at = NOW()
+         WHERE id = ?`,
+        [requestId],
+      );
+      await connection.execute(
+        `UPDATE invoice_match_tasks
+         SET status = 'succeeded',
+             system_error_count = 0,
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             last_error = NULL,
+             finished_at = NOW()
+         WHERE id = ?`,
+        [taskId],
+      );
+      await addStatusEvent(
+        connection,
+        requestId,
+        "matching",
+        "pending_confirmation",
+        null,
+        `匹配到 ${eligibleRows.length} 条可用流水`,
+      );
+      await connection.commit();
+      return;
+    }
+
+    if (shouldWaitForRecognition(flowRows, attemptCount)) {
+      const message = "符合条件的银行流水尚未全部完成认账";
+      await updateRequestAndTaskForRetry(connection, request, taskId, message);
+      return;
+    }
+
+    const evaluatedRows = flowRows.map((row) =>
+      evaluateCandidate(row, requestedCents, request.amountMode),
+    );
+    const firstFailure = evaluatedRows.find((row) => row.exclusionMessage);
+    const failureCode = firstFailure?.exclusionCode || "FLOW_NOT_FOUND";
+    const failureMessage = firstFailure?.exclusionMessage || "未找到符合条件且可开票金额充足的银行流水";
+    await connection.beginTransaction();
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET status = 'match_failed',
+           failure_code = ?,
+           failure_message = ?
+       WHERE id = ?`,
+      [failureCode, failureMessage, requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_match_tasks
+       SET status = 'failed',
+           system_error_count = 0,
+           lease_owner = NULL,
+           lease_expires_at = NULL,
+           last_error = ?,
+           finished_at = NOW()
+       WHERE id = ?`,
+      [failureMessage, taskId],
+    );
+    await addStatusEvent(connection, requestId, "matching", "match_failed", null, failureMessage);
+    await connection.commit();
+  } finally {
+    if (!connectionClosed) {
+      await connection.end().catch(() => undefined);
+    }
+  }
+}
+
+export async function confirmInvoiceCandidate(
+  requestId: number,
+  bankFlowId: number,
+  actorId: number,
+) {
+  const detail = await getInvoiceRequestDetail(requestId);
+  if (!detail) throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "开票申请不存在");
+  if (detail.applicantId !== actorId) {
+    throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "只能确认本人提交的开票申请");
+  }
+  await reserveFlowForRequest(requestId, bankFlowId, actorId);
+  return getInvoiceRequestDetail(requestId);
+}
+
+export async function markInvoiceIssued(
+  requestId: number,
+  actorId: number,
+) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const [requestRows] = await connection.query<InvoiceRequestRow[]>(
+      `SELECT
+         id,
+         request_no AS requestNo,
+         idempotency_key AS idempotencyKey,
+         lookup_method AS lookupMethod,
+         arrival_date AS arrivalDate,
+         account_name AS accountName,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         amount_mode AS amountMode,
+         requested_amount AS requestedAmount,
+         invoice_amount AS invoiceAmount,
+         title,
+         tax_no AS taxNo,
+         applicant_id AS applicantId,
+         applicant_name AS applicantName,
+         applicant_phone AS applicantPhone,
+         applicant_email AS applicantEmail,
+         mailing_address AS mailingAddress,
+         remarks,
+         selected_bank_flow_id AS selectedBankFlowId,
+         status,
+         failure_code AS failureCode,
+         failure_message AS failureMessage,
+         submitted_at AS submittedAt,
+         matched_at AS matchedAt,
+         invoiced_at AS invoicedAt
+       FROM invoice_requests
+       WHERE id = ?
+       FOR UPDATE`,
+      [requestId],
+    );
+    const request = requestRows[0];
+    if (!request || !request.selectedBankFlowId) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请尚未匹配银行流水");
+    }
+    if (request.status === "invoice_success") {
+      await connection.commit();
+      return getInvoiceRequestDetail(requestId);
+    }
+    if (request.status !== "pending_review" && request.status !== "invoicing") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "当前申请不能确认开票");
+    }
+
+    const reservedCents = toCents(request.requestedAmount);
+    const invoiceCents = reservedCents;
+    if (invoiceCents <= 0) {
+      throw new InvoiceFlowConflictError(
+        "FLOW_AMOUNT_INSUFFICIENT",
+        "申请开票金额必须大于0",
+      );
+    }
+
+    const [flowRows] = await connection.query<FlowDbRow[]>(
+      `SELECT
+         id,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         transaction_time AS transactionTime,
+         counterparty_name AS counterpartyName,
+         income,
+         recognition_status AS recognitionStatus
+       FROM bank_flows
+       WHERE id = ?
+       FOR UPDATE`,
+      [request.selectedBankFlowId],
+    );
+    const flow = flowRows[0];
+    if (!flow || flow.recognitionStatus !== "recognized") {
+      throw new InvoiceFlowConflictError("FLOW_NOT_RECOGNIZED", "流水已不再是已认账状态，不能开票");
+    }
+
+    const [allocationRows] = await connection.query<AllocationDbRow[]>(
+      `SELECT
+         id,
+         request_id AS requestId,
+         bank_flow_id AS bankFlowId,
+         status,
+         reserved_amount AS reservedAmount,
+         invoiced_amount AS invoicedAmount
+       FROM invoice_flow_allocations
+       WHERE bank_flow_id = ?
+       FOR UPDATE`,
+      [request.selectedBankFlowId],
+    );
+    const currentAllocation = allocationRows.find((row) => Number(row.requestId) === requestId);
+    if (!currentAllocation || currentAllocation.status === "released") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请的流水金额预占已失效");
+    }
+    const otherSummary = calculateInvoiceAllocationSummary(
+      flow.income,
+      allocationRows.filter((row) => Number(row.requestId) !== requestId),
+    );
+    if (invoiceCents > otherSummary.availableCents) {
+      throw new InvoiceFlowConflictError(
+        "FLOW_AMOUNT_INSUFFICIENT",
+        `流水剩余可开票金额为 ¥${formatCents(otherSummary.availableCents)}`,
+      );
+    }
+
+    await connection.execute(
+      `UPDATE invoice_flow_allocations
+       SET status = 'invoiced',
+           invoiced_amount = ?,
+           invoiced_at = NOW()
+       WHERE request_id = ?`,
+      [formatCents(invoiceCents), requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_flow_candidates
+       SET pending_amount = GREATEST(0.00, pending_amount - ?),
+           invoiced_amount = invoiced_amount + ?,
+           available_amount = available_amount + ?
+       WHERE request_id = ?
+         AND bank_flow_id = ?`,
+      [
+        formatCents(reservedCents),
+        formatCents(invoiceCents),
+        formatCents(reservedCents - invoiceCents),
+        requestId,
+        request.selectedBankFlowId,
+      ],
+    );
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET status = 'invoice_success',
+           invoice_amount = ?,
+           reviewed_at = COALESCE(reviewed_at, NOW()),
+           invoiced_at = NOW(),
+           failure_code = NULL,
+           failure_message = NULL
+       WHERE id = ?`,
+      [formatCents(invoiceCents), requestId],
+    );
+    await addStatusEvent(
+      connection,
+      requestId,
+      request.status,
+      "invoice_success",
+      actorId,
+      `确认开票 ¥${formatCents(invoiceCents)}`,
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
+  return getInvoiceRequestDetail(requestId);
+}
+
+export async function rejectInvoiceReview(requestId: number, actorId: number) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const request = await selectRequestByIdForUpdate(connection, requestId);
+    if (!request || !request.selectedBankFlowId) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请尚未匹配银行流水");
+    }
+    if (request.status !== "pending_review") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "当前申请不能驳回，请刷新后重试");
+    }
+
+    const [allocationRows] = await connection.query<AllocationDbRow[]>(
+      `SELECT
+         id,
+         request_id AS requestId,
+         bank_flow_id AS bankFlowId,
+         status,
+         reserved_amount AS reservedAmount,
+         invoiced_amount AS invoicedAmount
+       FROM invoice_flow_allocations
+       WHERE request_id = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [requestId],
+    );
+    const allocation = allocationRows[0];
+    if (
+      !allocation
+      || Number(allocation.bankFlowId) !== Number(request.selectedBankFlowId)
+      || allocation.status !== "reserved"
+    ) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请的流水金额预占已失效");
+    }
+
+    const reservedCents = toCents(allocation.reservedAmount);
+    await connection.execute(
+      `UPDATE invoice_flow_allocations
+       SET status = 'released',
+           release_reason = '开票审核驳回',
+           released_at = NOW()
+       WHERE request_id = ?
+         AND status = 'reserved'`,
+      [requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_flow_candidates
+       SET available_amount = LEAST(
+             GREATEST(0.00, flow_amount - invoiced_amount),
+             available_amount + ?
+           ),
+           pending_amount = GREATEST(0.00, pending_amount - ?),
+           is_selected = 0
+       WHERE request_id = ?
+         AND bank_flow_id = ?`,
+      [
+        formatCents(reservedCents),
+        formatCents(reservedCents),
+        requestId,
+        request.selectedBankFlowId,
+      ],
+    );
+    await connection.execute(
+      `UPDATE invoice_flow_candidates
+       SET is_selected = 0
+       WHERE request_id = ?`,
+      [requestId],
+    );
+    const [requestUpdate] = await connection.execute<ResultSetHeader>(
+      `UPDATE invoice_requests
+       SET selected_bank_flow_id = NULL,
+           status = 'pending_confirmation',
+           failure_code = NULL,
+           failure_message = NULL
+       WHERE id = ?
+         AND status = 'pending_review'`,
+      [requestId],
+    );
+    if (requestUpdate.affectedRows !== 1) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请状态已变化，请刷新后重试");
+    }
+    await addStatusEvent(
+      connection,
+      requestId,
+      "pending_review",
+      "pending_confirmation",
+      actorId,
+      `驳回开票，释放流水预占 ¥${formatCents(reservedCents)}`,
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
+  return getInvoiceRequestDetail(requestId);
+}
+
+export async function cancelInvoiceRequest(requestId: number, actorId: number) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const request = await selectRequestByIdForUpdate(connection, requestId);
+    if (!request) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "开票申请不存在");
+    }
+    if (request.applicantId !== actorId) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "只能取消本人提交的开票请求");
+    }
+    if (request.status === "cancelled") {
+      await connection.commit();
+      return getInvoiceRequestDetail(requestId);
+    }
+    if (request.status !== "waiting_recognition" && request.status !== "pending_confirmation") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "当前申请不能取消，请刷新后重试");
+    }
+    const previousStatus = request.status;
+
+    const [taskRows] = await connection.query<MatchTaskDbRow[]>(
+      `SELECT id, status
+       FROM invoice_match_tasks
+       WHERE request_id = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [requestId],
+    );
+    const task = taskRows[0];
+    if (task?.status === "running") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "系统正在校验该流水，请稍后重试");
+    }
+
+    await connection.execute(
+      `UPDATE invoice_flow_allocations
+       SET status = 'released',
+           release_reason = '申请人取消开票请求',
+           released_at = NOW()
+       WHERE request_id = ?
+         AND status IN ('reserved', 'invoicing')`,
+      [requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_flow_candidates
+       SET is_selected = 0
+       WHERE request_id = ?`,
+      [requestId],
+    );
+    const [requestUpdate] = await connection.execute<ResultSetHeader>(
+      `UPDATE invoice_requests
+       SET status = 'cancelled',
+           selected_bank_flow_id = NULL,
+           failure_code = NULL,
+           failure_message = NULL
+       WHERE id = ?
+         AND status IN ('waiting_recognition', 'pending_confirmation')`,
+      [requestId],
+    );
+    if (requestUpdate.affectedRows !== 1) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请状态已变化，请刷新后重试");
+    }
+    if (task) {
+      await connection.execute(
+        `UPDATE invoice_match_tasks
+         SET status = 'succeeded',
+             lease_owner = NULL,
+             lease_expires_at = NULL,
+             last_error = '申请人已取消开票请求',
+             finished_at = NOW()
+         WHERE id = ?`,
+        [task.id],
+      );
+    }
+    await addStatusEvent(
+      connection,
+      requestId,
+      previousStatus,
+      "cancelled",
+      actorId,
+      "申请人取消开票请求",
+    );
+    await connection.commit();
+    return getInvoiceRequestDetail(requestId);
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
+}
+
+export async function retryInvoiceMatch(requestId: number, actorId: number) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const [requestRows] = await connection.query<InvoiceRequestRow[]>(
+      `SELECT
+         id,
+         request_no AS requestNo,
+         idempotency_key AS idempotencyKey,
+         lookup_method AS lookupMethod,
+         arrival_date AS arrivalDate,
+         account_name AS accountName,
+         bank_name AS bankName,
+         reference_no AS referenceNo,
+         amount_mode AS amountMode,
+         requested_amount AS requestedAmount,
+         invoice_amount AS invoiceAmount,
+         title,
+         tax_no AS taxNo,
+         applicant_id AS applicantId,
+         applicant_name AS applicantName,
+         applicant_phone AS applicantPhone,
+         applicant_email AS applicantEmail,
+         mailing_address AS mailingAddress,
+         remarks,
+         selected_bank_flow_id AS selectedBankFlowId,
+         status,
+         failure_code AS failureCode,
+         failure_message AS failureMessage,
+         submitted_at AS submittedAt,
+         matched_at AS matchedAt,
+         invoiced_at AS invoicedAt
+       FROM invoice_requests
+       WHERE id = ?
+       FOR UPDATE`,
+      [requestId],
+    );
+    const request = requestRows[0];
+    if (!request) throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "开票申请不存在");
+    if (request.applicantId !== actorId) {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "只能重试本人提交的开票申请");
+    }
+    if (request.status !== "waiting_recognition" && request.status !== "match_failed") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "当前申请不需要重新匹配");
+    }
+
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET status = 'queued', failure_code = NULL, failure_message = NULL
+       WHERE id = ?`,
+      [requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_match_tasks
+       SET status = 'queued',
+           system_error_count = 0,
+           available_at = NOW(),
+           lease_owner = NULL,
+           lease_expires_at = NULL,
+           last_error = NULL,
+           finished_at = NULL
+       WHERE request_id = ?`,
+      [requestId],
+    );
+    await addStatusEvent(connection, requestId, request.status, "queued", actorId, "人工重新匹配");
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
+}

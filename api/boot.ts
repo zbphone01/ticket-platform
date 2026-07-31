@@ -6,9 +6,12 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Hono } from "hono";
 import { createContext } from "./context";
 import { env } from "./lib/env";
+import { startInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { appRouter } from "./router";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
+
+if (env.databaseUrl) startInvoiceMatchWorker();
 
 app.use("/api/trpc/*", async (context) => {
   return fetchRequestHandler({

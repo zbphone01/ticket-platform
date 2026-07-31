@@ -1,0 +1,313 @@
+import { useState } from "react";
+import {
+  Banknote,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  CircleDollarSign,
+  Clock3,
+  HandHeart,
+  Landmark,
+  ReceiptText,
+} from "lucide-react";
+
+type InvoiceSummary = {
+  name: string;
+  incomeAmount: number;
+  invoicedAmount: number;
+  invoicedCount: number;
+  availableAmount: number;
+};
+
+const currentYear = new Date().getFullYear();
+const availableYears = Array.from({ length: 5 }, (_, index) => currentYear - index);
+
+const ticketMetrics = [
+  {
+    label: "今年已开票数",
+    value: 1382,
+    description: "本年度累计完成开票",
+    icon: CheckCircle2,
+    accent: "sky",
+  },
+  {
+    label: "当前可开票数",
+    value: 286,
+    description: "票务平台可用票据数",
+    icon: ReceiptText,
+    accent: "emerald",
+  },
+  {
+    label: "待审开票数",
+    value: 17,
+    description: "等待财务人员审核",
+    icon: Clock3,
+    accent: "amber",
+  },
+] as const;
+
+const publicPlatformData: InvoiceSummary[] = [
+  {
+    name: "腾讯公益",
+    incomeAmount: 1286540,
+    invoicedAmount: 982600,
+    invoicedCount: 412,
+    availableAmount: 303940,
+  },
+  {
+    name: "支付宝公益",
+    incomeAmount: 856320.5,
+    invoicedAmount: 641800.5,
+    invoicedCount: 286,
+    availableAmount: 214520,
+  },
+  {
+    name: "新浪微公益",
+    incomeAmount: 246800,
+    invoicedAmount: 178400,
+    invoicedCount: 96,
+    availableAmount: 68400,
+  },
+];
+
+const bankDonationData: InvoiceSummary[] = [
+  {
+    name: "工商银行公益捐赠账户",
+    incomeAmount: 1684520,
+    invoicedAmount: 1246800,
+    invoicedCount: 238,
+    availableAmount: 437720,
+  },
+  {
+    name: "招商银行公益捐赠账户",
+    incomeAmount: 932680,
+    invoicedAmount: 718500,
+    invoicedCount: 157,
+    availableAmount: 214180,
+  },
+  {
+    name: "建设银行项目捐赠账户",
+    incomeAmount: 526300,
+    invoicedAmount: 392600,
+    invoicedCount: 89,
+    availableAmount: 133700,
+  },
+];
+
+const metricAccentStyles = {
+  sky: {
+    icon: "bg-sky-100 text-sky-700 ring-sky-200",
+    glow: "bg-sky-100",
+    value: "text-sky-950",
+  },
+  emerald: {
+    icon: "bg-emerald-100 text-emerald-700 ring-emerald-200",
+    glow: "bg-emerald-100",
+    value: "text-emerald-950",
+  },
+  amber: {
+    icon: "bg-amber-100 text-amber-700 ring-amber-200",
+    glow: "bg-amber-100",
+    value: "text-amber-950",
+  },
+} as const;
+
+function formatAmount(amount: number) {
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency: "CNY",
+    minimumFractionDigits: 2,
+  }).format(amount);
+}
+
+function formatCount(count: number) {
+  return new Intl.NumberFormat("zh-CN").format(count);
+}
+
+function SummaryTable({
+  title,
+  description,
+  firstColumnLabel,
+  data,
+  icon: Icon,
+  iconClassName,
+}: {
+  title: string;
+  description: string;
+  firstColumnLabel: string;
+  data: InvoiceSummary[];
+  icon: typeof HandHeart;
+  iconClassName: string;
+}) {
+  const totals = data.reduce(
+    (result, item) => ({
+      incomeAmount: result.incomeAmount + item.incomeAmount,
+      invoicedAmount: result.invoicedAmount + item.invoicedAmount,
+      invoicedCount: result.invoicedCount + item.invoicedCount,
+      availableAmount: result.availableAmount + item.availableAmount,
+    }),
+    { incomeAmount: 0, invoicedAmount: 0, invoicedCount: 0, availableAmount: 0 },
+  );
+
+  return (
+    <article className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_12px_34px_rgba(69,135,173,0.07)]">
+      <header className="flex items-start gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
+        <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${iconClassName}`}>
+          <Icon className="size-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight text-slate-800">{title}</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-400">{description}</p>
+        </div>
+      </header>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] border-collapse text-left">
+          <thead>
+            <tr className="bg-slate-50/80 text-xs font-medium text-slate-500">
+              <th className="px-6 py-3.5 font-medium">{firstColumnLabel}</th>
+              <th className="px-5 py-3.5 text-right font-medium">收入金额</th>
+              <th className="px-5 py-3.5 text-right font-medium">开票金额</th>
+              <th className="px-5 py-3.5 text-right font-medium">已开票数量</th>
+              <th className="px-6 py-3.5 text-right font-medium">可开票金额</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {data.map((item) => (
+              <tr key={item.name} className="transition-colors hover:bg-sky-50/40">
+                <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-slate-700">{item.name}</td>
+                <td className="whitespace-nowrap px-5 py-4 text-right text-sm tabular-nums text-slate-600">
+                  {formatAmount(item.incomeAmount)}
+                </td>
+                <td className="whitespace-nowrap px-5 py-4 text-right text-sm tabular-nums text-slate-600">
+                  {formatAmount(item.invoicedAmount)}
+                </td>
+                <td className="whitespace-nowrap px-5 py-4 text-right text-sm tabular-nums text-slate-600">
+                  {formatCount(item.invoicedCount)} 笔
+                </td>
+                <td className="whitespace-nowrap px-6 py-4 text-right text-sm font-semibold tabular-nums text-sky-700">
+                  {formatAmount(item.availableAmount)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-sky-100 bg-sky-50/60">
+              <td className="px-6 py-4 text-sm font-semibold text-slate-700">合计</td>
+              <td className="whitespace-nowrap px-5 py-4 text-right text-sm font-semibold tabular-nums text-slate-700">
+                {formatAmount(totals.incomeAmount)}
+              </td>
+              <td className="whitespace-nowrap px-5 py-4 text-right text-sm font-semibold tabular-nums text-slate-700">
+                {formatAmount(totals.invoicedAmount)}
+              </td>
+              <td className="whitespace-nowrap px-5 py-4 text-right text-sm font-semibold tabular-nums text-slate-700">
+                {formatCount(totals.invoicedCount)} 笔
+              </td>
+              <td className="whitespace-nowrap px-6 py-4 text-right text-sm font-semibold tabular-nums text-sky-800">
+                {formatAmount(totals.availableAmount)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </article>
+  );
+}
+
+export default function DashboardPage() {
+  const [selectedYear, setSelectedYear] = useState(currentYear);
+
+  return (
+    <section aria-labelledby="dashboard-title">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-sky-600">业务概览</p>
+          <h1 id="dashboard-title" className="text-2xl font-semibold tracking-tight text-slate-900">数据面板</h1>
+          <p className="mt-2 text-sm text-slate-500">集中查看 {selectedYear} 年度开票进度与各收入渠道的可开票情况。</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:justify-end sm:self-auto">
+          <label className="flex h-8 items-center gap-2 rounded-full border border-sky-200 bg-white px-3 text-xs text-slate-600 shadow-sm">
+            <CalendarDays className="size-3.5 text-sky-600" aria-hidden="true" />
+            <span className="font-medium">统计年度</span>
+            <span className="relative">
+              <select
+                className="cursor-pointer appearance-none bg-transparent py-1 pr-5 font-semibold text-sky-700 outline-none"
+                value={selectedYear}
+                onChange={(event) => setSelectedYear(Number(event.target.value))}
+              >
+                {availableYears.map((year) => (
+                  <option key={year} value={year}>{year} 年</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-0 top-1/2 size-3 -translate-y-1/2 text-sky-500" aria-hidden="true" />
+            </span>
+          </label>
+          <div className="flex h-8 items-center gap-2 rounded-full bg-amber-50 px-3 text-xs text-amber-700 ring-1 ring-inset ring-amber-200">
+            <CircleDollarSign className="size-3.5" aria-hidden="true" />
+            当前为演示数据
+          </div>
+        </div>
+      </div>
+
+      <section aria-labelledby="ticket-count-title">
+        <div className="mb-3 flex items-center gap-2">
+          <Banknote className="size-4 text-sky-600" aria-hidden="true" />
+          <h2 id="ticket-count-title" className="text-sm font-semibold text-slate-700">票据数量</h2>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-3">
+          {ticketMetrics.map((metric) => {
+            const Icon = metric.icon;
+            const styles = metricAccentStyles[metric.accent];
+            const metricLabel = metric.label === "今年已开票数" && selectedYear !== currentYear
+              ? `${selectedYear}年已开票数`
+              : metric.label;
+            return (
+              <article
+                key={metric.label}
+                className="relative isolate overflow-hidden rounded-2xl border border-sky-100 bg-white px-5 py-5 shadow-[0_10px_30px_rgba(69,135,173,0.06)] sm:px-6"
+              >
+                <span
+                  className={`absolute -right-8 -top-10 -z-10 size-32 rounded-full opacity-45 blur-2xl ${styles.glow}`}
+                  aria-hidden="true"
+                />
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium text-slate-500">{metricLabel}</p>
+                    <p className={`mt-3 text-3xl font-semibold tracking-tight tabular-nums ${styles.value}`}>
+                      {formatCount(metric.value)}
+                      <span className="ml-1.5 text-sm font-medium text-slate-400">笔</span>
+                    </p>
+                    <p className="mt-3 text-xs text-slate-400">{metric.description}</p>
+                  </div>
+                  <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${styles.icon}`}>
+                    <Icon className="size-5" aria-hidden="true" />
+                  </span>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <div className="mt-6 space-y-6">
+        <SummaryTable
+          title="公益平台开票数据"
+          description={`按公益平台汇总 ${selectedYear} 年度收入与开票情况`}
+          firstColumnLabel="公益平台"
+          data={publicPlatformData}
+          icon={HandHeart}
+          iconClassName="bg-violet-50 text-violet-600 ring-violet-100"
+        />
+        <SummaryTable
+          title="银行直捐开票数据"
+          description={`按银行到账户汇总 ${selectedYear} 年度直捐开票情况`}
+          firstColumnLabel="到账户名"
+          data={bankDonationData}
+          icon={Landmark}
+          iconClassName="bg-emerald-50 text-emerald-600 ring-emerald-100"
+        />
+      </div>
+    </section>
+  );
+}

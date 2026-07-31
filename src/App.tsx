@@ -10,7 +10,10 @@ import { Navigate, NavLink, Outlet, Route, Routes } from "react-router";
 import { Button } from "./components/ui/button";
 import { useAuth } from "./hooks/useAuth";
 import Login from "./Login";
+import DashboardPage from "./pages/DashboardPage";
+import InvoiceFlowConfirmationPage from "./pages/InvoiceFlowConfirmationPage";
 import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
+import InvoiceRequestConfirmationPage from "./pages/InvoiceRequestConfirmationPage";
 import InvoiceReviewPage from "./pages/InvoiceReviewPage";
 import ManualInvoicePage from "./pages/ManualInvoicePage";
 
@@ -135,9 +138,11 @@ export default function App() {
       <Route path="/login" element={<Login />} />
       <Route element={<RequireAuth><TicketLayout /></RequireAuth>}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/dashboard" element={<PlaceholderPage title="数据面板" description="集中查看票据业务概览与关键指标。" icon={BarChart3} />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/invoices" element={<InvoiceRecordsPage />} />
         <Route path="/invoices/new" element={<ManualInvoicePage />} />
+        <Route path="/invoices/:invoiceId/request-confirmation" element={<InvoiceRequestConfirmationPage />} />
+        <Route path="/invoices/:invoiceId/confirm" element={<InvoiceFlowConfirmationPage />} />
         <Route path="/invoices/:invoiceId/review" element={<InvoiceReviewPage />} />
         <Route path="/refunds" element={<PlaceholderPage title="退款红冲" description="管理退款票据与红字冲销业务。" icon={RotateCcw} />} />
       </Route>

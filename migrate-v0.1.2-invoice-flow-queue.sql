@@ -1,0 +1,123 @@
+-- v0.1.2: 流水开票申请、持久化匹配队列、候选流水与分次开票金额占用
+
+CREATE TABLE IF NOT EXISTS `invoice_requests` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `request_no` varchar(40) NOT NULL,
+  `idempotency_key` varchar(64) NOT NULL,
+  `source` enum('manual') NOT NULL DEFAULT 'manual',
+  `invoice_method` enum('bank_flow','order') NOT NULL DEFAULT 'bank_flow',
+  `lookup_method` enum('account_name_date','bank_reference') NOT NULL,
+  `arrival_date` date NULL,
+  `account_name` varchar(200) NULL,
+  `bank_name` varchar(50) NULL,
+  `reference_no` varchar(100) NULL,
+  `requested_amount` decimal(18,2) NOT NULL,
+  `invoice_amount` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `title` varchar(200) NOT NULL,
+  `tax_no` varchar(18) NOT NULL,
+  `applicant_id` bigint unsigned NOT NULL,
+  `applicant_name` varchar(100) NOT NULL,
+  `applicant_phone` varchar(20) NOT NULL,
+  `applicant_email` varchar(255) NULL,
+  `mailing_address` varchar(500) NULL,
+  `remarks` varchar(1000) NULL,
+  `selected_bank_flow_id` bigint unsigned NULL,
+  `status` enum(
+    'queued',
+    'matching',
+    'waiting_recognition',
+    'pending_confirmation',
+    'pending_review',
+    'invoicing',
+    'invoice_success',
+    'match_failed',
+    'cancelled'
+  ) NOT NULL DEFAULT 'queued',
+  `failure_code` varchar(80) NULL,
+  `failure_message` varchar(500) NULL,
+  `submitted_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `matched_at` timestamp NULL DEFAULT NULL,
+  `reviewed_at` timestamp NULL DEFAULT NULL,
+  `invoiced_at` timestamp NULL DEFAULT NULL,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ir_request_no_uq` (`request_no`),
+  UNIQUE KEY `ir_idempotency_key_uq` (`idempotency_key`),
+  KEY `ir_status_submitted_idx` (`status`, `submitted_at`, `id`),
+  KEY `ir_applicant_submitted_idx` (`applicant_id`, `submitted_at`, `id`),
+  KEY `ir_selected_flow_idx` (`selected_bank_flow_id`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `invoice_match_tasks` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `request_id` bigint unsigned NOT NULL,
+  `status` enum('queued','running','retry_wait','succeeded','failed') NOT NULL DEFAULT 'queued',
+  `attempt_count` int NOT NULL DEFAULT 0,
+  `system_error_count` int NOT NULL DEFAULT 0,
+  `available_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `lease_owner` varchar(100) NULL,
+  `lease_expires_at` datetime NULL,
+  `last_error` varchar(1000) NULL,
+  `started_at` datetime NULL,
+  `finished_at` datetime NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `imt_request_uq` (`request_id`),
+  KEY `imt_status_available_idx` (`status`, `available_at`, `id`),
+  KEY `imt_lease_idx` (`status`, `lease_expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `invoice_flow_candidates` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `request_id` bigint unsigned NOT NULL,
+  `bank_flow_id` bigint unsigned NOT NULL,
+  `rank_order` int NOT NULL DEFAULT 0,
+  `bank_name` varchar(50) NOT NULL,
+  `reference_no` varchar(100) NOT NULL,
+  `transaction_time` varchar(30) NOT NULL,
+  `counterparty_name` varchar(200) NULL,
+  `flow_amount` decimal(18,2) NOT NULL,
+  `pending_amount` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `invoiced_amount` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `available_amount` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `is_eligible` tinyint(1) NOT NULL DEFAULT 0,
+  `exclusion_code` varchar(80) NULL,
+  `exclusion_message` varchar(500) NULL,
+  `is_selected` tinyint(1) NOT NULL DEFAULT 0,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ifc_request_flow_uq` (`request_id`, `bank_flow_id`),
+  KEY `ifc_request_eligible_idx` (`request_id`, `is_eligible`, `rank_order`, `id`),
+  KEY `ifc_flow_idx` (`bank_flow_id`, `request_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `invoice_flow_allocations` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `request_id` bigint unsigned NOT NULL,
+  `bank_flow_id` bigint unsigned NOT NULL,
+  `status` enum('reserved','invoicing','invoiced','released') NOT NULL DEFAULT 'reserved',
+  `reserved_amount` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `invoiced_amount` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `release_reason` varchar(500) NULL,
+  `reserved_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `invoiced_at` timestamp NULL DEFAULT NULL,
+  `released_at` timestamp NULL DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `ifa_request_uq` (`request_id`),
+  KEY `ifa_flow_status_idx` (`bank_flow_id`, `status`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `invoice_status_events` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `request_id` bigint unsigned NOT NULL,
+  `from_status` varchar(40) NULL,
+  `to_status` varchar(40) NOT NULL,
+  `actor_id` bigint unsigned NULL,
+  `reason` varchar(500) NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `ise_request_created_idx` (`request_id`, `created_at`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

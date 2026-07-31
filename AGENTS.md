@@ -40,8 +40,8 @@
 1. 运行 `git status --short`，确认当前工作区改动范围；如果无法执行，明确说明原因。
 2. 根据本轮改动更新 `package.json` 和 `package-lock.json` 中的系统版本号，并新建 `docs/VERSION_SNAPSHOT_vX-local.md` 版本快照和 `docs/DEPLOY_vX-local.md` 部署文档，`X` 必须与系统版本号一致。版本快照应逐项记录本次版本实际完成的新增功能、问题修复和行为调整，不得混入历史版本内容、未完成事项或仅计划修改的内容。部署文档必须记录本版本可直接执行的部署、验证和回退步骤。已实现功能、关键逻辑、架构边界或部署原则发生变化时，同步更新 `docs/ticket-platform-SKILL.md`；部署方式、环境要求或操作入口发生变化时，同步更新 `README.md`。同步检查根目录 `deploy-update-optimized.sh` 中的默认部署包名与当前版本一致。
 3. 运行必要验证：至少执行 `npm run check`、`npm run build` 和 `git diff --check`；如果项目已有与本轮改动相关的测试脚本，还需运行对应测试。`npm run build` 生成的 `dist/ticketBoot.js`、`dist/public/index.html` 和前端资源必须作为本次发布产物保留。
-4. 生成包含预构建 `dist/` 的 `releases/ticket-platform-vX-local.tar.gz`，并把根目录部署脚本单独保存为 `releases/deploy-update-optimized-vX-local.sh`；两个文件的 `X` 必须与系统版本号一致。独立部署脚本作为服务器执行入口，部署时显式传入发布包路径，不要求从压缩包提取脚本。
-5. 检查发布包内容，确认包含非空的 `dist/ticketBoot.js`、`dist/public/index.html`、`dist/public/assets/`、`package.json`、`package-lock.json`、`docs/VERSION_SNAPSHOT_vX-local.md` 和 `docs/DEPLOY_vX-local.md`；确认不包含 `.env`、`.env.*`、`.git/`、`node_modules/`、`releases/`、`backups/`、`logs/`、`.deploy-stage.*`、`AGENTS.md`、本地缓存和本地备份文件。若本轮存在数据库迁移脚本，迁移脚本必须保留在发布包中。独立部署脚本必须非空、可执行、通过 `bash -n`，并与根目录 `deploy-update-optimized.sh` 内容一致。
+4. 必须执行 `npm run release:package` 生成包含预构建 `dist/` 的 `releases/ticket-platform-vX-local.tar.gz`，并把根目录部署脚本单独保存为 `releases/deploy-update-optimized-vX-local.sh`；不要手工直接调用 `tar` 代替统一入口。该命令必须强制禁用 macOS AppleDouble 元数据并通过原始 tar 成员校验。两个文件的 `X` 必须与系统版本号一致。独立部署脚本作为服务器执行入口，部署时显式传入发布包路径，不要求从压缩包提取脚本。
+5. 检查发布包内容，确认包含非空的 `dist/ticketBoot.js`、`dist/public/index.html`、`dist/public/assets/`、`package.json`、`package-lock.json`、`docs/VERSION_SNAPSHOT_vX-local.md` 和 `docs/DEPLOY_vX-local.md`；确认不包含 `.env`、`.env.*`、`.git/`、`node_modules/`、`releases/`、`backups/`、`logs/`、`.deploy-stage.*`、`AGENTS.md`、`._*` AppleDouble 条目、本地缓存和本地备份文件。若本轮存在数据库迁移脚本，迁移脚本必须保留在发布包中。独立部署脚本必须非空、可执行、通过 `bash -n`，并与根目录 `deploy-update-optimized.sh` 内容一致。
 6. 最终回复列出发布包路径、独立部署脚本路径、版本快照路径、部署文档路径、迁移脚本或明确说明无迁移、验证结果，以及未提交改动和其他风险提醒。
 
 ## 部署文档编写约定

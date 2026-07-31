@@ -3,7 +3,7 @@ name: ticket-platform
 description: 票据管理系统的项目知识与维护指南，记录当前已实现功能、共享认证、双因素验证、会话管理、前后端路由、数据库边界、构建和部署关键逻辑。处理本项目的功能开发、认证调整、数据库映射、界面修改、构建打包、部署或排错时使用。
 ---
 
-# 票据管理系统 v0.1.1-local
+# 票据管理系统 v0.1.4-local
 
 ## 使用原则
 
@@ -16,16 +16,18 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 ## 项目状态
 
 - 本地项目：`/Users/zhangbin/Documents/票据系统`
-- 当前版本：`v0.1.1-local`，版本号来源于 `package.json` 和 `package-lock.json`。
+- 当前版本：`v0.1.4-local`，版本号来源于 `package.json` 和 `package-lock.json`。
 - Skill 文件：`docs/ticket-platform-SKILL.md`
-- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.1-local.md`
-- 当前部署说明：`docs/DEPLOY_v0.1.1-local.md`
+- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.4-local.md`
+- 当前部署说明：`docs/DEPLOY_v0.1.4-local.md`
 - 默认开发与服务端口：`3002`
 - PM2 应用名：`ticket-platform`
 - 服务端构建入口：`dist/ticketBoot.js`
 - 前端构建目录：`dist/public/`
-- 当前发布包：`releases/ticket-platform-v0.1.1-local.tar.gz`
-- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.1-local.sh`
+- 当前发布包：`releases/ticket-platform-v0.1.4-local.tar.gz`
+- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.4-local.sh`
+- 基础业务表迁移脚本：`migrate-v0.1.2-invoice-flow-queue.sql`
+- 全额开票模式增量迁移脚本：`migrate-v0.1.4-invoice-amount-mode.sql`
 - 推荐部署脚本：`deploy-update-optimized.sh`
 
 ## 当前功能范围
@@ -37,17 +39,30 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - 支持验证器动态码二次登录，以及二次登录票据过期和错误次数限制。
 - 支持服务端会话创建、浏览器会话恢复、受保护路由和退出登录。
 - 登录后显示票据系统顶部导航、当前用户名称或用户名、角色名称和退出入口。
-- 提供数据面板和退款红冲占位页面，以及开票记录静态原型和人工开票表单。
-- 开票记录静态原型按数字自增 ID、请求时间、开票来源、开票方式、银行、流水号、订单号、开票金额、开票信息和状态展示测试数据，状态包含排队中、等待认账、匹配中、待审核、开票中、开票成功和匹配失败；点击“开票中”状态可打开票据式开票信息预览浮层，查看表格上方的票据代码、交款人、票据号码、校验码和开票日期，表格中的项目明细、大小写金额合计和其他信息，以及表格下方的收款单位、复核人和收款人。点击“待审核”状态可进入 `/invoices/:invoiceId/review` 静态审核页；审核页上方展示申请提交信息，并按审核记录分别展示流水匹配结果或订单匹配明细，下方复用票据样式预览，底部提供“关闭”和“确认开票”按钮；当前 ID `1` 为流水开票审核示例，ID `8` 为两笔订单合计 `¥300.00` 的订单开票审核示例，未知 ID 返回开票记录，“关闭”返回列表，“确认开票”尚未接入接口、权限检查或状态流转。预览项目明细支持多行展示，每行保持相同的紧凑高度且不增加横向分割线，明细区域的固定总高度和列竖线保持不变。预览中的票据代码、票据号码、校验码和开票日期只在展示层按原位数使用小写 `x` 脱敏，日期分隔符保留，原始数据不变。人工开票表单支持流水开票与订单开票条件字段切换，订单开票可每行输入一个订单号并在提交时忽略空行和重复项；表单不再要求填写申请金额，新增必填邮寄地址，静态提交生成的临时排队记录金额为 `¥0.00`，填写内容可作为带当前请求时间和“人工开票”来源的临时排队记录返回列表预览。当前静态原型使用从 `9` 开始的前端内存计数生成临时记录 ID，刷新页面后重置，接入真实业务表后应改由数据库生成并由匹配结果确定金额。
+- 提供数据面板静态样式原型和退款红冲占位页面。数据面板使用明确标注的演示数据展示本年度已开票数、当前可开票数、待审开票数，以及按公益平台和银行到账户汇总的收入金额、开票金额、已开票数量和可开票金额；年度选择当前只更新前端展示文案。
+- 已接入真实的人工流水开票申请、数据库记录、匹配队列、候选确认、待审和确认开票状态流转。提交接口返回“排队中”后，人工开票页弹出成功确认，用户点击“确定”再返回开票记录列表；申请随后由后台任务依次进入“匹配中”“等待认账”“待确认”“待审核”“匹配失败”或后续开票状态，开票记录页在有运行中任务时每 3 秒刷新，不再额外展示提交成功的页内提示。
+- 开票记录表格的状态列随表格正常滚动，各状态沿用带颜色区分的“图标 + 状态文字”胶囊样式，不额外展示后台状态提示文案；等待认账、待确认和待审核状态可点击胶囊进入对应页面，匹配失败时继续提供申请人的重新匹配入口。
+- “到账日期 + 到账户名”查找以自然日为范围，到账户名为用户输入，并与共享 `bank_flows.counterparty_name` 精确匹配；“银行 + 流水号”查找使用银行名称和 `reference_no` 精确匹配。只允许收入金额大于 0 的流水进入候选，候选同时保留未认账、金额不足或已占用原因供状态判断。
+- 流水开票允许填写指定申请金额，也允许留空表示按所选流水的当前剩余可开票金额全额开票。留空申请以 `amount_mode = full_available` 和暂存金额 `0.00` 入队；匹配到单条流水自动预占，或申请人从多条候选中确认流水时，服务端在同一事务内锁定流水及全部金额分配、复算实时余额，将最终金额写回 `requested_amount` 后再建立预占。不能把“全额”解释为原始到账金额，也不能使用候选生成时的历史余额。
+- 匹配到一条可用已认账流水时自动预占申请金额并进入“待审核”；匹配到多条可用流水时进入“待确认”，申请人选择一条后再次锁定流水、复算可用金额并进入“待审核”。完全没有符合查询条件的流水时立即进入“匹配失败”，由申请人按需重新匹配；只有已经找到符合查询条件但尚未认账的流水时才进入“等待认账”，每 5 分钟重试，最长约 24 小时。
+- “等待认账”状态可进入开票请求确认页，查看匹配问题和原始开票内容，并由申请人经二次确认弹窗取消请求。页面不提供手动认账复查，后台任务继续每 5 分钟自动重试；流水已认账时仍会在事务内复算实时可开票余额，再进入待确认、待审核或匹配失败状态。
+- “待确认”页面的申请人可在二次确认后取消本次开票申请；服务端只允许取消本人仍处于待确认状态的申请，并在同一事务中释放可能存在的金额预占、停止匹配任务、取消候选流水选中状态，将申请标记为“已取消”并保留在开票记录中。
+- 管理员或财务人员可在开票审核页驳回开票；系统在同一事务内释放当前流水金额预占、清除已选流水并将申请退回“待确认”，随后由申请人重新选择流水。
+- 等待认账、待确认和待审核页面的操作成功并进入后续状态后，前端统一返回开票记录列表，由用户从最新状态入口继续处理。
+- 人工开票的提交幂等标识通过浏览器兼容的 UUID v4 生成器创建：优先使用 `crypto.randomUUID()`，普通 HTTP 环境回退到 `crypto.getRandomValues()`，旧环境再使用非安全随机数兜底，避免因浏览器 API 缺失导致整页空白。该标识仅用于重复提交去重，不作为认证或授权凭据。
+- 待审和开票中的申请金额通过 `invoice_flow_allocations` 预占；审核页只读展示本次实际开票金额，并标识金额是否来源于流水剩余全额。确认开票时由服务端固定使用事务内已确定的申请开票金额，不接受客户端修改，并将该金额记录到申请和分配记录。单笔流水允许对应多条开票分配，可用金额统一按“流水收入 - 待审/开票中预占 - 已开票实际金额”计算。
+- 流水匹配使用票据系统自己的数据库持久化队列，不直接复用认账平台的进程内队列；执行查找前使用与认账平台一致的 MySQL 命名锁协议。认账任务占用优先级锁时，票据匹配释放共享锁并等待，避免两个系统的数据库重任务并发挤占认账平台。
+- 人工开票表单仍保留订单开票的前端预览流程；订单匹配、订单队列和订单开票持久化尚未接入。
 - 提供 tRPC 健康接口、认证接口以及生产环境静态资源和 SPA 路由回退。
 - 提供本地开发、类型检查、生产构建、PM2 运行和带自动回滚的部署脚本。
 
 ### 尚未实现
 
-- `/dashboard` 数据面板尚未接入指标、统计或业务数据。
-- `/invoices` 和 `/invoices/new` 当前仅为前端静态原型，尚未接入真实申请、查询、队列、状态流转、导入导出或数据库表；页面测试数据和提交后的临时排队记录不得视为真实业务数据。
+- `/dashboard` 数据面板当前仅为静态样式原型，尚未接入真实指标、统计接口或业务数据。
+- 订单开票当前仍为前端临时预览，尚未接入订单明细匹配、数据库队列或状态持久化。
+- 流水待审页的“确认开票”用于记录本系统中的实际开票金额和成功状态；尚未对接外部电子票据服务、票据号码回写或票据文件。
 - `/refunds` 退款红冲尚未接入退款、红字冲销、审核或数据库表。
-- 当前没有票据业务 tRPC 路由、业务数据库表、SQL 迁移脚本或自动化测试脚本。
+- 当前未实现开票记录导入导出和退款红冲。
 
 新增业务功能时，先确认数据模型、权限边界、接口输入输出和与认账平台的共享范围，不要基于占位页面猜测业务规则。
 
@@ -56,25 +71,33 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - 前端使用 React、React Router、TanStack Query、tRPC React、Tailwind CSS 和 Radix UI 组件。
 - `src/main.tsx` 按 `BrowserRouter -> TRPCProvider -> AuthProvider -> App` 顺序装配应用。
 - `src/App.tsx` 负责路由保护、顶部导航、用户信息和业务页面入口。
-- `src/pages/InvoiceRecordsPage.tsx` 负责开票记录静态列表、状态样式和人工开票入口。
-- `src/components/InvoicePreviewModal.tsx` 负责“开票中”状态的票据式开票信息预览浮层。
-- `src/pages/ManualInvoicePage.tsx` 负责人工开票静态表单、开票方式切换和本地演示提交。
+- `src/pages/InvoiceRecordsPage.tsx` 查询真实流水开票记录、轮询运行中状态，并提供请求确认、候选确认、审核和失败后重新匹配入口。
+- `src/pages/ManualInvoicePage.tsx` 负责人工开票表单；流水开票提交真实申请，订单开票暂保留本地预览。
+- `src/pages/InvoiceRequestConfirmationPage.tsx` 展示等待认账问题、开票申请摘要和申请人联系信息，并提供申请人取消请求。
+- `src/pages/InvoiceFlowConfirmationPage.tsx` 查询并确认多条可用银行流水候选。
+- `src/pages/InvoiceReviewPage.tsx` 展示申请和已选流水，并由管理员或财务人员记录实际开票金额。
+- `src/components/InvoiceRequestMatchResult.tsx` 复用等待认账和待审核状态的“申请与流水匹配结果”模块。
 - `src/Login.tsx` 负责账号密码与动态验证码两阶段登录界面。
 - `src/hooks/useAuth.tsx` 维护前端用户状态，并封装登录、二次验证和退出操作。
 - `src/providers/trpc.tsx` 使用 `/api/trpc` 批量请求，固定携带 Cookie，并共享 QueryClient。
 - 后端使用 Hono 承载 HTTP 服务，使用 tRPC 定义类型安全接口，使用 Drizzle ORM 访问 MySQL。
-- `api/boot.ts` 在开发环境作为 Vite Hono 入口，在生产环境同时提供 API、静态资源和 SPA 回退。
-- `api/router.ts` 当前只注册 `ping` 和 `auth` 路由。
-- `db/schema.ts` 当前只映射共享认证所需的 `users` 和 `sessions` 表。
+- `api/boot.ts` 在开发环境作为 Vite Hono 入口，在生产环境同时提供 API、静态资源和 SPA 回退，并在配置数据库后启动流水匹配队列工作器。
+- `api/router.ts` 注册 `ping`、`auth` 和 `invoice` 路由。
+- `api/lib/invoiceFlowService.ts` 负责申请、候选、金额预占、状态流转和实际开票金额记录。
+- `api/lib/invoiceMatchQueue.ts` 负责数据库任务领取、租约恢复、等待认账和系统异常重试。
+- `api/lib/crossAppDbHeavyLock.ts` 实现与认账平台一致的数据库重任务命名锁和认账优先策略。
+- `db/schema.ts` 映射共享认证表、只读银行流水字段和票据业务表。
 
 ## 页面与路由
 
 ```text
 /login       登录与动态验证码验证
-/dashboard   数据面板，占位页
-/invoices    开票记录静态原型
-/invoices/new 人工开票静态表单
-/invoices/:invoiceId/review 静态开票审核页
+/dashboard   数据面板静态样式原型
+/invoices    真实流水开票记录与状态入口
+/invoices/new 人工开票表单
+/invoices/:invoiceId/request-confirmation 等待认账开票请求确认页
+/invoices/:invoiceId/confirm 多候选银行流水确认页
+/invoices/:invoiceId/review 流水开票审核与实际金额确认页
 /refunds     退款红冲，占位页
 ```
 
@@ -133,21 +156,36 @@ auth.login                 公共变更，账号密码登录
 auth.verifyTwoFactorLogin  公共变更，完成动态码登录
 auth.me                    公共查询，返回当前用户或 null
 auth.logout                登录后变更，删除当前会话
+invoice.create             登录后变更，创建流水开票申请和匹配任务
+invoice.list               登录后查询，读取开票记录
+invoice.detail             登录后查询，读取申请、选中流水和候选
+invoice.confirmFlow        登录后变更，申请人确认候选流水
+invoice.retryMatch         登录后变更，申请人重新提交匹配任务
+invoice.cancelRequest      登录后变更，申请人取消等待认账或待确认请求并保留记录
+invoice.rejectReview       管理员或财务变更，驳回开票并退回待确认
+invoice.markIssued         管理员或财务变更，记录实际开票金额
 ```
 
 - 使用 `publicQuery` 暴露无需登录的接口。
 - 使用 `authedQuery` 保护需要登录的接口；未登录时统一返回 `UNAUTHORIZED` 和“请先登录”。
 - 新增票据业务接口时，不要因为页面已受路由保护而省略服务端鉴权。
-- 当前角色仅作为用户信息返回和页面显示，尚未实现按 `admin`、`operator`、`finance` 的接口权限控制。
-- 新增敏感操作前必须先明确角色权限并在服务端执行检查，不能只隐藏前端按钮。
+- 候选确认、人工重试以及等待认账或待确认申请的取消均在服务端校验申请人本人；开票驳回和实际开票确认在服务端限制为 `admin` 或 `finance`。
+- 开票记录和申请详情当前对所有已登录角色可见；如需按部门或申请人隔离，必须同时调整查询接口，不能只改前端。
+- 新增敏感操作前必须明确角色权限并在服务端执行检查，不能只隐藏前端按钮。
 
 ## 数据库边界
 
 - `users` 和 `sessions` 是与认账平台共享的既有表，本项目的 Drizzle 定义必须与真实表结构保持兼容。
 - `users.role` 当前映射为 `admin`、`operator`、`finance`；前端分别显示管理员、运营人员、财务人员。
 - `sessions` 通过唯一令牌定位会话，并为令牌和用户 ID 建立索引。
-- 数据库连接由 `api/queries/connection.ts` 延迟创建，并使用 `mode: "planetscale"`。
-- 当前没有票据业务表。新增表、字段或索引时，先设计显式 SQL 迁移、更新 `db/schema.ts`，并在版本快照中记录变更和回滚风险。
+- `bank_flows` 是认账平台共享表，票据系统只读取匹配所需的 ID、银行、流水号、交易时间、收入、对方户名和认账状态，不修改认账结果。
+- 票据业务表包括 `invoice_requests`、`invoice_match_tasks`、`invoice_flow_candidates`、`invoice_flow_allocations` 和 `invoice_status_events`；建表脚本为 `migrate-v0.1.2-invoice-flow-queue.sql`。
+- `invoice_requests.amount_mode` 使用 `specified` 或 `full_available` 区分指定金额和流水剩余全额；增量迁移为 `migrate-v0.1.4-invoice-amount-mode.sql`，已有记录迁移后统一保持 `specified`。
+- `invoice_match_tasks` 是数据库持久化队列，使用状态、可执行时间和租约字段支持进程重启恢复；认账等待次数和连续系统异常次数分别记录，不能共用重试计数。
+- `invoice_flow_allocations.request_id` 唯一、`bank_flow_id` 非唯一；这一约束允许一个申请只占用一条流水，同时允许同一流水分多次开票。
+- 金额计算统一先转换为整数分，数据库以 `decimal(18,2)` 保存；预占和确认开票必须在事务内锁定申请、银行流水和该流水的全部分配记录后复算余额。
+- 数据库连接由 `api/queries/connection.ts` 延迟创建；认证查询使用 Drizzle，流水业务和命名锁使用 `mysql2/promise` 独立连接。
+- 首次启用流水开票时，必须先在同一共享数据库执行 `migrate-v0.1.2-invoice-flow-queue.sql`，再执行 `migrate-v0.1.4-invoice-amount-mode.sql`；已有基础业务表的环境部署包含全额开票模式的代码前只执行后一个增量迁移。两个脚本都不修改 `bank_flows`、`users` 或 `sessions`。
 - 不要直接使用 `drizzle schema push` 代替可审查、可回滚的迁移脚本。
 
 ## 环境约束
@@ -170,7 +208,9 @@ APP_SECRET    与认账平台一致的应用密钥
 - 服务端构建会外置 Hono、tRPC、MySQL、Drizzle、bcrypt、dotenv、superjson、zod 等运行依赖，因此服务器不能只保留 `dist/`，还必须有与锁文件匹配的生产依赖。
 - 生产启动命令为 `NODE_ENV=production PORT=3002 node dist/ticketBoot.js`。
 - 发布包必须包含预构建 `dist/`、`package.json`、`package-lock.json` 和当前版本快照；排除项和完整发版步骤以 `AGENTS.md` 为准。
+- 发布包统一通过 `npm run release:package` 生成，不再手工调用 `tar`。`scripts/package-release.sh` 会重新执行类型检查、测试和生产构建，设置 `COPYFILE_DISABLE=1` 禁止 macOS BSD tar 写入 AppleDouble 元数据，再调用 `scripts/validate-release-archive.mjs` 直接解析 gzip/tar 原始成员；发现 `._*`、敏感文件、不安全路径、缺失或空的必要文件时立即失败。
 - 每次发版把根目录 `deploy-update-optimized.sh` 作为源文件，另存为 `releases/deploy-update-optimized-vX-local.sh`；服务器直接执行该独立脚本并显式传入发布包路径。
+- `v0.1.4-local` 新增 `invoice_requests.amount_mode` 增量迁移。部署时先单独上传并执行 `migrate-v0.1.4-invoice-amount-mode.sql`，验证字段类型、非空约束和默认值后再切换应用代码；发布包内同时保留该 SQL 供审计和回溯。
 - `deploy-update-optimized.sh` 默认部署到 `/home/ubuntu/ticket-platform`，允许通过 `APP_DIR`、`PM2_NAME`、`APP_PORT` 和 `ACCESS_HOST` 覆盖。
 - 部署前检查压缩包路径安全、禁止目录、预构建入口、前端资源和锁文件。
 - 锁文件变化、服务器缺少 `node_modules` 或设置 `FORCE_NPM_INSTALL=1` 时，在暂存目录执行 `npm ci --omit=dev` 并验证运行依赖。
@@ -183,10 +223,14 @@ APP_SECRET    与认账平台一致的应用密钥
 | 文件 | 职责 |
 | --- | --- |
 | `src/App.tsx` | 路由保护、导航框架和业务页面入口 |
-| `src/pages/InvoiceRecordsPage.tsx` | 开票记录静态列表、测试数据和状态展示 |
-| `src/components/InvoicePreviewModal.tsx` | “开票中”状态的票据式开票信息预览浮层 |
-| `src/pages/InvoiceReviewPage.tsx` | “待审核”状态的静态审核页、票据预览和匹配结果展示 |
-| `src/pages/ManualInvoicePage.tsx` | 人工开票静态表单和本地演示提交 |
+| `src/pages/DashboardPage.tsx` | 数据面板静态指标卡和渠道汇总表示例 |
+| `src/pages/InvoiceRecordsPage.tsx` | 真实流水开票记录、状态轮询和后续操作入口 |
+| `src/pages/InvoiceRequestConfirmationPage.tsx` | 等待认账请求详情和取消请求 |
+| `src/pages/InvoiceFlowConfirmationPage.tsx` | 多条可用银行流水候选确认 |
+| `src/pages/InvoiceReviewPage.tsx` | 申请审核、流水余额展示和实际开票金额确认 |
+| `src/pages/ManualInvoicePage.tsx` | 人工开票表单和流水申请提交 |
+| `src/components/InvoiceRequestMatchResult.tsx` | 等待认账和待审核共用的申请与流水匹配结果 |
+| `src/lib/clientUuid.ts` | 兼容安全上下文和普通 HTTP 环境的前端 UUID v4 生成 |
 | `src/Login.tsx` | 账号密码与动态码两阶段登录界面 |
 | `src/hooks/useAuth.tsx` | 前端用户状态和认证操作封装 |
 | `src/providers/trpc.tsx` | tRPC 与 TanStack Query 客户端配置 |
@@ -195,16 +239,29 @@ APP_SECRET    与认账平台一致的应用密钥
 | `api/lib/twoFactor.ts` | 双因素密钥解密与动态码验证 |
 | `api/lib/twoFactorLoginTickets.ts` | 进程内二次登录票据生命周期 |
 | `api/lib/auth.ts` | 密码验证、会话令牌和用户恢复 |
+| `api/invoiceRouter.ts` | 流水开票 tRPC 接口和权限校验 |
+| `api/lib/invoiceFlowService.ts` | 流水查询、候选、金额预占和状态流转 |
+| `api/lib/invoiceMatchQueue.ts` | 持久化匹配队列和任务租约 |
+| `api/lib/crossAppDbHeavyLock.ts` | 跨票据/认账应用的数据库重任务锁 |
+| `api/lib/invoiceAmounts.ts` | 按分计算待审、已开票和可开票金额 |
 | `api/context.ts` | 从 Cookie 构造 tRPC 用户上下文 |
 | `api/boot.ts` | API、静态资源、SPA 回退和生产服务启动 |
-| `db/schema.ts` | 共享 `users`、`sessions` 表映射 |
+| `db/schema.ts` | 共享认证、银行流水和票据业务表映射 |
+| `migrate-v0.1.2-invoice-flow-queue.sql` | 流水开票和任务队列表迁移 |
+| `migrate-v0.1.4-invoice-amount-mode.sql` | 流水剩余全额开票金额模式增量迁移 |
 | `deploy-update-optimized.sh` | 发布包校验、依赖切换、健康检查和回滚 |
+| `scripts/package-release.sh` | 当前版本检查、构建、打包和独立部署脚本生成入口 |
+| `scripts/validate-release-archive.mjs` | 原始 tar 成员、禁止内容、必要文件和版本号校验 |
 
 ## 修改与验证要求
 
 - 修改认证链路时，至少覆盖账号不存在、账号停用、账号锁定、密码错误、无需双因素、需要双因素、票据过期、验证码错误、会话恢复和退出场景。
 - 修改路由时，同时检查直接访问、刷新、未登录跳转和未知路径回退。
 - 修改共享表映射或认证口径时，对照认账平台当前实现，不要只改票据系统一侧。
+- 修改流水查询或重任务执行方式时，对照认账平台的命名锁协议，并验证认账优先锁能让票据匹配任务主动让行。
+- 修改开票金额逻辑时，至少覆盖指定金额、留空后按实时剩余余额全额预占、待审预占、同一流水多次开票、余额不足和并发复算。
+- 修改开票驳回逻辑时，至少覆盖预占释放、选中流水清除、退回待确认、非财务角色操作，以及与确认开票并发时只能有一个事务成功。
+- 修改等待认账操作时，至少覆盖仍未认账、单条已认账、多条已认账、余额不足、无候选、非申请人操作、任务执行中和取消状态竞争。
 - 修改构建或部署逻辑时，确认 `dist/ticketBoot.js`、`dist/public/index.html` 和 `dist/public/assets/` 非空，并验证部署脚本仍能识别。
 - 每轮代码修改后至少运行 `npm run check` 和 `npm run build`；存在相关测试脚本时同步运行。
-- 当前 `package.json` 没有 `test` 脚本。未补充自动化测试前，完成汇报必须明确说明未运行自动化测试。
+- `npm test` 当前覆盖金额分位转换、指定/流水剩余全额模式、待审/开票中预占、已开票扣减和可用金额不为负数。

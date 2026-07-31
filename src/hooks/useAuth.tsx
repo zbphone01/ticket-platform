@@ -22,35 +22,39 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [localUser, setLocalUser] = useState<AuthUser | null>(null);
   const utils = trpc.useUtils();
   const meQuery = trpc.auth.me.useQuery(undefined, { retry: false, refetchOnWindowFocus: false });
+  const user = localUser ?? meQuery.data ?? null;
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
       if (!data.requiresTwoFactor) {
-        setUser(data.user);
-        utils.auth.me.invalidate();
+        setLocalUser(data.user);
+        utils.auth.me.setData(undefined, data.user);
+        void utils.auth.me.invalidate();
       }
     },
   });
   const verifyMutation = trpc.auth.verifyTwoFactorLogin.useMutation({
     onSuccess: (data) => {
-      setUser(data.user);
-      utils.auth.me.invalidate();
+      setLocalUser(data.user);
+      utils.auth.me.setData(undefined, data.user);
+      void utils.auth.me.invalidate();
     },
   });
   const logoutMutation = trpc.auth.logout.useMutation({
     onSuccess: () => {
-      setUser(null);
-      utils.invalidate();
+      setLocalUser(null);
+      utils.auth.me.setData(undefined, null);
+      void utils.invalidate();
     },
   });
 
   useEffect(() => {
-    if (meQuery.data) setUser(meQuery.data);
-    else if (meQuery.isError) setUser(null);
-  }, [meQuery.data, meQuery.isError]);
+    if (meQuery.isSuccess) setLocalUser(meQuery.data ?? null);
+    else if (meQuery.isError) setLocalUser(null);
+  }, [meQuery.data, meQuery.isError, meQuery.isSuccess]);
 
   const login = async (username: string, password: string) => {
     const result = await loginMutation.mutateAsync({ username, password });
@@ -70,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       logout: async () => {
         await logoutMutation.mutateAsync();
-        setUser(null);
+        setLocalUser(null);
       },
     }}>
       {children}
