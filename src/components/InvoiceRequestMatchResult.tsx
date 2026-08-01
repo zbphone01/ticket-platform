@@ -10,14 +10,16 @@ import {
 
 export type InvoiceRequestMatchSummary = {
   submittedAt: string;
-  lookupMethod: "account_name_date" | "bank_reference";
+  lookupMode: "exact" | "fuzzy";
+  lookupMethod: "account_name_date" | "bank_reference" | "account_name_month_keyword";
   arrivalDate: string | null;
+  arrivalMonth: string | null;
   accountName: string | null;
   bankName: string | null;
   referenceNo: string | null;
-  amountMode: "specified" | "full_available";
-  title: string;
-  taxNo: string;
+  amountMode: "specified" | "full_available" | "unspecified";
+  title: string | null;
+  taxNo: string | null;
   requestedAmount: number;
 };
 
@@ -47,6 +49,7 @@ function formatAmount(amount: number) {
 }
 
 function formatRequestedAmount(request: InvoiceRequestMatchSummary) {
+  if (request.amountMode === "unspecified") return "-";
   if (request.amountMode === "full_available") {
     return request.requestedAmount > 0
       ? `${formatAmount(request.requestedAmount)}（流水剩余全额）`
@@ -56,6 +59,9 @@ function formatRequestedAmount(request: InvoiceRequestMatchSummary) {
 }
 
 function waitingReason(candidate: InvoiceFlowMatchCandidate) {
+  if (candidate.exclusionCode === "FLOW_DETAIL_RECOGNITION") {
+    return "该银行到账属于明细认账，不支持流水开票";
+  }
   if (candidate.exclusionCode === "FLOW_NOT_RECOGNIZED") {
     return "该流水未认账，暂不能开票";
   }
@@ -75,10 +81,13 @@ export function InvoiceRequestMatchResult({
   const selectedCandidate = candidates.find((candidate) => candidate.isSelected) ?? candidates[0];
   const titleMismatch = !isWaiting
     && Boolean(selectedCandidate)
-    && request.title.trim() !== (selectedCandidate?.counterpartyName || "").trim();
-  const matchingCondition = request.lookupMethod === "account_name_date"
-    ? [request.arrivalDate, request.accountName].filter(Boolean).join("/")
-    : [request.bankName, request.referenceNo].filter(Boolean).join("/");
+    && Boolean(request.title)
+    && request.title?.trim() !== (selectedCandidate?.counterpartyName || "").trim();
+  const matchingCondition = request.lookupMode === "fuzzy"
+    ? [request.arrivalMonth, request.accountName].filter(Boolean).join("/")
+    : request.lookupMethod === "account_name_date"
+      ? [request.arrivalDate, request.accountName].filter(Boolean).join("/")
+      : [request.bankName, request.referenceNo].filter(Boolean).join("/");
 
   return (
     <section
@@ -117,8 +126,8 @@ export function InvoiceRequestMatchResult({
               { label: "申请来源", value: "人工开票" },
               { label: "开票方式", value: "流水开票" },
               { label: "匹配条件", value: matchingCondition || "-" },
-              { label: "票据抬头", value: request.title },
-              { label: "统一社会信用代码", value: request.taxNo, mono: true },
+              { label: "票据抬头", value: request.title || "-" },
+              { label: "统一社会信用代码", value: request.taxNo || "-", mono: true },
               { label: "申请开票金额", value: formatRequestedAmount(request), strong: true },
             ].map((item) => (
               <div key={item.label}>

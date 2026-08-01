@@ -22,6 +22,7 @@ import { trpc } from "../providers/trpc";
 import type { InvoicePreviewRecord } from "./InvoiceRecordsPage";
 
 type InvoiceMethod = "bank_flow" | "order";
+type BankFlowLookupMode = "exact" | "fuzzy";
 type BankFlowLookupMethod = "account_name" | "reference_no";
 
 const fieldClassName = "h-10 border-sky-100 bg-white focus-visible:border-sky-400 focus-visible:ring-sky-100";
@@ -70,9 +71,11 @@ export default function ManualInvoicePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [method, setMethod] = useState<InvoiceMethod>("bank_flow");
+  const [bankFlowLookupMode, setBankFlowLookupMode] = useState<BankFlowLookupMode>("exact");
   const [bankFlowLookupMethod, setBankFlowLookupMethod] = useState<BankFlowLookupMethod>("account_name");
   const [submitError, setSubmitError] = useState("");
   const [queuedRequestId, setQueuedRequestId] = useState<number | null>(null);
+  const [queuedLookupMode, setQueuedLookupMode] = useState<BankFlowLookupMode | null>(null);
   const [idempotencyKey] = useState(createClientUuid);
   const createInvoice = trpc.invoice.create.useMutation();
   const applicantName = user?.name || user?.username || "";
@@ -81,6 +84,7 @@ export default function ManualInvoicePage() {
     event.preventDefault();
     setSubmitError("");
     const formData = new FormData(event.currentTarget);
+    const isFuzzyLookup = method === "bank_flow" && bankFlowLookupMode === "fuzzy";
     const amountInput = String(formData.get("amount") || "").trim();
     const orderNos = method === "order"
       ? Array.from(new Set(
@@ -107,35 +111,42 @@ export default function ManualInvoicePage() {
       try {
         const created = await createInvoice.mutateAsync({
           idempotencyKey,
-          lookupMethod: bankFlowLookupMethod === "account_name"
-            ? "account_name_date"
-            : "bank_reference",
-          arrivalDate: bankFlowLookupMethod === "account_name"
+          lookupMode: bankFlowLookupMode,
+          lookupMethod: isFuzzyLookup
+            ? "account_name_month_keyword"
+            : bankFlowLookupMethod === "account_name"
+              ? "account_name_date"
+              : "bank_reference",
+          arrivalDate: !isFuzzyLookup && bankFlowLookupMethod === "account_name"
             ? String(formData.get("arrivalDate") || "")
             : undefined,
-          accountName: bankFlowLookupMethod === "account_name"
+          arrivalMonth: isFuzzyLookup
+            ? String(formData.get("arrivalMonth") || "")
+            : undefined,
+          accountName: isFuzzyLookup || bankFlowLookupMethod === "account_name"
             ? String(formData.get("accountName") || "")
             : undefined,
-          bankName: bankFlowLookupMethod === "reference_no"
+          bankName: !isFuzzyLookup && bankFlowLookupMethod === "reference_no"
             ? String(formData.get("bank") || "")
             : undefined,
-          referenceNo: bankFlowLookupMethod === "reference_no"
+          referenceNo: !isFuzzyLookup && bankFlowLookupMethod === "reference_no"
             ? String(formData.get("referenceNo") || "")
             : undefined,
-          amountMode: amountInput ? "specified" : "full_available",
-          requestedAmount: amountInput ? Number(amountInput) : undefined,
-          title: String(formData.get("title") || ""),
-          taxNo: String(formData.get("taxNo") || ""),
-          applicantPhone: String(formData.get("applicantPhone") || ""),
-          applicantEmail: String(formData.get("applicantEmail") || ""),
-          mailingAddress: String(formData.get("mailingAddress") || ""),
-          remarks: String(formData.get("remarks") || ""),
+          amountMode: isFuzzyLookup ? undefined : amountInput ? "specified" : "full_available",
+          requestedAmount: !isFuzzyLookup && amountInput ? Number(amountInput) : undefined,
+          title: isFuzzyLookup ? undefined : String(formData.get("title") || ""),
+          taxNo: isFuzzyLookup ? undefined : String(formData.get("taxNo") || ""),
+          applicantPhone: isFuzzyLookup ? undefined : String(formData.get("applicantPhone") || ""),
+          applicantEmail: isFuzzyLookup ? undefined : String(formData.get("applicantEmail") || ""),
+          mailingAddress: isFuzzyLookup ? undefined : String(formData.get("mailingAddress") || ""),
+          remarks: isFuzzyLookup ? undefined : String(formData.get("remarks") || ""),
         });
         if (created.status !== "queued") {
           setSubmitError("申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
           return;
         }
         setQueuedRequestId(created.id);
+        setQueuedLookupMode(bankFlowLookupMode);
       } catch (error) {
         setSubmitError(error instanceof Error ? error.message : "提交开票申请失败");
       }
@@ -233,81 +244,128 @@ export default function ManualInvoicePage() {
               <>
                 <fieldset className="sm:col-span-2">
                   <legend className="mb-3 text-sm font-medium text-slate-700">
-                    到账记录查找方式 <RequiredMark />
+                    查找模式 <RequiredMark />
                   </legend>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
                       type="button"
                       className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                        bankFlowLookupMethod === "account_name"
+                        bankFlowLookupMode === "exact"
                           ? "border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200"
                           : "border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40"
                       }`}
-                      onClick={() => setBankFlowLookupMethod("account_name")}
-                      aria-pressed={bankFlowLookupMethod === "account_name"}
+                      onClick={() => setBankFlowLookupMode("exact")}
+                      aria-pressed={bankFlowLookupMode === "exact"}
                     >
                       <Search className="size-4" aria-hidden="true" />
-                      通过到账户名查找
+                      精确查找
                     </button>
                     <button
                       type="button"
                       className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                        bankFlowLookupMethod === "reference_no"
+                        bankFlowLookupMode === "fuzzy"
                           ? "border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200"
                           : "border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40"
                       }`}
-                      onClick={() => setBankFlowLookupMethod("reference_no")}
-                      aria-pressed={bankFlowLookupMethod === "reference_no"}
+                      onClick={() => setBankFlowLookupMode("fuzzy")}
+                      aria-pressed={bankFlowLookupMode === "fuzzy"}
                     >
                       <Search className="size-4" aria-hidden="true" />
-                      通过流水号查找
+                      模糊查找
                     </button>
                   </div>
                 </fieldset>
 
-                {bankFlowLookupMethod === "account_name" ? (
+                {bankFlowLookupMode === "exact" ? (
                   <>
-                    <FormField id="arrivalDate" label="到账日期">
-                      <div className="relative">
-                        <CalendarClock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-                        <Input
-                          id="arrivalDate"
-                          name="arrivalDate"
-                          type="date"
-                          required
-                          className={`${fieldClassName} pl-9`}
-                        />
+                    <fieldset className="sm:col-span-2">
+                      <legend className="mb-3 text-sm font-medium text-slate-700">
+                        到账记录查找方式 <RequiredMark />
+                      </legend>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                            bankFlowLookupMethod === "account_name"
+                              ? "border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40"
+                          }`}
+                          onClick={() => setBankFlowLookupMethod("account_name")}
+                          aria-pressed={bankFlowLookupMethod === "account_name"}
+                        >
+                          <Search className="size-4" aria-hidden="true" />
+                          通过到账户名查找
+                        </button>
+                        <button
+                          type="button"
+                          className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                            bankFlowLookupMethod === "reference_no"
+                              ? "border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40"
+                          }`}
+                          onClick={() => setBankFlowLookupMethod("reference_no")}
+                          aria-pressed={bankFlowLookupMethod === "reference_no"}
+                        >
+                          <Search className="size-4" aria-hidden="true" />
+                          通过流水号查找
+                        </button>
                       </div>
-                    </FormField>
-                    <FormField id="accountName" label="到账户名">
-                      <Input
-                        id="accountName"
-                        name="accountName"
-                        required
-                        maxLength={200}
-                        placeholder="请输入银行流水中的对方户名"
-                        className={fieldClassName}
-                      />
-                    </FormField>
+                    </fieldset>
+
+                    {bankFlowLookupMethod === "account_name" ? (
+                      <>
+                        <FormField id="arrivalDate" label="到账日期">
+                          <div className="relative">
+                            <CalendarClock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                            <Input id="arrivalDate" name="arrivalDate" type="date" required className={`${fieldClassName} pl-9`} />
+                          </div>
+                        </FormField>
+                        <FormField id="accountName" label="到账户名">
+                          <Input id="accountName" name="accountName" required maxLength={200} placeholder="请输入银行流水中的对方户名" className={fieldClassName} />
+                        </FormField>
+                      </>
+                    ) : (
+                      <>
+                        <FormField id="bank" label="银行">
+                          <select
+                            id="bank"
+                            name="bank"
+                            required
+                            defaultValue=""
+                            className={`${fieldClassName} w-full rounded-md border px-3 text-sm text-slate-700 outline-none transition-shadow focus:border-sky-400 focus:ring-4 focus:ring-sky-100`}
+                          >
+                            <option value="" disabled>请选择银行</option>
+                            <option>工商银行</option>
+                            <option>广发银行</option>
+                            <option>中国银行</option>
+                          </select>
+                        </FormField>
+                        <FormField id="referenceNo" label="流水号">
+                          <Input id="referenceNo" name="referenceNo" required maxLength={100} placeholder="请输入银行流水号" className={fieldClassName} />
+                        </FormField>
+                      </>
+                    )}
                   </>
                 ) : (
                   <>
-                    <FormField id="bank" label="银行">
-                      <select
-                        id="bank"
-                        name="bank"
-                        required
-                        defaultValue=""
-                        className={`${fieldClassName} w-full rounded-md border px-3 text-sm text-slate-700 outline-none transition-shadow focus:border-sky-400 focus:ring-4 focus:ring-sky-100`}
-                      >
-                        <option value="" disabled>请选择银行</option>
-                        <option>工商银行</option>
-                        <option>广发银行</option>
-                        <option>中国银行</option>
-                      </select>
+                    <FormField id="arrivalMonth" label="到账月份">
+                      <div className="relative">
+                        <CalendarClock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                        <Input
+                          id="arrivalMonth"
+                          name="arrivalMonth"
+                          type="month"
+                          required
+                          aria-describedby="arrival-month-help"
+                          className={`${fieldClassName} pl-9`}
+                        />
+                      </div>
+                      <p id="arrival-month-help" className="text-xs leading-5 text-slate-400">
+                        若月份选择器无法打开，请按 YYYY-MM 格式手动填写，例如 2026-08。
+                      </p>
                     </FormField>
-                    <FormField id="referenceNo" label="流水号">
-                      <Input id="referenceNo" name="referenceNo" required maxLength={100} placeholder="请输入银行流水号" className={fieldClassName} />
+                    <FormField id="accountName" label="到账户名关键字">
+                      <Input id="accountName" name="accountName" required maxLength={200} placeholder="请输入到账户名关键字" className={fieldClassName} />
                     </FormField>
                   </>
                 )}
@@ -334,7 +392,8 @@ export default function ManualInvoicePage() {
             )}
           </div>
 
-          <div className="grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-2">
+          {method !== "bank_flow" || bankFlowLookupMode === "exact" ? (
+            <div className="grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-2">
             <FormField id="title" label="票据抬头">
               <div className="relative">
                 <Building2 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
@@ -414,7 +473,8 @@ export default function ManualInvoicePage() {
                 </div>
               </FormField>
             </div>
-          </div>
+            </div>
+          ) : null}
         </div>
 
         {submitError ? (
@@ -450,18 +510,22 @@ export default function ManualInvoicePage() {
               <CircleCheckBig className="size-6" aria-hidden="true" />
             </span>
             <h2 id="invoice-submit-success-title" className="mt-4 text-lg font-semibold text-slate-900">
-              提交成功
+              {queuedLookupMode === "fuzzy" ? "流水查找中" : "提交成功"}
             </h2>
+            {queuedLookupMode === "fuzzy" ? (
+              <p className="mt-2 text-sm text-slate-500">请稍后进行确认</p>
+            ) : null}
             <Button
               type="button"
               autoFocus
               className="mt-6 h-10 w-full bg-sky-600 text-white hover:bg-sky-700"
               onClick={() => {
                 setQueuedRequestId(null);
+                setQueuedLookupMode(null);
                 navigate("/invoices", { replace: true });
               }}
             >
-              确定
+              {queuedLookupMode === "fuzzy" ? "关闭" : "确定"}
             </Button>
           </div>
         </div>

@@ -41,7 +41,7 @@ export type InvoicePreviewRecord = {
 };
 
 type DisplayRecord = InvoicePreviewRecord & {
-  amountMode?: "specified" | "full_available";
+  amountMode?: "specified" | "full_available" | "unspecified";
   accountName?: string;
   failureMessage?: string | null;
   applicantId?: number;
@@ -188,8 +188,8 @@ export default function InvoiceRecordsPage() {
       ? record.invoiceAmount
       : record.requestedAmount,
     amountMode: record.amountMode,
-    title: record.title,
-    taxNo: record.taxNo,
+    title: record.title || "-",
+    taxNo: record.taxNo || "-",
     status: record.status,
     accountName: record.accountName || record.selectedCounterpartyName || "-",
     failureMessage: record.failureMessage,
@@ -261,7 +261,9 @@ export default function InvoiceRecordsPage() {
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-5 py-4 text-right font-semibold tabular-nums text-slate-800">
-                    {record.amountMode === "full_available" && record.amount <= 0
+                    {record.amountMode === "unspecified"
+                      ? "-"
+                      : record.amountMode === "full_available" && record.amount <= 0
                       ? "到账可开票全额"
                       : formatAmount(record.amount)}
                   </td>

@@ -87,7 +87,7 @@ export default function InvoiceRequestConfirmationPage() {
   const canManage = Number(user?.id) === request.applicantId;
   const applicantDetails = [
     { label: "申请人姓名", value: request.applicantName, icon: UserRound },
-    { label: "申请人手机号", value: request.applicantPhone, icon: Phone },
+    { label: "申请人手机号", value: request.applicantPhone || "-", icon: Phone },
     { label: "申请人邮箱", value: request.applicantEmail || "-", icon: Mail },
     { label: "邮寄地址", value: request.mailingAddress || "-", icon: MapPin },
     { label: "备注", value: request.remarks || "-", icon: MessageSquareText },
@@ -133,7 +133,9 @@ export default function InvoiceRequestConfirmationPage() {
 
       <InvoiceRequestMatchResult
         request={request}
-        candidates={request.candidates}
+        candidates={request.selectedBankFlowId
+          ? request.candidates.filter((candidate) => candidate.isSelected)
+          : request.candidates}
         mode="waiting"
       />
 

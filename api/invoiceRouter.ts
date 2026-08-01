@@ -23,15 +23,77 @@ function isCalendarDate(value: string) {
 
 const createInput = z.object({
   idempotencyKey: z.string().uuid("提交标识无效"),
-  lookupMethod: z.enum(["account_name_date", "bank_reference"]),
+  lookupMode: z.enum(["exact", "fuzzy"]).default("exact"),
+  lookupMethod: z.enum(["account_name_date", "bank_reference", "account_name_month_keyword"]),
   arrivalDate: z.string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "到账日期格式错误")
     .refine(isCalendarDate, "到账日期无效")
     .optional(),
+  arrivalMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "到账月份格式错误").optional(),
   accountName: z.string().trim().max(200, "到账户名最长200字").optional(),
   bankName: z.string().trim().max(50, "银行名称最长50字").optional(),
   referenceNo: z.string().trim().max(100, "流水号最长100字").optional(),
-  amountMode: z.enum(["specified", "full_available"]).default("specified"),
+  amountMode: z.enum(["specified", "full_available"]).optional(),
+  requestedAmount: z.number().positive("申请开票金额必须大于0").max(9999999999999999).optional(),
+  title: z.string().trim().min(1, "票据抬头不能为空").max(200).optional(),
+  taxNo: z.string().trim().regex(/^[0-9A-Za-z]{18}$/, "统一社会信用代码必须为18位字母或数字").optional(),
+  applicantPhone: z.string().trim().regex(/^1[3-9][0-9]{9}$/, "请输入正确的11位手机号").optional(),
+  applicantEmail: z.string().trim().email("申请人邮箱格式错误").max(255).optional().or(z.literal("")),
+  mailingAddress: z.string().trim().max(500, "邮寄地址最长500字").optional(),
+  remarks: z.string().trim().max(1000, "备注最长1000字").optional(),
+}).superRefine((input, context) => {
+  if (input.lookupMode === "fuzzy") {
+    if (input.lookupMethod !== "account_name_month_keyword") {
+      context.addIssue({ code: "custom", path: ["lookupMethod"], message: "模糊查找方式无效" });
+    }
+    if (!input.arrivalMonth) {
+      context.addIssue({ code: "custom", path: ["arrivalMonth"], message: "请选择到账月份" });
+    }
+    if (!input.accountName) {
+      context.addIssue({ code: "custom", path: ["accountName"], message: "请输入到账户名关键字" });
+    }
+    return;
+  }
+
+  if (!input.amountMode) {
+    context.addIssue({ code: "custom", path: ["amountMode"], message: "请选择申请金额模式" });
+  }
+  if (input.amountMode === "specified" && input.requestedAmount === undefined) {
+    context.addIssue({ code: "custom", path: ["requestedAmount"], message: "请输入申请开票金额" });
+  }
+  if (input.amountMode === "full_available" && input.requestedAmount !== undefined) {
+    context.addIssue({ code: "custom", path: ["requestedAmount"], message: "到账全额模式无需填写申请金额" });
+  }
+  if (!input.title) {
+    context.addIssue({ code: "custom", path: ["title"], message: "票据抬头不能为空" });
+  }
+  if (!input.taxNo) {
+    context.addIssue({ code: "custom", path: ["taxNo"], message: "请输入统一社会信用代码" });
+  }
+  if (!input.applicantPhone) {
+    context.addIssue({ code: "custom", path: ["applicantPhone"], message: "请输入申请人手机号" });
+  }
+  if (input.lookupMethod === "account_name_date") {
+    if (!input.arrivalDate) {
+      context.addIssue({ code: "custom", path: ["arrivalDate"], message: "请选择到账日期" });
+    }
+    if (!input.accountName) {
+      context.addIssue({ code: "custom", path: ["accountName"], message: "请输入到账户名" });
+    }
+  } else if (input.lookupMethod === "bank_reference") {
+    if (!input.bankName) {
+      context.addIssue({ code: "custom", path: ["bankName"], message: "请选择银行" });
+    }
+    if (!input.referenceNo) {
+      context.addIssue({ code: "custom", path: ["referenceNo"], message: "请输入流水号" });
+    }
+  } else {
+    context.addIssue({ code: "custom", path: ["lookupMethod"], message: "精确查找方式无效" });
+  }
+});
+
+const supplementInput = z.object({
+  amountMode: z.enum(["specified", "full_available"]),
   requestedAmount: z.number().positive("申请开票金额必须大于0").max(9999999999999999).optional(),
   title: z.string().trim().min(1, "票据抬头不能为空").max(200),
   taxNo: z.string().trim().regex(/^[0-9A-Za-z]{18}$/, "统一社会信用代码必须为18位字母或数字"),
@@ -45,21 +107,6 @@ const createInput = z.object({
   }
   if (input.amountMode === "full_available" && input.requestedAmount !== undefined) {
     context.addIssue({ code: "custom", path: ["requestedAmount"], message: "到账全额模式无需填写申请金额" });
-  }
-  if (input.lookupMethod === "account_name_date") {
-    if (!input.arrivalDate) {
-      context.addIssue({ code: "custom", path: ["arrivalDate"], message: "请选择到账日期" });
-    }
-    if (!input.accountName) {
-      context.addIssue({ code: "custom", path: ["accountName"], message: "请输入到账户名" });
-    }
-  } else {
-    if (!input.bankName) {
-      context.addIssue({ code: "custom", path: ["bankName"], message: "请选择银行" });
-    }
-    if (!input.referenceNo) {
-      context.addIssue({ code: "custom", path: ["referenceNo"], message: "请输入流水号" });
-    }
   }
 });
 
@@ -99,10 +146,16 @@ export const invoiceRouter = createRouter({
     .input(z.object({
       requestId: z.number().int().positive(),
       bankFlowId: z.number().int().positive(),
+      supplement: supplementInput.optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       try {
-        return await confirmInvoiceCandidate(input.requestId, input.bankFlowId, Number(ctx.user.id));
+        return await confirmInvoiceCandidate(
+          input.requestId,
+          input.bankFlowId,
+          Number(ctx.user.id),
+          input.supplement,
+        );
       } catch (error) {
         businessError(error);
       }

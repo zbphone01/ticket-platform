@@ -19,6 +19,7 @@ type ClaimedTaskRow = RowDataPacket & {
 type WorkerState = {
   started: boolean;
   running: boolean;
+  processTask: typeof processInvoiceMatchTask;
   timer?: NodeJS.Timeout;
 };
 
@@ -30,6 +31,7 @@ function getWorkerState() {
   globalWorkerState.__ticketInvoiceMatchWorker ??= {
     started: false,
     running: false,
+    processTask: processInvoiceMatchTask,
   };
   return globalWorkerState.__ticketInvoiceMatchWorker;
 }
@@ -169,7 +171,7 @@ async function pollQueue(leaseOwner: string) {
       try {
         await runWithCrossAppDbHeavyLock(
           "invoice-flow-lookup",
-          () => processInvoiceMatchTask(task.id, task.requestId, task.attemptCount),
+          () => state.processTask(task.id, task.requestId, task.attemptCount),
         );
       } catch (error) {
         console.error(`[InvoiceMatchQueue] request ${task.requestId} failed:`, error);
@@ -185,6 +187,7 @@ async function pollQueue(leaseOwner: string) {
 
 export function startInvoiceMatchWorker() {
   const state = getWorkerState();
+  state.processTask = processInvoiceMatchTask;
   if (state.started) return;
   state.started = true;
   const leaseOwner = `ticket-${process.pid}-${randomUUID().slice(0, 8)}`;

@@ -47,7 +47,7 @@ const detailColumns: Array<{
 ];
 
 const columnGridClass =
-  "grid-cols-[100px_minmax(260px,1fr)_90px_90px_110px_150px_minmax(180px,1fr)]";
+  "grid-cols-[90px_minmax(220px,1fr)_70px_70px_100px_130px_minmax(220px,1fr)]";
 
 function maskInvoiceIdentifier(value: string) {
   return value.replace(/[a-zA-Z0-9]/g, "x");
@@ -111,7 +111,9 @@ export function InvoiceTicketPreview({ data }: { data: InvoicePreviewData }) {
                 <div
                   className={`px-2 py-2 ${
                     column.align === "center" ? "text-center" : ""
-                  } ${column.align === "right" ? "text-right tabular-nums" : ""}`}
+                  } ${column.align === "right" ? "text-right tabular-nums" : ""} ${
+                    column.key === "remarks" ? "break-all whitespace-normal leading-5" : ""
+                  }`}
                   key={`${rowIndex}-${column.key}`}
                 >
                   {item[column.key]}

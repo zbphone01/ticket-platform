@@ -3,7 +3,7 @@ name: ticket-platform
 description: 票据管理系统的项目知识与维护指南，记录当前已实现功能、共享认证、双因素验证、会话管理、前后端路由、数据库边界、构建和部署关键逻辑。处理本项目的功能开发、认证调整、数据库映射、界面修改、构建打包、部署或排错时使用。
 ---
 
-# 票据管理系统 v0.1.4-local
+# 票据管理系统 v0.1.5-local
 
 ## 使用原则
 
@@ -16,18 +16,19 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 ## 项目状态
 
 - 本地项目：`/Users/zhangbin/Documents/票据系统`
-- 当前版本：`v0.1.4-local`，版本号来源于 `package.json` 和 `package-lock.json`。
+- 当前版本：`v0.1.5-local`，版本号来源于 `package.json` 和 `package-lock.json`。
 - Skill 文件：`docs/ticket-platform-SKILL.md`
-- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.4-local.md`
-- 当前部署说明：`docs/DEPLOY_v0.1.4-local.md`
+- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.5-local.md`
+- 当前部署说明：`docs/DEPLOY_v0.1.5-local.md`
 - 默认开发与服务端口：`3002`
 - PM2 应用名：`ticket-platform`
 - 服务端构建入口：`dist/ticketBoot.js`
 - 前端构建目录：`dist/public/`
-- 当前发布包：`releases/ticket-platform-v0.1.4-local.tar.gz`
-- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.4-local.sh`
+- 当前发布包：`releases/ticket-platform-v0.1.5-local.tar.gz`
+- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.5-local.sh`
 - 基础业务表迁移脚本：`migrate-v0.1.2-invoice-flow-queue.sql`
 - 全额开票模式增量迁移脚本：`migrate-v0.1.4-invoice-amount-mode.sql`
+- 流水模糊查找增量迁移脚本：`migrate-v0.1.5-invoice-fuzzy-lookup.sql`
 - 推荐部署脚本：`deploy-update-optimized.sh`
 
 ## 当前功能范围
@@ -40,18 +41,22 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - 支持服务端会话创建、浏览器会话恢复、受保护路由和退出登录。
 - 登录后显示票据系统顶部导航、当前用户名称或用户名、角色名称和退出入口。
 - 提供数据面板静态样式原型和退款红冲占位页面。数据面板使用明确标注的演示数据展示本年度已开票数、当前可开票数、待审开票数，以及按公益平台和银行到账户汇总的收入金额、开票金额、已开票数量和可开票金额；年度选择当前只更新前端展示文案。
-- 已接入真实的人工流水开票申请、数据库记录、匹配队列、候选确认、待审和确认开票状态流转。提交接口返回“排队中”后，人工开票页弹出成功确认，用户点击“确定”再返回开票记录列表；申请随后由后台任务依次进入“匹配中”“等待认账”“待确认”“待审核”“匹配失败”或后续开票状态，开票记录页在有运行中任务时每 3 秒刷新，不再额外展示提交成功的页内提示。
+- 已接入真实的人工流水开票申请、数据库记录、匹配队列、候选确认、待审和确认开票状态流转。精确查找提交接口返回“排队中”后显示“提交成功”，模糊查找显示“流水查找中，请稍后进行确认”；用户关闭弹窗后返回开票记录列表。申请随后由后台任务依次进入“匹配中”“等待认账”“待确认”“待审核”“匹配失败”或后续开票状态，开票记录页在有运行中任务时每 3 秒刷新。
 - 开票记录表格的状态列随表格正常滚动，各状态沿用带颜色区分的“图标 + 状态文字”胶囊样式，不额外展示后台状态提示文案；等待认账、待确认和待审核状态可点击胶囊进入对应页面，匹配失败时继续提供申请人的重新匹配入口。
-- “到账日期 + 到账户名”查找以自然日为范围，到账户名为用户输入，并与共享 `bank_flows.counterparty_name` 精确匹配；“银行 + 流水号”查找使用银行名称和 `reference_no` 精确匹配。只允许收入金额大于 0 的流水进入候选，候选同时保留未认账、金额不足或已占用原因供状态判断。
+- 流水查找分为精确查找和模糊查找。精确查找保留“到账日期 + 到账户名”和“银行 + 流水号”：前者以自然日为范围并与 `bank_flows.counterparty_name` 精确匹配，后者按银行名称和 `reference_no` 精确匹配。模糊查找只提交到账月份和到账户名关键字，以自然月为时间范围并按户名包含关键字查询；关键字中的 `%`、`_` 和转义字符按原字符匹配。只允许收入金额大于 0 的流水进入候选，候选同时保留未认账、金额不足或已占用原因供状态判断。
+- 流水开票禁止使用明细认账的银行到账。服务端以到账认账证据优先：`bank_flows.income_rule_id` 或 `match_results.income_rule_id` 非空时视为到账认账；否则，存在 `match_results.rule_item_id`、多日明细匹配组关系，或流水任务关联的到账配置类型为“明细认账”时视为明细认账。明细认账候选保留展示但不可选择，进入待审核前的预占事务和最终确认开票事务必须再次校验；已选择的未认账流水后来确定为明细认账时，清除选择并返回待确认。`match_results.recognition_type` 表示“银行直捐/渠道捐赠”，不得用它判断到账认账或明细认账。
+- 模糊查找创建时不提交票据抬头、税号、金额和联系人等开票资料，以 `amount_mode = unspecified` 和暂存金额 `0.00` 入队。只要查找到至少一条流水，无论候选数量和认账状态都进入“待确认”，不自动选中流水；完全没有匹配流水时进入“匹配失败”。银行流水确认页对缺失申请信息显示“-”，展示全部模糊匹配候选及其认账或不可用原因，并在候选流水下方提供“票据申请信息”补录表单。
+- 模糊查找的申请人在确认页选择流水并补录票据抬头、统一社会信用代码、申请金额、手机号、邮箱、邮寄地址和备注。所选流水已认账时，服务端在同一事务内锁定申请、候选、银行流水及金额分配，保存补录内容、复算余额、建立预占并进入“待审核”；补录金额留空时转为 `full_available`，按所选流水事务内实时剩余可开票金额全额预占。所选流水未认账时，同一事务先保存选中流水和补录资料，申请进入“等待认账”并重置约 24 小时的后台重试窗口；后续只跟踪所选流水，认账后再复算余额并进入“待审核”。
 - 流水开票允许填写指定申请金额，也允许留空表示按所选流水的当前剩余可开票金额全额开票。留空申请以 `amount_mode = full_available` 和暂存金额 `0.00` 入队；匹配到单条流水自动预占，或申请人从多条候选中确认流水时，服务端在同一事务内锁定流水及全部金额分配、复算实时余额，将最终金额写回 `requested_amount` 后再建立预占。不能把“全额”解释为原始到账金额，也不能使用候选生成时的历史余额。
-- 匹配到一条可用已认账流水时自动预占申请金额并进入“待审核”；匹配到多条可用流水时进入“待确认”，申请人选择一条后再次锁定流水、复算可用金额并进入“待审核”。完全没有符合查询条件的流水时立即进入“匹配失败”，由申请人按需重新匹配；只有已经找到符合查询条件但尚未认账的流水时才进入“等待认账”，每 5 分钟重试，最长约 24 小时。
+- 精确查找只匹配到一条原始流水且该流水可用、已认账时，自动预占申请金额并进入“待审核”；匹配到两条及以上原始流水时，无论各候选当前是否认账或可用，都进入“待确认”。确认页展示全部候选，只有可用候选可以选择，未认账、明细认账、金额不足或已占用候选禁用并显示原因。模糊查找命中任意流水时均先进入“待确认”，只有模糊申请可以选择未认账流水并进入“等待认账”。完全没有符合查询条件的流水时立即进入“匹配失败”，由申请人按需重新匹配。等待认账任务每 5 分钟重试，最长约 24 小时。
 - “等待认账”状态可进入开票请求确认页，查看匹配问题和原始开票内容，并由申请人经二次确认弹窗取消请求。页面不提供手动认账复查，后台任务继续每 5 分钟自动重试；流水已认账时仍会在事务内复算实时可开票余额，再进入待确认、待审核或匹配失败状态。
 - “待确认”页面的申请人可在二次确认后取消本次开票申请；服务端只允许取消本人仍处于待确认状态的申请，并在同一事务中释放可能存在的金额预占、停止匹配任务、取消候选流水选中状态，将申请标记为“已取消”并保留在开票记录中。
 - 管理员或财务人员可在开票审核页驳回开票；系统在同一事务内释放当前流水金额预占、清除已选流水并将申请退回“待确认”，随后由申请人重新选择流水。
 - 等待认账、待确认和待审核页面的操作成功并进入后续状态后，前端统一返回开票记录列表，由用户从最新状态入口继续处理。
 - 人工开票的提交幂等标识通过浏览器兼容的 UUID v4 生成器创建：优先使用 `crypto.randomUUID()`，普通 HTTP 环境回退到 `crypto.getRandomValues()`，旧环境再使用非安全随机数兜底，避免因浏览器 API 缺失导致整页空白。该标识仅用于重复提交去重，不作为认证或授权凭据。
-- 待审和开票中的申请金额通过 `invoice_flow_allocations` 预占；审核页只读展示本次实际开票金额，并标识金额是否来源于流水剩余全额。确认开票时由服务端固定使用事务内已确定的申请开票金额，不接受客户端修改，并将该金额记录到申请和分配记录。单笔流水允许对应多条开票分配，可用金额统一按“流水收入 - 待审/开票中预占 - 已开票实际金额”计算。
+- 待审和开票中的申请金额通过 `invoice_flow_allocations` 预占；审核页只读展示本次实际开票金额，不再额外展示“流水剩余全额”标签。票据预览的备注从所选流水认账结果的 `match_results.income_project` 读取 NC 项目名称，多个名称去重后按认账结果顺序显示第一个并追加“ 等”，单个名称不追加，缺失时显示“-”；备注列保留足够最小宽度并允许连续编码强制换行，不得被票据容器裁切。金额合计大写字段按实际开票金额转为人民币大写，其他信息使用所选流水交易日期显示“捐赠日期：YYYY-MM-DD”。确认开票时由服务端固定使用事务内已确定的申请开票金额，不接受客户端修改，并将该金额记录到申请和分配记录。单笔流水允许对应多条开票分配，可用金额统一按“流水收入 - 待审/开票中预占 - 已开票实际金额”计算。
 - 流水匹配使用票据系统自己的数据库持久化队列，不直接复用认账平台的进程内队列；执行查找前使用与认账平台一致的 MySQL 命名锁协议。认账任务占用优先级锁时，票据匹配释放共享锁并等待，避免两个系统的数据库重任务并发挤占认账平台。
+- 本地 Vite 开发环境的匹配 Worker 状态保存在 `globalThis`，模块热更新时必须刷新全局状态中的任务处理函数引用，使既有定时器调用最新代码；生产环境仍通过进程重启加载新版本。
 - 人工开票表单仍保留订单开票的前端预览流程；订单匹配、订单队列和订单开票持久化尚未接入。
 - 提供 tRPC 健康接口、认证接口以及生产环境静态资源和 SPA 路由回退。
 - 提供本地开发、类型检查、生产构建、PM2 运行和带自动回滚的部署脚本。
@@ -74,7 +79,7 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - `src/pages/InvoiceRecordsPage.tsx` 查询真实流水开票记录、轮询运行中状态，并提供请求确认、候选确认、审核和失败后重新匹配入口。
 - `src/pages/ManualInvoicePage.tsx` 负责人工开票表单；流水开票提交真实申请，订单开票暂保留本地预览。
 - `src/pages/InvoiceRequestConfirmationPage.tsx` 展示等待认账问题、开票申请摘要和申请人联系信息，并提供申请人取消请求。
-- `src/pages/InvoiceFlowConfirmationPage.tsx` 查询并确认多条可用银行流水候选。
+- `src/pages/InvoiceFlowConfirmationPage.tsx` 查询并确认全部银行流水候选，按精确或模糊模式控制未认账候选是否可选；模糊查找同时补录票据申请信息。
 - `src/pages/InvoiceReviewPage.tsx` 展示申请和已选流水，并由管理员或财务人员记录实际开票金额。
 - `src/components/InvoiceRequestMatchResult.tsx` 复用等待认账和待审核状态的“申请与流水匹配结果”模块。
 - `src/Login.tsx` 负责账号密码与动态验证码两阶段登录界面。
@@ -159,7 +164,7 @@ auth.logout                登录后变更，删除当前会话
 invoice.create             登录后变更，创建流水开票申请和匹配任务
 invoice.list               登录后查询，读取开票记录
 invoice.detail             登录后查询，读取申请、选中流水和候选
-invoice.confirmFlow        登录后变更，申请人确认候选流水
+invoice.confirmFlow        登录后变更，申请人确认候选流水；模糊查找同时提交补录信息
 invoice.retryMatch         登录后变更，申请人重新提交匹配任务
 invoice.cancelRequest      登录后变更，申请人取消等待认账或待确认请求并保留记录
 invoice.rejectReview       管理员或财务变更，驳回开票并退回待确认
@@ -178,14 +183,14 @@ invoice.markIssued         管理员或财务变更，记录实际开票金额
 - `users` 和 `sessions` 是与认账平台共享的既有表，本项目的 Drizzle 定义必须与真实表结构保持兼容。
 - `users.role` 当前映射为 `admin`、`operator`、`finance`；前端分别显示管理员、运营人员、财务人员。
 - `sessions` 通过唯一令牌定位会话，并为令牌和用户 ID 建立索引。
-- `bank_flows` 是认账平台共享表，票据系统只读取匹配所需的 ID、银行、流水号、交易时间、收入、对方户名和认账状态，不修改认账结果。
+- `bank_flows`、`match_results`、`recognition_tasks`、`recognition_rules`、`counterparty_records` 和 `multi_day_match_group_flows` 是认账平台共享表。票据系统读取银行流水匹配字段、认账状态、认账来源证据和审核页票据预览所需的 NC 项目名称，用于排除明细认账银行到账；不修改认账结果及认账平台配置。
 - 票据业务表包括 `invoice_requests`、`invoice_match_tasks`、`invoice_flow_candidates`、`invoice_flow_allocations` 和 `invoice_status_events`；建表脚本为 `migrate-v0.1.2-invoice-flow-queue.sql`。
-- `invoice_requests.amount_mode` 使用 `specified` 或 `full_available` 区分指定金额和流水剩余全额；增量迁移为 `migrate-v0.1.4-invoice-amount-mode.sql`，已有记录迁移后统一保持 `specified`。
+- `invoice_requests.lookup_mode` 使用 `exact` 或 `fuzzy` 区分查找模式；模糊查找使用 `account_name_month_keyword` 查找方式和 `arrival_month` 保存自然月。`amount_mode` 使用 `specified`、`full_available` 或 `unspecified`，其中 `unspecified` 只允许用于模糊申请完成信息补录前。票据抬头、税号和手机号在数据库中允许暂时为空，但进入待审核前必须在确认事务中补齐。
 - `invoice_match_tasks` 是数据库持久化队列，使用状态、可执行时间和租约字段支持进程重启恢复；认账等待次数和连续系统异常次数分别记录，不能共用重试计数。
 - `invoice_flow_allocations.request_id` 唯一、`bank_flow_id` 非唯一；这一约束允许一个申请只占用一条流水，同时允许同一流水分多次开票。
 - 金额计算统一先转换为整数分，数据库以 `decimal(18,2)` 保存；预占和确认开票必须在事务内锁定申请、银行流水和该流水的全部分配记录后复算余额。
 - 数据库连接由 `api/queries/connection.ts` 延迟创建；认证查询使用 Drizzle，流水业务和命名锁使用 `mysql2/promise` 独立连接。
-- 首次启用流水开票时，必须先在同一共享数据库执行 `migrate-v0.1.2-invoice-flow-queue.sql`，再执行 `migrate-v0.1.4-invoice-amount-mode.sql`；已有基础业务表的环境部署包含全额开票模式的代码前只执行后一个增量迁移。两个脚本都不修改 `bank_flows`、`users` 或 `sessions`。
+- 首次启用流水开票时，必须在同一共享数据库依次执行 `migrate-v0.1.2-invoice-flow-queue.sql`、`migrate-v0.1.4-invoice-amount-mode.sql` 和 `migrate-v0.1.5-invoice-fuzzy-lookup.sql`。已有基础业务表的环境升级时按缺失情况补执行增量迁移；三个脚本都不修改 `bank_flows`、`users` 或 `sessions`。
 - 不要直接使用 `drizzle schema push` 代替可审查、可回滚的迁移脚本。
 
 ## 环境约束
@@ -211,6 +216,7 @@ APP_SECRET    与认账平台一致的应用密钥
 - 发布包统一通过 `npm run release:package` 生成，不再手工调用 `tar`。`scripts/package-release.sh` 会重新执行类型检查、测试和生产构建，设置 `COPYFILE_DISABLE=1` 禁止 macOS BSD tar 写入 AppleDouble 元数据，再调用 `scripts/validate-release-archive.mjs` 直接解析 gzip/tar 原始成员；发现 `._*`、敏感文件、不安全路径、缺失或空的必要文件时立即失败。
 - 每次发版把根目录 `deploy-update-optimized.sh` 作为源文件，另存为 `releases/deploy-update-optimized-vX-local.sh`；服务器直接执行该独立脚本并显式传入发布包路径。
 - `v0.1.4-local` 新增 `invoice_requests.amount_mode` 增量迁移。部署时先单独上传并执行 `migrate-v0.1.4-invoice-amount-mode.sql`，验证字段类型、非空约束和默认值后再切换应用代码；发布包内同时保留该 SQL 供审计和回溯。
+- `v0.1.5-local` 新增 `lookup_mode`、`arrival_month`，扩展流水查找和金额模式枚举，并放宽模糊申请需要延后补录的字段。部署时先单独执行并回读验证 `migrate-v0.1.5-invoice-fuzzy-lookup.sql`，再切换应用代码。
 - `deploy-update-optimized.sh` 默认部署到 `/home/ubuntu/ticket-platform`，允许通过 `APP_DIR`、`PM2_NAME`、`APP_PORT` 和 `ACCESS_HOST` 覆盖。
 - 部署前检查压缩包路径安全、禁止目录、预构建入口、前端资源和锁文件。
 - 锁文件变化、服务器缺少 `node_modules` 或设置 `FORCE_NPM_INSTALL=1` 时，在暂存目录执行 `npm ci --omit=dev` 并验证运行依赖。
@@ -226,7 +232,7 @@ APP_SECRET    与认账平台一致的应用密钥
 | `src/pages/DashboardPage.tsx` | 数据面板静态指标卡和渠道汇总表示例 |
 | `src/pages/InvoiceRecordsPage.tsx` | 真实流水开票记录、状态轮询和后续操作入口 |
 | `src/pages/InvoiceRequestConfirmationPage.tsx` | 等待认账请求详情和取消请求 |
-| `src/pages/InvoiceFlowConfirmationPage.tsx` | 多条可用银行流水候选确认 |
+| `src/pages/InvoiceFlowConfirmationPage.tsx` | 银行流水候选确认和模糊申请信息补录 |
 | `src/pages/InvoiceReviewPage.tsx` | 申请审核、流水余额展示和实际开票金额确认 |
 | `src/pages/ManualInvoicePage.tsx` | 人工开票表单和流水申请提交 |
 | `src/components/InvoiceRequestMatchResult.tsx` | 等待认账和待审核共用的申请与流水匹配结果 |
@@ -249,6 +255,7 @@ APP_SECRET    与认账平台一致的应用密钥
 | `db/schema.ts` | 共享认证、银行流水和票据业务表映射 |
 | `migrate-v0.1.2-invoice-flow-queue.sql` | 流水开票和任务队列表迁移 |
 | `migrate-v0.1.4-invoice-amount-mode.sql` | 流水剩余全额开票金额模式增量迁移 |
+| `migrate-v0.1.5-invoice-fuzzy-lookup.sql` | 流水模糊查找和确认页信息补录增量迁移 |
 | `deploy-update-optimized.sh` | 发布包校验、依赖切换、健康检查和回滚 |
 | `scripts/package-release.sh` | 当前版本检查、构建、打包和独立部署脚本生成入口 |
 | `scripts/validate-release-archive.mjs` | 原始 tar 成员、禁止内容、必要文件和版本号校验 |
@@ -259,6 +266,8 @@ APP_SECRET    与认账平台一致的应用密钥
 - 修改路由时，同时检查直接访问、刷新、未登录跳转和未知路径回退。
 - 修改共享表映射或认证口径时，对照认账平台当前实现，不要只改票据系统一侧。
 - 修改流水查询或重任务执行方式时，对照认账平台的命名锁协议，并验证认账优先锁能让票据匹配任务主动让行。
+- 修改模糊查找时，至少覆盖自然月边界、户名关键字特殊字符、单条候选仍进入待确认、未认账候选仍可选择、选择后等待认账及只跟踪所选流水、补录前空值展示、指定金额补录、留空后全额预占和补录事务失败回滚。
+- 修改认账来源限制时，至少覆盖到账认账优先、普通明细认账、同日汇总明细认账、多日汇总明细认账、手动认账、来源未确定、候选禁用、等待认账后退回待确认、预占事务拦截和确认开票释放预占。
 - 修改开票金额逻辑时，至少覆盖指定金额、留空后按实时剩余余额全额预占、待审预占、同一流水多次开票、余额不足和并发复算。
 - 修改开票驳回逻辑时，至少覆盖预占释放、选中流水清除、退回待确认、非财务角色操作，以及与确认开票并发时只能有一个事务成功。
 - 修改等待认账操作时，至少覆盖仍未认账、单条已认账、多条已认账、余额不足、无候选、非申请人操作、任务执行中和取消状态竞争。

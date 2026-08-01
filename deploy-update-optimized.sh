@@ -6,7 +6,7 @@ APP_DIR="${APP_DIR:-/home/ubuntu/ticket-platform}"
 PM2_NAME="${PM2_NAME:-ticket-platform}"
 APP_PORT="${APP_PORT:-3002}"
 ACCESS_HOST="${ACCESS_HOST:-82.156.247.16}"
-TAR_INPUT="${1:-ticket-platform-v0.1.4-local.tar.gz}"
+TAR_INPUT="${1:-ticket-platform-v0.1.5-local.tar.gz}"
 
 if [[ "$TAR_INPUT" = /* ]]; then
   TAR_FILE="$TAR_INPUT"

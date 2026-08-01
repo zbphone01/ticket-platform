@@ -12,6 +12,7 @@ import {
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
+import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
 function formatAmount(amount: number) {
@@ -20,6 +21,10 @@ function formatAmount(amount: number) {
     currency: "CNY",
     minimumFractionDigits: 2,
   }).format(amount);
+}
+
+function formatDonationDate(transactionTime: string) {
+  return transactionTime.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || "-";
 }
 
 export default function InvoiceReviewPage() {
@@ -76,10 +81,14 @@ export default function InvoiceReviewPage() {
   const canIssue = user?.role === "finance" || user?.role === "admin";
   const mutationIsPending = markIssuedMutation.isPending || rejectReviewMutation.isPending;
   const previewAmount = review.requestedAmount;
+  const firstRecognitionProjectName = review.recognitionProjectNames[0];
+  const recognitionProjectSummary = firstRecognitionProjectName
+    ? `${firstRecognitionProjectName}${review.recognitionProjectNames.length > 1 ? " 等" : ""}`
+    : "-";
   const preview: InvoicePreviewData = {
     ticketCode: "xxxxxxxx",
-    payerCreditCode: review.taxNo,
-    payerName: review.title,
+    payerCreditCode: review.taxNo || "-",
+    payerName: review.title || "-",
     ticketNo: "xxxxxxxxxx",
     verificationCode: "xxxxxx",
     invoiceDate: "xxxx-xx-xx",
@@ -90,12 +99,12 @@ export default function InvoiceReviewPage() {
       quantity: "1",
       standard: previewAmount.toFixed(2),
       amount: previewAmount.toFixed(2),
-      remarks: "人工开票-流水匹配",
+      remarks: recognitionProjectSummary,
     }],
-    amountUppercase: "待开票",
+    amountUppercase: formatRmbUppercase(previewAmount),
     amountLowercase: previewAmount.toFixed(2),
     otherInfo:
-      `110100\n北京市企业家环保基金会统一社会信用代码： 53110000682855355J\n申请流水：${selectedCandidate.referenceNo}`,
+      `110100\n北京市企业家环保基金会统一社会信用代码： 53110000682855355J\n捐赠日期：${formatDonationDate(selectedCandidate.transactionTime)}`,
     receivingUnit: "北京市企业家环保基金会",
     reviewer: "待审核",
     payee: review.applicantName,
@@ -161,11 +170,6 @@ export default function InvoiceReviewPage() {
             <span className="inline-flex h-9 min-w-40 items-center justify-end rounded-md border border-sky-100 bg-slate-50 px-3 font-semibold tabular-nums text-slate-700">
               {formatAmount(review.requestedAmount)}
             </span>
-            {review.amountMode === "full_available" ? (
-              <span className="rounded-full bg-sky-100 px-2.5 py-1 text-xs font-medium text-sky-700">
-                流水剩余全额
-              </span>
-            ) : null}
           </div>
         </div>
         <div className="overflow-x-auto p-4 sm:p-6">
