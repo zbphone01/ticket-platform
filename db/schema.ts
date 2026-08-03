@@ -62,56 +62,6 @@ export const bankFlows = mysqlTable("bank_flows", {
   ]).notNull(),
 });
 
-// 认账系统上传完成后写入的文件级任务。票据系统按小批次消费，避免在上传链路逐行同步。
-export const invoiceOrderIndexJobs = mysqlTable("invoice_order_index_jobs", {
-  id: serial("id").primaryKey(),
-  orderFileId: bigint("order_file_id", { mode: "number", unsigned: true }).notNull(),
-  ruleId: bigint("rule_id", { mode: "number", unsigned: true }),
-  fieldSnapshot: json("field_snapshot").notNull(),
-  status: mysqlEnum("status", ["queued", "running", "retry_wait", "succeeded", "failed"]).default("queued").notNull(),
-  cursorPartitionDate: date("cursor_partition_date", { mode: "string" }),
-  cursorDetailId: bigint("cursor_detail_id", { mode: "number", unsigned: true }).default(0).notNull(),
-  indexedDetailCount: bigint("indexed_detail_count", { mode: "number", unsigned: true }).default(0).notNull(),
-  indexedIdentifierCount: bigint("indexed_identifier_count", { mode: "number", unsigned: true }).default(0).notNull(),
-  attemptCount: int("attempt_count").default(0).notNull(),
-  systemErrorCount: int("system_error_count").default(0).notNull(),
-  availableAt: datetime("available_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
-  leaseOwner: varchar("lease_owner", { length: 100 }),
-  leaseExpiresAt: datetime("lease_expires_at"),
-  lastError: varchar("last_error", { length: 1000 }),
-  startedAt: datetime("started_at"),
-  finishedAt: datetime("finished_at"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
-}, (table) => ({
-  orderFileUniqueIdx: uniqueIndex("ioij_order_file_uq").on(table.orderFileId),
-  statusAvailableIdx: index("ioij_status_available_idx").on(table.status, table.availableAt, table.id),
-  leaseIdx: index("ioij_lease_idx").on(table.status, table.leaseExpiresAt),
-}));
-
-// 只保存可用于开票检索的非空单号和冷热明细定位，不复制订单事实字段。
-export const invoiceOrderIdentifiers = mysqlTable("invoice_order_identifiers", {
-  id: serial("id").primaryKey(),
-  orderFileId: bigint("order_file_id", { mode: "number", unsigned: true }).notNull(),
-  billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
-  partitionDate: date("partition_date", { mode: "string" }).notNull(),
-  billDate: date("bill_date", { mode: "string" }).notNull(),
-  ruleId: bigint("rule_id", { mode: "number", unsigned: true }),
-  identifierType: mysqlEnum("identifier_type", [
-    "primary_order",
-    "financial_flow",
-    "business_flow",
-    "merchant_order",
-  ]).notNull(),
-  identifierValue: varchar("identifier_value", { length: 100 }).notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
-}, (table) => ({
-  detailTypeUniqueIdx: uniqueIndex("ioi_detail_type_uq").on(table.billDetailId, table.identifierType),
-  valueIdx: index("ioi_value_idx").on(table.identifierValue, table.id),
-  orderFileIdx: index("ioi_order_file_idx").on(table.orderFileId, table.id),
-}));
-
 // 票据侧已认账订单窄表：一条原始订单一行，不为四类单号建立二级索引。
 export const recognizedInvoiceOrders = mysqlTable("recognized_invoice_orders", {
   partitionDate: date("partition_date", { mode: "string" }).notNull(),
@@ -155,6 +105,7 @@ export const invoiceOrderCandidates = mysqlTable("invoice_order_candidates", {
   billNo: varchar("bill_no", { length: 100 }),
   billDate: date("bill_date", { mode: "string" }).notNull(),
   description: varchar("description", { length: 500 }).notNull(),
+  descriptionFieldName: varchar("description_field_name", { length: 100 }),
   orderAmount: decimal("order_amount", { precision: 18, scale: 2 }).notNull(),
   refundAmount: decimal("refund_amount", { precision: 18, scale: 2 }).default("0.00").notNull(),
   matchResultId: bigint("match_result_id", { mode: "number", unsigned: true }),
@@ -196,6 +147,7 @@ export const invoiceOrderAllocations = mysqlTable("invoice_order_allocations", {
   billNo: varchar("bill_no", { length: 100 }),
   billDate: date("bill_date", { mode: "string" }).notNull(),
   description: varchar("description", { length: 500 }).notNull(),
+  descriptionFieldName: varchar("description_field_name", { length: 100 }),
   status: mysqlEnum("status", ["reserved", "invoiced", "released"]).default("reserved").notNull(),
   reservedAmount: decimal("reserved_amount", { precision: 18, scale: 2 }).notNull(),
   invoicedAmount: decimal("invoiced_amount", { precision: 18, scale: 2 }).default("0.00").notNull(),

@@ -4,6 +4,7 @@ import {
   createTicketProjectionConnection,
 } from "../queries/connection";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
+import { resolveInvoiceOrderDescriptionFieldName } from "./invoiceOrderDescriptionField";
 import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
 
@@ -17,7 +18,7 @@ type ProjectionRow = RowDataPacket & {
   merchantOrderNo: string | null;
 };
 
-type DetailRow = RowDataPacket & Record<string, unknown> & {
+type DetailRow = {
   id: number;
   orderFileId: number;
   ruleId: number | null;
@@ -26,6 +27,7 @@ type DetailRow = RowDataPacket & Record<string, unknown> & {
   billDate: string;
   partitionDate: string;
   description: string | null;
+  descriptionFieldName: string;
   totalAmount: string;
   refundAmount: string;
   matchResultId: number | null;
@@ -36,6 +38,11 @@ type DetailRow = RowDataPacket & Record<string, unknown> & {
   orderFileName: string | null;
   detailPackageType: string | null;
   sourceTable: string;
+};
+
+type DetailSourceRow = RowDataPacket & Omit<DetailRow, "descriptionFieldName" | "sourceTable"> & {
+  rawData: unknown;
+  keywordField: string | null;
 };
 
 export type InvoiceOrderLookupRow = DetailRow & {
@@ -109,7 +116,7 @@ async function loadDetailRows(
   if (detailIds.length === 0) return [];
   const idPlaceholders = detailIds.map(() => "?").join(", ");
   const partitionCondition = partitionDate ? "bd.partition_date = ? AND" : "";
-  const [rows] = await connection.query<DetailRow[]>(
+  const [rows] = await connection.query<DetailSourceRow[]>(
     `SELECT
        bd.id,
        bd.order_file_id AS orderFileId,
@@ -119,6 +126,8 @@ async function loadDetailRows(
        bd.bill_date AS billDate,
        bd.partition_date AS partitionDate,
        bd.description,
+       bd.raw_data AS rawData,
+       item.keyword_field AS keywordField,
        bd.total_amount AS totalAmount,
        bd.refund_amount_snapshot AS refundAmount,
        bd.match_result_id AS matchResultId,
@@ -131,10 +140,19 @@ async function loadDetailRows(
      FROM ${tableName} bd
      LEFT JOIN order_files ofl ON ofl.id = bd.order_file_id
      LEFT JOIN recognition_rules rr ON rr.id = COALESCE(bd.rule_id, ofl.rule_id)
+     LEFT JOIN rule_items item ON item.id = bd.rule_item_id
      WHERE ${partitionCondition} bd.id IN (${idPlaceholders})`,
     partitionDate ? [partitionDate, ...detailIds] : detailIds,
   );
-  return rows.map((row) => ({ ...row, sourceTable: tableName }));
+  return rows.map(({ rawData, keywordField, ...row }) => ({
+    ...row,
+    descriptionFieldName: resolveInvoiceOrderDescriptionFieldName({
+      description: row.description,
+      keywordField,
+      rawData,
+    }),
+    sourceTable: tableName,
+  }));
 }
 
 async function loadOrderMetadata(

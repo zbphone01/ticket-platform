@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
 import { formatCents, toCents } from "./invoiceAmounts";
+import {
+  displayInvoiceOrderDescriptionFieldName,
+  resolveInvoiceOrderDescriptionFieldName,
+} from "./invoiceOrderDescriptionField";
 import { evaluateAlipayInvoiceOrder } from "./invoiceOrderEligibility";
 import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
 import { lookupInvoiceOrders } from "./invoiceOrderLookup";
@@ -67,6 +71,7 @@ type CandidateRow = RowDataPacket & {
   billNo: string | null;
   billDate: string;
   description: string;
+  descriptionFieldName: string | null;
   orderAmount: string;
   refundAmount: string;
   matchResultId: number | null;
@@ -93,6 +98,7 @@ type AllocationRow = RowDataPacket & {
   billNo: string | null;
   billDate: string;
   description: string;
+  descriptionFieldName: string | null;
   status: "reserved" | "invoiced" | "released";
   reservedAmount: string;
   invoicedAmount: string;
@@ -119,6 +125,7 @@ type LiveOrderFact = {
   billNo: string | null;
   billDate: string;
   description: string | null;
+  descriptionFieldName: string;
   totalAmount: string;
   refundAmount: string;
   matchResultId: number | null;
@@ -215,7 +222,10 @@ async function loadLiveOrderFact(
   preferredTable: string,
 ) {
   for (const tableName of await listDetailTables(connection, preferredTable)) {
-    const [rows] = await connection.query<Array<RowDataPacket & Omit<LiveOrderFact, "sourceTable" | "splitChildCount" | "splitRecognizedChildCount">>>(
+    const [rows] = await connection.query<Array<RowDataPacket & Omit<
+      LiveOrderFact,
+      "sourceTable" | "descriptionFieldName" | "splitChildCount" | "splitRecognizedChildCount"
+    > & { rawData: unknown; keywordField: string | null }>>(
       `SELECT
          bd.id,
          bd.order_file_id AS orderFileId,
@@ -226,6 +236,8 @@ async function loadLiveOrderFact(
          bd.bill_no AS billNo,
          bd.bill_date AS billDate,
          bd.description,
+         bd.raw_data AS rawData,
+         item.keyword_field AS keywordField,
          bd.total_amount AS totalAmount,
          bd.refund_amount_snapshot AS refundAmount,
          bd.match_result_id AS matchResultId,
@@ -235,6 +247,7 @@ async function loadLiveOrderFact(
        FROM ${tableName} bd
        LEFT JOIN order_files ofl ON ofl.id = bd.order_file_id
        LEFT JOIN recognition_rules rr ON rr.id = COALESCE(bd.rule_id, ofl.rule_id)
+       LEFT JOIN rule_items item ON item.id = bd.rule_item_id
        WHERE bd.id = ?
        LIMIT 1
        FOR UPDATE`,
@@ -249,9 +262,15 @@ async function loadLiveOrderFact(
        FOR UPDATE`,
       [billDetailId],
     );
+    const { rawData, keywordField, ...fact } = row;
     return {
-      ...row,
+      ...fact,
       sourceTable: tableName,
+      descriptionFieldName: resolveInvoiceOrderDescriptionFieldName({
+        description: row.description,
+        keywordField,
+        rawData,
+      }),
       splitChildCount: splitRows.length,
       splitRecognizedChildCount: splitRows.filter((item) => Number(item.matchResultId || 0) > 0).length,
     } as LiveOrderFact;
@@ -380,6 +399,7 @@ async function loadCandidates(connection: Connection, requestId: number, forUpda
        candidate.bill_no AS billNo,
        candidate.bill_date AS billDate,
        candidate.description,
+       candidate.description_field_name AS descriptionFieldName,
        candidate.order_amount AS orderAmount,
        candidate.refund_amount AS refundAmount,
        candidate.match_result_id AS matchResultId,
@@ -415,6 +435,7 @@ async function loadAllocations(connection: Connection, requestId: number, forUpd
        bill_no AS billNo,
        bill_date AS billDate,
        description,
+       description_field_name AS descriptionFieldName,
        status,
        reserved_amount AS reservedAmount,
        invoiced_amount AS invoicedAmount,
@@ -427,6 +448,73 @@ async function loadAllocations(connection: Connection, requestId: number, forUpd
     [requestId],
   );
   return rows;
+}
+
+async function loadLegacyDescriptionFieldNames(
+  connection: Connection,
+  rows: Array<{
+    billDetailId: number;
+    sourceTable: string;
+    descriptionFieldName: string | null;
+  }>,
+) {
+  const unresolvedIds = new Set(rows
+    .filter((row) => !String(row.descriptionFieldName || "").trim())
+    .map((row) => Number(row.billDetailId))
+    .filter((id) => Number.isInteger(id) && id > 0));
+  const resolved = new Map<number, string>();
+  if (unresolvedIds.size === 0) return resolved;
+
+  const [tableRows] = await connection.query<Array<RowDataPacket & { tableName: string }>>(
+    `SELECT table_name AS tableName
+     FROM information_schema.tables
+     WHERE table_schema = DATABASE()
+       AND (table_name = 'bill_details' OR table_name REGEXP '^bill_details_archive_[0-9]{6}$')
+     ORDER BY table_name DESC`,
+  );
+  const availableTables = new Set(tableRows
+    .map((row) => String(row.tableName || ""))
+    .filter((tableName) => tableName === "bill_details" || /^bill_details_archive_\d{6}$/.test(tableName)));
+  const preferredTables = rows
+    .map((row) => String(row.sourceTable || ""))
+    .filter((tableName) => availableTables.has(tableName));
+  const sourceTables = Array.from(new Set([
+    ...preferredTables,
+    "bill_details",
+    ...availableTables,
+  ])).filter((tableName) => availableTables.has(tableName));
+
+  for (const tableName of sourceTables) {
+    const ids = Array.from(unresolvedIds);
+    if (ids.length === 0) break;
+    const placeholders = ids.map(() => "?").join(", ");
+    const [facts] = await connection.query<Array<RowDataPacket & {
+      id: number;
+      description: string | null;
+      rawData: unknown;
+      keywordField: string | null;
+    }>>(
+      `SELECT
+         detail.id,
+         detail.description,
+         detail.raw_data AS rawData,
+         item.keyword_field AS keywordField
+       FROM ${tableName} detail
+       LEFT JOIN rule_items item ON item.id = detail.rule_item_id
+       WHERE detail.id IN (${placeholders})`,
+      ids,
+    );
+    for (const fact of facts) {
+      const detailId = Number(fact.id);
+      resolved.set(detailId, resolveInvoiceOrderDescriptionFieldName({
+        description: fact.description,
+        keywordField: fact.keywordField,
+        rawData: fact.rawData,
+      }));
+      unresolvedIds.delete(detailId);
+    }
+  }
+  return resolved;
 }
 
 async function loadCurrentOrderRemarkNames(connection: Connection, requestId: number) {
@@ -546,7 +634,7 @@ async function reserveSelections(
       await connection.execute(
         `UPDATE invoice_order_allocations
          SET order_file_id = ?, source_table = ?, partition_date = ?, bill_no = ?, bill_date = ?,
-             description = ?, status = 'reserved', reserved_amount = ?, invoiced_amount = 0.00,
+             description = ?, description_field_name = ?, status = 'reserved', reserved_amount = ?, invoiced_amount = 0.00,
              identifier_snapshot = ?, recognition_project_snapshot = ?, release_reason = NULL,
              reserved_at = NOW(), invoiced_at = NULL, released_at = NULL
          WHERE id = ?`,
@@ -557,6 +645,7 @@ async function reserveSelections(
           fact.billNo,
           fact.billDate,
           String(fact.description || "").slice(0, 500),
+          fact.descriptionFieldName,
           formatCents(eligibility.amountCents),
           JSON.stringify(jsonArray(candidate.identifierSnapshot)),
           JSON.stringify(jsonArray(candidate.recognitionProjectSnapshot)),
@@ -568,9 +657,9 @@ async function reserveSelections(
       const [insertResult] = await connection.execute<ResultSetHeader>(
         `INSERT INTO invoice_order_allocations (
            request_id, bill_detail_id, order_file_id, source_table, partition_date,
-           bill_no, bill_date, description, status, reserved_amount, invoiced_amount,
+           bill_no, bill_date, description, description_field_name, status, reserved_amount, invoiced_amount,
            identifier_snapshot, recognition_project_snapshot
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, 0.00, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, 0.00, ?, ?)`,
         [
           requestId,
           detailId,
@@ -580,6 +669,7 @@ async function reserveSelections(
           fact.billNo,
           fact.billDate,
           String(fact.description || "").slice(0, 500),
+          fact.descriptionFieldName,
           formatCents(eligibility.amountCents),
           JSON.stringify(jsonArray(candidate.identifierSnapshot)),
           JSON.stringify(jsonArray(candidate.recognitionProjectSnapshot)),
@@ -926,11 +1016,11 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             `INSERT INTO invoice_order_candidates (
                request_id, request_input_id, bill_detail_id, order_file_id, source_table,
                partition_date, rule_id, rule_name, detail_package_type, bill_no, bill_date,
-               description, order_amount, refund_amount, match_result_id, rule_item_id,
+               description, description_field_name, order_amount, refund_amount, match_result_id, rule_item_id,
                operation_status, lifecycle_status, split_child_count, split_recognized_child_count,
                identifier_snapshot, recognition_project_snapshot, is_eligible,
                exclusion_code, exclusion_message, is_selected
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
             [
               requestId,
               requestInputId,
@@ -944,6 +1034,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
               cleanOptional(String(order.billNo || "")),
               String(order.billDate).slice(0, 10),
               String(order.description || "").slice(0, 500),
+              order.descriptionFieldName,
               formatCents(toCents(order.totalAmount)),
               formatCents(toCents(order.refundAmount)),
               Number(order.matchResultId || 0) || null,
@@ -1026,6 +1117,10 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
       loadCandidates(connection, requestId),
       loadAllocations(connection, requestId),
     ]);
+    const legacyDescriptionFieldNames = await loadLegacyDescriptionFieldNames(
+      connection,
+      [...candidates, ...allocations],
+    );
     const snapshotRemarkNames = Array.from(new Set(
       allocations.flatMap((allocation) => jsonArray(allocation.recognitionProjectSnapshot))
         .map((value) => String(value || "").trim())
@@ -1060,6 +1155,10 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         billNo: candidate.billNo,
         billDate: String(candidate.billDate).slice(0, 10),
         description: candidate.description,
+        descriptionFieldName: displayInvoiceOrderDescriptionFieldName(
+          candidate.descriptionFieldName
+            || legacyDescriptionFieldNames.get(Number(candidate.billDetailId)),
+        ),
         orderAmount: Number(candidate.orderAmount || 0),
         refundAmount: Number(candidate.refundAmount || 0),
         identifiers: jsonArray(candidate.identifierSnapshot),
@@ -1080,6 +1179,10 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         billNo: allocation.billNo,
         billDate: String(allocation.billDate).slice(0, 10),
         description: allocation.description,
+        descriptionFieldName: displayInvoiceOrderDescriptionFieldName(
+          allocation.descriptionFieldName
+            || legacyDescriptionFieldNames.get(Number(allocation.billDetailId)),
+        ),
         status: allocation.status,
         reservedAmount: Number(allocation.reservedAmount || 0),
         invoicedAmount: Number(allocation.invoicedAmount || 0),

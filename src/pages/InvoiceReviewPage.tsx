@@ -174,7 +174,7 @@ export default function InvoiceReviewPage() {
         <section className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
             <div>
-              <h2 className="text-base font-semibold text-slate-800">支付宝 T+1 订单明细</h2>
+              <h2 className="text-base font-semibold text-slate-800">订单明细</h2>
               <p className="mt-1 text-xs text-slate-500">以下明细已被本申请唯一占用，金额由系统按订单事实汇总。</p>
             </div>
             <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
@@ -188,7 +188,7 @@ export default function InvoiceReviewPage() {
                   <th className="px-5 py-3">明细 ID</th>
                   <th className="px-5 py-3">账单日期</th>
                   <th className="px-5 py-3">账单号</th>
-                  <th className="px-5 py-3">摘要</th>
+                  <th className="px-5 py-3">认账字段</th>
                   <th className="px-5 py-3 text-right">开票金额</th>
                 </tr>
               </thead>
@@ -198,7 +198,10 @@ export default function InvoiceReviewPage() {
                     <td className="px-5 py-3 font-mono text-xs">{allocation.billDetailId}</td>
                     <td className="px-5 py-3 tabular-nums">{allocation.billDate}</td>
                     <td className="px-5 py-3 font-mono text-xs">{allocation.billNo || "-"}</td>
-                    <td className="max-w-md px-5 py-3">{allocation.description || "-"}</td>
+                    <td className="max-w-md px-5 py-3">
+                      <span className="text-slate-400">{allocation.descriptionFieldName}：</span>
+                      {allocation.description || "-"}
+                    </td>
                     <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-800">
                       {formatAmount(allocation.reservedAmount)}
                     </td>

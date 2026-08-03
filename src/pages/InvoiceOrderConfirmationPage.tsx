@@ -141,14 +141,14 @@ export default function InvoiceOrderConfirmationPage() {
           <div>
             <div className="flex items-center gap-2">
               <h1 id="order-confirmation-title" className="text-xl font-semibold tracking-tight text-slate-900">
-                支付宝订单明细确认
+                订单明细确认
               </h1>
               <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700 ring-1 ring-inset ring-violet-200">
                 待确认
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              系统已同时匹配财务流水号、业务流水号和商户订单号，请为每个输入确认实际订单明细。
+              系统已按填写的订单号匹配候选，请为每个输入确认实际订单明细。
             </p>
           </div>
         </div>
@@ -199,7 +199,9 @@ export default function InvoiceOrderConfirmationPage() {
                       <div className="pr-8">
                         <div className="flex flex-wrap items-center gap-2">
                           <ReceiptText className="size-4 text-sky-600" aria-hidden="true" />
-                          <span className="font-medium text-slate-800">支付宝 · {candidate.detailPackageType || "-"}</span>
+                          <span className="font-medium text-slate-800">
+                            {candidate.ruleName || "订单"} · {candidate.detailPackageType || "-"}
+                          </span>
                           {candidate.isEligible ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
                               <CheckCircle2 className="size-3" />可开票
@@ -214,7 +216,10 @@ export default function InvoiceOrderConfirmationPage() {
                         <dl className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
                           <div><dt className="inline text-slate-400">账单日期：</dt><dd className="inline">{candidate.billDate}</dd></div>
                           <div><dt className="inline text-slate-400">明细 ID：</dt><dd className="inline font-mono">{candidate.billDetailId}</dd></div>
-                          <div className="sm:col-span-2"><dt className="inline text-slate-400">摘要：</dt><dd className="inline">{candidate.description || "-"}</dd></div>
+                          <div className="sm:col-span-2">
+                            <dt className="inline text-slate-400">{candidate.descriptionFieldName}：</dt>
+                            <dd className="inline">{candidate.description || "-"}</dd>
+                          </div>
                         </dl>
                         {identifiers.length > 0 ? (
                           <div className="mt-3 space-y-1 rounded-lg bg-white/80 px-3 py-2 font-mono text-xs leading-5 text-slate-500">

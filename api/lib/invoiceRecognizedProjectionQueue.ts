@@ -113,41 +113,9 @@ async function listProjectionTables() {
   }
 }
 
-async function ensureLegacyProjectionJobs() {
+async function reconcileWaitingProjectionJobs() {
   const connection = await createMysqlConnection();
   try {
-    await connection.execute(
-      `INSERT IGNORE INTO invoice_recognized_projection_jobs (
-         order_file_id, rule_id, field_snapshot, generation, status, available_at
-       )
-       SELECT
-         order_file.id,
-         order_file.rule_id,
-         COALESCE(
-           old_job.field_snapshot,
-           JSON_OBJECT(
-             'version', 1,
-             'primaryOrder', COALESCE(rule.order_no_field, ''),
-             'financialFlow', COALESCE(rule.invoice_financial_flow_no_field, ''),
-             'businessFlow', COALESCE(rule.invoice_business_flow_no_field, ''),
-             'merchantOrder', COALESCE(rule.invoice_merchant_order_no_field, '')
-           )
-         ),
-         1,
-         'queued',
-         NOW()
-       FROM order_files order_file
-       LEFT JOIN recognition_rules rule ON rule.id = order_file.rule_id
-       LEFT JOIN invoice_order_index_jobs old_job ON old_job.order_file_id = order_file.id
-       LEFT JOIN invoice_recognized_projection_jobs projection_job
-         ON projection_job.order_file_id = order_file.id
-       WHERE order_file.upload_status = 'completed'
-         AND order_file.entry_count > 0
-         AND projection_job.id IS NULL
-       ORDER BY order_file.id
-       LIMIT 20`,
-    );
-
     const [waitingRows] = await connection.query<(RowDataPacket & { id: number })[]>(
       `SELECT projection_job.id
        FROM invoice_recognized_projection_jobs projection_job
@@ -707,7 +675,7 @@ async function pollQueue(leaseOwner: string) {
   try {
     if (Date.now() - state.lastReconcileAt >= RECONCILE_INTERVAL_MS) {
       await runWithCrossAppDbHeavyLock("invoice-recognized-projection-reconcile", async () => {
-        await ensureLegacyProjectionJobs();
+        await reconcileWaitingProjectionJobs();
         await moveArchivedProjectionDays();
       });
       state.lastReconcileAt = Date.now();

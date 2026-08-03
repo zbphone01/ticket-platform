@@ -6,12 +6,12 @@
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.9-local.md)：`v0.1.9-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.9-local.md)：`v0.1.9-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.10-local.md)：`v0.1.10-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.10-local.md)：`v0.1.10-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
-票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。从已部署 v10.66 / v0.1.6 升级时，先在共享库执行认账平台 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再执行本项目 `migrate-v0.1.7-order-invoice.sql` 和 `migrate-v0.1.8-recognized-invoice-orders.sql`。窄表默认保存在共享库；如配置 `TICKET_DATABASE_URL`，只把 v0.1.8 迁移改在该票据库执行，订单事实、投影任务和订单开票业务表仍从 `DATABASE_URL` 读取。
+票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。从已部署 v10.66 / v0.1.6 升级时，先在共享库执行认账平台 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再执行本项目 `migrate-v0.1.7-order-invoice.sql`、`migrate-v0.1.8-recognized-invoice-orders.sql` 和 `migrate-v0.1.10-order-description-field.sql`。窄表默认保存在共享库；如配置 `TICKET_DATABASE_URL`，只把 v0.1.8 迁移改在该票据库执行，订单事实、投影任务和订单开票业务表仍从 `DATABASE_URL` 读取。`migrate-v0.1.10-drop-legacy-order-index.sql` 是不可逆的第二阶段清理，只能在认账平台 v10.68 与票据平台 v0.1.10 都部署并备份旧表后执行。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -33,6 +33,9 @@ npm install
 # 认账平台 migrate-v10.67-recognized-invoice-projection-jobs.sql
 # migrate-v0.1.7-order-invoice.sql
 # migrate-v0.1.8-recognized-invoice-orders.sql（配置 TICKET_DATABASE_URL 时在票据库执行）
+# migrate-v0.1.10-order-description-field.sql
+# 仅在认账 v10.68、票据 v0.1.10 均已部署且旧表已备份后：
+# migrate-v0.1.10-drop-legacy-order-index.sql
 npm run dev
 ```
 
