@@ -7,6 +7,13 @@ PM2_NAME="${PM2_NAME:-ticket-platform}"
 APP_PORT="${APP_PORT:-3002}"
 ACCESS_HOST="${ACCESS_HOST:-82.156.247.16}"
 TAR_INPUT="${1:-ticket-platform-v0.1.10-local.tar.gz}"
+NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
+NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
+NPM_INSTALL_MIN_INODES="${NPM_INSTALL_MIN_INODES:-10000}"
+NPM_INSTALL_TIMEOUT_SECONDS="${NPM_INSTALL_TIMEOUT_SECONDS:-900}"
+NPM_INSTALL_MAX_OLD_SPACE_MB="${NPM_INSTALL_MAX_OLD_SPACE_MB:-384}"
+NPM_FETCH_TIMEOUT_MS="${NPM_FETCH_TIMEOUT_MS:-60000}"
+NPM_FETCH_RETRIES="${NPM_FETCH_RETRIES:-2}"
 
 if [[ "$TAR_INPUT" = /* ]]; then
   TAR_FILE="$TAR_INPUT"
@@ -125,15 +132,90 @@ trap 'handle_failure $? $LINENO' ERR
 trap 'handle_failure 130 $LINENO' INT TERM HUP
 trap cleanup_stage EXIT
 
-hash_file() {
-  sha256sum "$1" | awk '{print $1}'
+require_positive_integer() {
+  local name="$1"
+  local value="$2"
+  if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
+    err "$name 必须是正整数，当前值：$value"
+    return 1
+  fi
 }
 
 check_runtime_dependencies() {
   local work_dir="$1"
   (
     cd "$work_dir"
-    node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('mysql2'), import('drizzle-orm'), import('dotenv')])"
+    node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
+  )
+}
+
+check_install_resources() {
+  local available_memory_kb=""
+  local swap_free_kb=""
+  local free_disk_kb=""
+  local free_inodes=""
+
+  if [ -r /proc/meminfo ]; then
+    available_memory_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+    swap_free_kb="$(awk '/^SwapFree:/ {print $2}' /proc/meminfo)"
+    if [[ ! "$available_memory_kb" =~ ^[0-9]+$ ]] || [[ ! "$swap_free_kb" =~ ^[0-9]+$ ]]; then
+      err "无法解析 /proc/meminfo，拒绝在资源状态未知时执行 npm ci"
+      return 1
+    fi
+    info "依赖安装资源：可用内存 $((available_memory_kb / 1024)) MB，空闲 Swap $((swap_free_kb / 1024)) MB"
+    if [ "$available_memory_kb" -lt "$((NPM_INSTALL_MIN_MEMORY_MB * 1024))" ]; then
+      err "可用内存不足 ${NPM_INSTALL_MIN_MEMORY_MB} MB，拒绝执行 npm ci；可先释放内存、增加 Swap，或审慎调整 NPM_INSTALL_MIN_MEMORY_MB"
+      return 1
+    fi
+  else
+    err "无法读取 /proc/meminfo，拒绝在资源状态未知时执行 npm ci"
+    return 1
+  fi
+
+  free_disk_kb="$(df -Pk "$APP_DIR" | awk 'END {print $4}')"
+  free_inodes="$(df -Pi "$APP_DIR" | awk 'END {print $4}')"
+  if [[ ! "$free_disk_kb" =~ ^[0-9]+$ ]] || [[ ! "$free_inodes" =~ ^[0-9]+$ ]]; then
+    err "无法解析应用盘空间或 inode，拒绝在资源状态未知时执行 npm ci"
+    return 1
+  fi
+  info "依赖安装资源：应用盘可用 $((free_disk_kb / 1024)) MB、inode $free_inodes"
+  if [ "$free_disk_kb" -lt "$((NPM_INSTALL_MIN_DISK_MB * 1024))" ]; then
+    err "应用盘空间不足 ${NPM_INSTALL_MIN_DISK_MB} MB，拒绝执行 npm ci"
+    return 1
+  fi
+  if [ "$free_inodes" -lt "$NPM_INSTALL_MIN_INODES" ]; then
+    err "应用盘可用 inode 少于 $NPM_INSTALL_MIN_INODES，拒绝执行 npm ci"
+    return 1
+  fi
+}
+
+run_npm_install() {
+  local -a install_command=(
+    npm ci
+    --omit=dev
+    --no-audit
+    --no-fund
+    --prefer-offline
+    "--fetch-timeout=$NPM_FETCH_TIMEOUT_MS"
+    "--fetch-retries=$NPM_FETCH_RETRIES"
+  )
+
+  for required_command in npm ionice nice timeout; do
+    command -v "$required_command" >/dev/null 2>&1 || {
+      err "服务器缺少 $required_command，拒绝无资源保护地执行 npm ci"
+      return 1
+    }
+  done
+
+  install_command=(ionice -c2 -n7 "${install_command[@]}")
+  install_command=(nice -n 10 "${install_command[@]}")
+  install_command=(timeout --signal=TERM --kill-after=30s "${NPM_INSTALL_TIMEOUT_SECONDS}s" "${install_command[@]}")
+
+  (
+    cd "$STAGE_DIR"
+    NODE_OPTIONS="--max-old-space-size=$NPM_INSTALL_MAX_OLD_SPACE_MB" \
+      npm_config_jobs=1 \
+      "${install_command[@]}"
   )
 }
 
@@ -185,25 +267,55 @@ find "$STAGE_DIR/dist/public/assets" -maxdepth 1 -type f -size +0c -print -quit 
 }
 [ -s "$STAGE_DIR/package.json" ] || { err "package.json 不存在"; false; }
 [ -s "$STAGE_DIR/package-lock.json" ] || { err "package-lock.json 不存在"; false; }
+if [ -s "$STAGE_DIR/scripts/runtime-lock-fingerprint.mjs" ]; then
+  FINGERPRINT_SCRIPT="$STAGE_DIR/scripts/runtime-lock-fingerprint.mjs"
+elif [ -s "$APP_DIR/scripts/runtime-lock-fingerprint.mjs" ]; then
+  FINGERPRINT_SCRIPT="$APP_DIR/scripts/runtime-lock-fingerprint.mjs"
+  warn "目标发布包未包含生产依赖指纹脚本，使用当前应用中的脚本兼容旧版本回退"
+else
+  err "生产依赖指纹脚本不存在"
+  false
+fi
 node --check "$STAGE_DIR/dist/ticketBoot.js"
 ok "预构建产物完整"
 
 info "Step 3/7: 检查运行依赖..."
-OLD_LOCK_HASH=""
-[ -f "$APP_DIR/package-lock.json" ] && OLD_LOCK_HASH="$(hash_file "$APP_DIR/package-lock.json")"
-NEW_LOCK_HASH="$(hash_file "$STAGE_DIR/package-lock.json")"
+for config_pair in \
+  "NPM_INSTALL_MIN_MEMORY_MB:$NPM_INSTALL_MIN_MEMORY_MB" \
+  "NPM_INSTALL_MIN_DISK_MB:$NPM_INSTALL_MIN_DISK_MB" \
+  "NPM_INSTALL_MIN_INODES:$NPM_INSTALL_MIN_INODES" \
+  "NPM_INSTALL_TIMEOUT_SECONDS:$NPM_INSTALL_TIMEOUT_SECONDS" \
+  "NPM_INSTALL_MAX_OLD_SPACE_MB:$NPM_INSTALL_MAX_OLD_SPACE_MB" \
+  "NPM_FETCH_TIMEOUT_MS:$NPM_FETCH_TIMEOUT_MS" \
+  "NPM_FETCH_RETRIES:$NPM_FETCH_RETRIES"; do
+  require_positive_integer "${config_pair%%:*}" "${config_pair#*:}"
+done
+
+OLD_RUNTIME_FINGERPRINT=""
+if [ -f "$APP_DIR/package-lock.json" ]; then
+  OLD_RUNTIME_FINGERPRINT="$(node "$FINGERPRINT_SCRIPT" "$APP_DIR/package-lock.json")"
+fi
+NEW_RUNTIME_FINGERPRINT="$(node "$FINGERPRINT_SCRIPT" "$STAGE_DIR/package-lock.json")"
 NEED_INSTALL=0
-if [ "${FORCE_NPM_INSTALL:-0}" = "1" ] || [ ! -d "$APP_DIR/node_modules" ] || [ "$OLD_LOCK_HASH" != "$NEW_LOCK_HASH" ]; then
+INSTALL_REASON=""
+if [ "${FORCE_NPM_INSTALL:-0}" = "1" ]; then
   NEED_INSTALL=1
+  INSTALL_REASON="FORCE_NPM_INSTALL=1"
+elif [ ! -d "$APP_DIR/node_modules" ]; then
+  NEED_INSTALL=1
+  INSTALL_REASON="服务器缺少 node_modules"
+elif [ "$OLD_RUNTIME_FINGERPRINT" != "$NEW_RUNTIME_FINGERPRINT" ]; then
+  NEED_INSTALL=1
+  INSTALL_REASON="生产依赖指纹发生变化"
 fi
 
 if [ "$NEED_INSTALL" -eq 1 ]; then
-  (
-    cd "$STAGE_DIR"
-    npm ci --omit=dev --no-audit --no-fund
-  )
+  info "需要安装生产依赖：$INSTALL_REASON"
+  check_install_resources
+  run_npm_install
   check_runtime_dependencies "$STAGE_DIR"
 else
+  info "生产依赖未变化，复用现有 node_modules"
   check_runtime_dependencies "$STAGE_DIR"
 fi
 ok "运行依赖检查通过"

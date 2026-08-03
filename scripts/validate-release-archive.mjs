@@ -143,6 +143,7 @@ const requiredEntries = [
   "dist/public/index.html",
   "package.json",
   "package-lock.json",
+  "scripts/runtime-lock-fingerprint.mjs",
   `docs/VERSION_SNAPSHOT_v${version}-local.md`,
   `docs/DEPLOY_v${version}-local.md`,
   ...extraRequiredEntries.map(normalizeArchivePath),

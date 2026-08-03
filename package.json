@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "test": "node --test api/lib/*.test.ts",
+    "test": "node --test api/lib/*.test.ts scripts/*.test.mjs",
     "check": "tsc --noEmit",
     "build": "vite build && esbuild api/boot.ts --platform=node --bundle --format=esm --outfile=dist/ticketBoot.js --banner:js=\"import { createRequire } from 'module';const require = createRequire(import.meta.url);\" --external:@hono/node-server --external:@trpc/server --external:hono --external:mysql2 --external:drizzle-orm --external:bcryptjs --external:dotenv --external:superjson --external:zod && find dist -name .DS_Store -delete",
     "release:package": "bash scripts/package-release.sh",

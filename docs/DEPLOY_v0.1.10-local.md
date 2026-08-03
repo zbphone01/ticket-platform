@@ -2,7 +2,7 @@
 
 ## 文件、适用范围与迁移状态
 
-- `releases/ticket-platform-v0.1.10-local.tar.gz`：包含预构建 `dist/` 的票据平台发布包。
+- `releases/ticket-platform-v0.1.10-local.tar.gz`：包含预构建 `dist/` 和生产依赖指纹工具的票据平台发布包。
 - `releases/deploy-update-optimized-v0.1.10-local.sh`：服务器直接执行的独立版本化部署脚本。
 - `migrate-v0.1.10-order-description-field.sql`：应用切换前必须执行的订单认账字段名快照迁移。
 - `migrate-v0.1.10-drop-legacy-order-index.sql`：认账 v10.68 与票据 v0.1.10 均部署后的条件式旧索引清理迁移。
@@ -17,6 +17,10 @@
 2. 票据 v0.1.10 部署并验证后，只有认账 v10.68 也已部署、两端代码均不再引用旧表、新投影任务没有活动或失败状态且旧表已备份时，才执行 `migrate-v0.1.10-drop-legacy-order-index.sql`。条件不满足时跳过清理，保留旧表不影响 v0.1.10 运行。
 
 发布包保留全部历史迁移脚本用于新环境部署。从 v0.1.9 升级时不得重复执行 v0.1.2 至 v0.1.8 迁移。配置 `TICKET_DATABASE_URL` 不改变本版本两份迁移的目标：订单候选、分配和旧索引表都位于 `DATABASE_URL` 指向的共享库。
+
+本次同版本重发使用优化后的部署脚本。脚本仅在生产依赖指纹变化、服务器缺少 `node_modules` 或显式设置 `FORCE_NPM_INSTALL=1` 时执行 `npm ci`；仅项目版本号或开发依赖变化不会触发重装，复用依赖后仍会导入全部外置服务端模块完成校验。
+
+确需安装时，服务器必须提供 `npm`、`ionice`、`nice`、`timeout`，并默认至少有 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode。安装采用 384 MB Node 堆上限、npm 单任务、低 CPU/磁盘 I/O 优先级、60000 毫秒下载超时、2 次下载重试和 900 秒总超时。只有确认同机 MySQL、认账平台和 PM2 进程安全时，才能临时覆盖保护阈值。
 
 ## 测试服务器1部署
 
@@ -44,17 +48,26 @@ bash -n releases/deploy-update-optimized-v0.1.10-local.sh
 cmp -s deploy-update-optimized.sh releases/deploy-update-optimized-v0.1.10-local.sh
 ```
 
-### 2. 准备目录并上传四个文件
+### 2. 准备目录、检查安装保护命令并上传四个文件
 
 ```bash
 ssh ubuntu@82.156.247.16
 mkdir -p /home/ubuntu/ticket-platform/backups
 test -f /home/ubuntu/finance-platform/.env
+command -v node
+command -v npm
+command -v pm2
+command -v timeout
+command -v nice
+command -v ionice
 node --version
 npm --version
 pm2 --version
 mysql --version
 mysqldump --version
+free -m
+df -Pm /home/ubuntu/ticket-platform
+df -Pi /home/ubuntu/ticket-platform
 exit
 
 cd /Users/zhangbin/Documents/票据系统
@@ -81,7 +94,16 @@ test -s deploy-update-optimized-v0.1.10-local.sh
 test -s migrate-v0.1.10-order-description-field.sql
 test -s migrate-v0.1.10-drop-legacy-order-index.sql
 bash -n deploy-update-optimized-v0.1.10-local.sh
+command -v timeout
+command -v nice
+command -v ionice
 pm2 status
+
+if [ -d node_modules ]; then
+  node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
+else
+  echo 'node_modules 不存在，本次部署将执行资源预检和 npm ci'
+fi
 ```
 
 确认 `.env` 指向 `/home/ubuntu/finance-platform/.env`，`DATABASE_URL`、`APP_SECRET` 已配置；`TICKET_DATABASE_URL` 有无配置均不需要为本版本调整。
@@ -156,9 +178,15 @@ SQL
 ```bash
 cd /home/ubuntu/ticket-platform
 chmod +x deploy-update-optimized-v0.1.10-local.sh
+DEPLOY_LOG=/home/ubuntu/ticket-platform/backups/deploy-v0.1.10-local.log
+set -o pipefail
 ./deploy-update-optimized-v0.1.10-local.sh \
-  /home/ubuntu/ticket-platform/ticket-platform-v0.1.10-local.tar.gz
+  /home/ubuntu/ticket-platform/ticket-platform-v0.1.10-local.tar.gz \
+  2>&1 | tee "$DEPLOY_LOG"
+grep -Eq '生产依赖未变化，复用现有 node_modules|需要安装生产依赖' "$DEPLOY_LOG"
 ```
+
+同版本优化重发且服务器依赖完整时应命中“生产依赖未变化”分支。若日志显示需要安装，必须同时确认触发原因、资源预检数值和 `npm ci` 成功结果；不要通过降低阈值绕过资源不足。
 
 ### 6. 验证应用与业务页面
 
@@ -169,7 +197,11 @@ curl -fsS -H 'Accept: text/html' http://127.0.0.1:3002/ > /dev/null
 curl -fsS -H 'Accept: text/html' http://127.0.0.1:3002/invoices > /dev/null
 curl -fsS -H 'Accept: text/html' http://127.0.0.1:3002/invoices/new > /dev/null
 curl -fsS 'http://127.0.0.1:3002/api/trpc/ping'
+grep -q '"version": "0.1.10"' package.json
 grep -q 'v0.1.10-local' /home/ubuntu/ticket-platform/docs/ticket-platform-SKILL.md
+test -s scripts/runtime-lock-fingerprint.mjs
+node scripts/runtime-lock-fingerprint.mjs package-lock.json
+node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
 mysql --protocol=TCP -h localhost -u finance_user -p finance_recon <<'SQL'
 SELECT status, COUNT(*) AS job_count, SUM(system_error_count) AS system_errors
 FROM invoice_recognized_projection_jobs
@@ -275,10 +307,14 @@ WHERE table_schema = DATABASE()
 test "$RESTORED_TABLE_COUNT" = "2"
 
 test -s ticket-platform-v0.1.9-local.tar.gz
-test -s deploy-update-optimized-v0.1.9-local.sh
-chmod +x deploy-update-optimized-v0.1.9-local.sh
-./deploy-update-optimized-v0.1.9-local.sh \
-  /home/ubuntu/ticket-platform/ticket-platform-v0.1.9-local.tar.gz
+test -s deploy-update-optimized-v0.1.10-local.sh
+test -s scripts/runtime-lock-fingerprint.mjs
+chmod +x deploy-update-optimized-v0.1.10-local.sh
+ROLLBACK_LOG=/home/ubuntu/ticket-platform/backups/rollback-v0.1.10-to-v0.1.9.log
+set -o pipefail
+./deploy-update-optimized-v0.1.10-local.sh \
+  /home/ubuntu/ticket-platform/ticket-platform-v0.1.9-local.tar.gz \
+  2>&1 | tee "$ROLLBACK_LOG"
 pm2 status
 pm2 logs ticket-platform --lines 120 --nostream
 curl -fsS -H 'Accept: text/html' http://127.0.0.1:3002/ > /dev/null
@@ -313,17 +349,26 @@ bash -n releases/deploy-update-optimized-v0.1.10-local.sh
 cmp -s deploy-update-optimized.sh releases/deploy-update-optimized-v0.1.10-local.sh
 ```
 
-### 2. 准备目录并上传四个文件
+### 2. 准备目录、检查安装保护命令并上传四个文件
 
 ```bash
 ssh administrator@10.122.22.34
 mkdir -p /home/administrator/ticket-platform/backups
 test -f /home/administrator/finance-platform/.env
+command -v node
+command -v npm
+command -v pm2
+command -v timeout
+command -v nice
+command -v ionice
 node --version
 npm --version
 pm2 --version
 mysql --version
 mysqldump --version
+free -m
+df -Pm /home/administrator/ticket-platform
+df -Pi /home/administrator/ticket-platform
 exit
 
 cd /Users/zhangbin/Documents/票据系统
@@ -350,7 +395,16 @@ test -s deploy-update-optimized-v0.1.10-local.sh
 test -s migrate-v0.1.10-order-description-field.sql
 test -s migrate-v0.1.10-drop-legacy-order-index.sql
 bash -n deploy-update-optimized-v0.1.10-local.sh
+command -v timeout
+command -v nice
+command -v ionice
 pm2 status
+
+if [ -d node_modules ]; then
+  node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
+else
+  echo 'node_modules 不存在，本次部署将执行资源预检和 npm ci'
+fi
 ```
 
 确认 `.env` 指向 `/home/administrator/finance-platform/.env`，共享认证和数据库配置保持不变。
@@ -425,11 +479,17 @@ SQL
 ```bash
 cd /home/administrator/ticket-platform
 chmod +x deploy-update-optimized-v0.1.10-local.sh
+DEPLOY_LOG=/home/administrator/ticket-platform/backups/deploy-v0.1.10-local.log
+set -o pipefail
 APP_DIR=/home/administrator/ticket-platform \
 ACCESS_HOST=10.122.22.34 \
 ./deploy-update-optimized-v0.1.10-local.sh \
-  /home/administrator/ticket-platform/ticket-platform-v0.1.10-local.tar.gz
+  /home/administrator/ticket-platform/ticket-platform-v0.1.10-local.tar.gz \
+  2>&1 | tee "$DEPLOY_LOG"
+grep -Eq '生产依赖未变化，复用现有 node_modules|需要安装生产依赖' "$DEPLOY_LOG"
 ```
+
+同版本优化重发且服务器依赖完整时应复用现有 `node_modules`。如果进入安装分支，必须确认日志记录的触发原因、可用内存、磁盘、inode 和最终安装结果。
 
 ### 6. 验证应用与业务页面
 
@@ -440,7 +500,11 @@ curl -fsS -H 'Accept: text/html' http://127.0.0.1:3002/ > /dev/null
 curl -fsS -H 'Accept: text/html' http://10.122.22.34:3002/invoices > /dev/null
 curl -fsS -H 'Accept: text/html' http://10.122.22.34:3002/invoices/new > /dev/null
 curl -fsS 'http://127.0.0.1:3002/api/trpc/ping'
+grep -q '"version": "0.1.10"' package.json
 grep -q 'v0.1.10-local' /home/administrator/ticket-platform/docs/ticket-platform-SKILL.md
+test -s scripts/runtime-lock-fingerprint.mjs
+node scripts/runtime-lock-fingerprint.mjs package-lock.json
+node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
 mysql --protocol=TCP -h localhost -u finance_user -p finance_recon <<'SQL'
 SELECT status, COUNT(*) AS job_count, SUM(system_error_count) AS system_errors
 FROM invoice_recognized_projection_jobs
@@ -546,12 +610,16 @@ WHERE table_schema = DATABASE()
 test "$RESTORED_TABLE_COUNT" = "2"
 
 test -s ticket-platform-v0.1.9-local.tar.gz
-test -s deploy-update-optimized-v0.1.9-local.sh
-chmod +x deploy-update-optimized-v0.1.9-local.sh
+test -s deploy-update-optimized-v0.1.10-local.sh
+test -s scripts/runtime-lock-fingerprint.mjs
+chmod +x deploy-update-optimized-v0.1.10-local.sh
+ROLLBACK_LOG=/home/administrator/ticket-platform/backups/rollback-v0.1.10-to-v0.1.9.log
+set -o pipefail
 APP_DIR=/home/administrator/ticket-platform \
 ACCESS_HOST=10.122.22.34 \
-./deploy-update-optimized-v0.1.9-local.sh \
-  /home/administrator/ticket-platform/ticket-platform-v0.1.9-local.tar.gz
+./deploy-update-optimized-v0.1.10-local.sh \
+  /home/administrator/ticket-platform/ticket-platform-v0.1.9-local.tar.gz \
+  2>&1 | tee "$ROLLBACK_LOG"
 pm2 status
 pm2 logs ticket-platform --lines 120 --nostream
 curl -fsS -H 'Accept: text/html' http://127.0.0.1:3002/ > /dev/null

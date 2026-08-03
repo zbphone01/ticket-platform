@@ -24,6 +24,7 @@ for required_source in \
   deploy-update-optimized.sh \
   "$SNAPSHOT_PATH" \
   "$DEPLOY_DOC_PATH" \
+  scripts/runtime-lock-fingerprint.mjs \
   scripts/validate-release-archive.mjs; do
   if [ ! -s "$required_source" ]; then
     echo "缺少发版必需文件：$required_source" >&2

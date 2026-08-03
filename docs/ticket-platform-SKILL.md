@@ -209,7 +209,7 @@ invoice.markIssued         管理员或财务变更，记录实际开票金额
 - `invoice_match_tasks` 是流水与订单共用的数据库持久化查找队列，通过关联申请的 `invoice_method` 分发任务，使用状态、可执行时间和租约字段支持进程重启恢复；认账等待次数和连续系统异常次数分别记录，不能共用重试计数。一个申请只允许一条查找任务，订单申请、输入单号和查找任务必须在同一事务内创建。
 - `invoice_recognized_projection_jobs` 是认账与票据系统共享的文件级投影任务表。上传阶段只登记并固化字段快照，不扫描订单；认账完成、取消认账或手动认账变化后递增 `generation` 并入队。票据工作器每次只处理一个文件的 1000 条明细批次，沿用跨应用数据库重任务锁，让认账优先执行；旧批次发现代次变化后必须清空游标，从头构建新代投影。
 - `recognized_invoice_orders` 是已认账订单热窄表，一条原始订单只保存一行：订单明细冷热定位、主订单号、三类可选票据单号和用于重建收敛的投影代次，不复制规则、金额、认账结果或时间戳。四类单号使用二进制排序规则精确匹配并保留前导零，不建立单号二级索引；只保留一个供按订单文件替换投影的维护索引。查询在低优先级重任务锁内批量扫描热窄表及 `recognized_invoice_orders_archive_YYYYMM`，命中后回到认账热表/月归档表读取订单事实。
-- 认账明细归档完成后，票据工作器把相同 `partition_date` 的热窄表行迁入按月窄表；历史归档明细首次投影时直接写对应月份。窄表可通过 `TICKET_DATABASE_URL` 放在票据数据库，未配置时回退共享 `DATABASE_URL`。删除订单文件后的跨库孤儿数据按维护索引每次最多核对 1000 个订单文件，并在批次后释放重任务锁。v0.1.10 起票据投影工作器不再读取旧 `invoice_order_index_jobs` 补建新任务；旧 `invoice_order_index_jobs` 和 `invoice_order_identifiers` 只能在认账 v10.68、票据 v0.1.10 都完成部署且已备份后删除。
+- 认账明细归档完成后，票据工作器把相同 `partition_date` 的热窄表行迁入按月窄表；历史归档明细首次投影时直接写对应月份。窄表可通过 `TICKET_DATABASE_URL` 放在票据数据库，未配置时回退共享 `DATABASE_URL`。删除订单文件后的跨库孤儿数据按维护索引每次最多核对 1000 个订单文件，并在批次后释放重任务锁。v0.1.10 起票据投影工作器不再读取旧 `invoice_order_index_jobs` 补建新任务；旧 `invoice_order_index_jobs` 和 `invoice_order_identifiers` 只能在认账 v10.68 或更高版本、票据 v0.1.10 或更高版本均完成部署且已备份后删除。
 - `invoice_order_request_inputs` 保存申请人实际填写的去重单号；`invoice_order_candidates` 保存提交时的候选事实、全部单号、认账项目和认账字段名快照；`invoice_order_allocations` 按唯一订单明细保存预占或已开票金额，并保留认账字段名快照；`invoice_order_claims` 以 `bill_detail_id` 主键保证跨申请只能存在一个有效占用。订单候选和分配不对冷热明细表建立外键，以允许明细在热表与归档表之间迁移。
 - 订单开票票据备注优先使用认账结果的 `match_results.platform_project_display_name`，其次使用 `platform_project_name`，两者缺失时才回退 `income_project`。展示前去除公益平台、平台项目或 NC 项目的编码前缀，正常格式为“公益平台 / 平台项目名称”；订单申请与最终确认开票时把该内容写入订单候选和分配快照。流水开票仍按原逻辑使用 `income_project`，不得随订单备注规则一起改变。
 - 规则的开票单号字段修改只影响之后上传的订单文件；历史文件始终使用上传时固化的字段快照，避免把当前规则错误套到历史 `raw_data`。如确需修复历史字段，必须先确认历史 `raw_data` 确实保存了目标列，再设计一次性、可审计的专项重投影脚本，不能直接批量替换快照。
@@ -220,7 +220,7 @@ invoice.markIssued         管理员或财务变更，记录实际开票金额
 - 从认账平台 v10.66、票据平台 v0.1.6 启用当前订单开票链路时，先在共享认账库执行 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再在共享库执行 `migrate-v0.1.7-order-invoice.sql`，最后在窄表目标库执行 `migrate-v0.1.8-recognized-invoice-orders.sql`。v10.67 会复用旧任务的上传字段快照并排入历史低优先级投影；v0.1.8 不删除旧三行单号索引。
 - 启用订单开票状态流转前，在订单索引迁移完成后执行 `migrate-v0.1.7-order-invoice.sql`，确认四张订单申请业务表存在且 `invoice_requests.lookup_method` 已包含 `order_numbers`。该迁移不修改订单事实、认账结果、用户或会话数据。
 - 启用订单认账字段名动态展示前，在票据业务表所在的共享数据库执行 `migrate-v0.1.10-order-description-field.sql`。该迁移只给 `invoice_order_candidates` 和 `invoice_order_allocations` 增加可空字段并回填仍能关联现行规则条件的快照，不扫描或修改 `bill_details` 热表和月归档表。
-- `migrate-v0.1.10-drop-legacy-order-index.sql` 会直接删除 `invoice_order_identifiers` 和 `invoice_order_index_jobs` 及其全部数据、索引和外键，属于不可逆的第二阶段清理。只有认账平台 v10.68 和票据平台 v0.1.10 均已部署、两端源码不再引用旧表、新投影任务无失败或活动任务并完成旧表备份时才能执行；执行后回退票据 v0.1.9 前必须先从备份恢复两张旧表。
+- `migrate-v0.1.10-drop-legacy-order-index.sql` 会直接删除 `invoice_order_identifiers` 和 `invoice_order_index_jobs` 及其全部数据、索引和外键，属于不可逆的第二阶段清理。只有认账平台 v10.68 或更高版本、票据平台 v0.1.10 或更高版本均已部署、两端源码不再引用旧表、新投影任务无失败或活动任务并完成旧表备份时才能执行；执行后回退票据 v0.1.9 前必须先从备份恢复两张旧表。
 - 不要直接使用 `drizzle schema push` 代替可审查、可回滚的迁移脚本。
 
 ## 环境约束
@@ -252,10 +252,13 @@ TICKET_DATABASE_URL  可选；已认账订单窄表目标库，未配置时使�
 - 支付宝 T+1 订单开票代码启用前必须先执行 `migrate-v0.1.7-order-invoice.sql`；应用回退时保留四张订单业务表和已有占用记录，避免重新部署后失去防重复开票依据。
 - `v0.1.8-local` 一次发布订单开票状态流转和已认账订单窄表。部署顺序固定为认账 v10.67、票据 v0.1.7、票据 v0.1.8；历史投影按 1000 条批次并服从认账优先锁。
 - `v0.1.9-local` 把流水与订单提交统一接入票据持久化查找队列，申请在查找期间保持“排队中”；订单窄表、实时订单事实及自动预占按有界阶段服从认账优先重任务锁。该版本无新增 SQL，回退到 v0.1.8 前必须先等待订单查找活动任务全部结束。
-- `v0.1.10-local` 把订单明细确认页改为通用页面，按实际认账字段名展示 `description` 并在候选与分配中保存字段名快照；同时移除投影工作器对旧订单索引任务表的补建依赖。部署应用前必须执行字段名快照迁移；旧索引清理是部署后的条件式第二阶段操作，不能与应用切换混为一步。
+- `v0.1.10-local` 把订单明细确认页改为通用页面，按实际认账字段名展示 `description` 并在候选与分配中保存字段名快照；同时移除投影工作器对旧订单索引任务表的补建依赖。部署应用前必须执行字段名快照迁移；旧索引清理是部署后的条件式第二阶段操作，不能与应用切换混为一步。本版本重发包同时优化部署运行依赖判断：项目版本号或仅开发依赖变化不再触发 `npm ci`；确需安装时先做资源预检，并使用内存、CPU、磁盘 I/O、网络重试和总时长保护，该优化不新增数据库迁移和 npm 依赖。
 - `deploy-update-optimized.sh` 默认部署到 `/home/ubuntu/ticket-platform`，允许通过 `APP_DIR`、`PM2_NAME`、`APP_PORT` 和 `ACCESS_HOST` 覆盖。
 - 部署前检查压缩包路径安全、禁止目录、预构建入口、前端资源和锁文件。
-- 锁文件变化、服务器缺少 `node_modules` 或设置 `FORCE_NPM_INSTALL=1` 时，在暂存目录执行 `npm ci --omit=dev` 并验证运行依赖。
+- 部署脚本按 `package-lock.json` 的生产依赖指纹判断是否需要重装依赖；指纹排除项目版本号、根开发依赖和仅开发使用的锁文件条目，因此单纯升级系统版本号不会触发 `npm ci`。生产依赖实际变化、服务器缺少 `node_modules` 或设置 `FORCE_NPM_INSTALL=1` 时，才在暂存目录执行 `npm ci --omit=dev`。
+- 真正安装依赖前默认要求至少 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode；安装使用单任务、低 CPU/磁盘优先级、npm 下载超时与重试以及 900 秒总超时，随后导入全部外置服务端模块验证。阈值和超时可通过 `NPM_INSTALL_MIN_MEMORY_MB`、`NPM_INSTALL_MIN_DISK_MB`、`NPM_INSTALL_MIN_INODES`、`NPM_INSTALL_TIMEOUT_SECONDS`、`NPM_INSTALL_MAX_OLD_SPACE_MB`、`NPM_FETCH_TIMEOUT_MS`、`NPM_FETCH_RETRIES` 临时覆盖；降低默认阈值前必须确认不会影响同机 MySQL、认账平台和 PM2 进程。
+- 生产依赖指纹和安装资源保护属于稳定部署边界，后续修改或发版不得恢复为“整个 `package-lock.json` 哈希不同就执行 `npm ci`”，不得因为系统版本号、锁文件格式化或纯开发依赖变化触发服务器重装。`scripts/runtime-lock-fingerprint.mjs`、对应自动测试、发布包必需项校验、安装原因日志、资源预检、低优先级和总超时必须同步保留；确需调整判定规则时先新增回归测试，证明生产依赖变化必定触发、非生产变化不会触发。
+- 回退旧应用包时优先继续执行当前已验证的优化版独立部署脚本，并显式传入旧发布包绝对路径，不要改用可能仍按完整锁文件哈希判断的历史部署脚本。旧包没有指纹工具时，优化版脚本只允许回退使用当前应用目录中已经发布的 `scripts/runtime-lock-fingerprint.mjs`；回退日志必须确认生产依赖指纹是否一致，只有一致时才能复用 `node_modules`，真实生产依赖变化仍必须走资源预检和受保护安装。
 - 部署时先暂存并校验新产物，再备份旧 `dist/`；需要安装依赖时同时备份旧 `node_modules`，之后切换产物并重启 PM2。
 - 页面、入口脚本或 `auth.me` 健康检查失败时恢复本轮部署前产物；部署成功后保留最近一份可回滚备份。
 - 两台测试服务器的版本化完整命令只维护在 `docs/DEPLOY_vX-local.md`，README 只保留通用部署入口。

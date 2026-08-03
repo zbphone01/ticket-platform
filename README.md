@@ -11,7 +11,7 @@
 
 ## 环境要求
 
-票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。从已部署 v10.66 / v0.1.6 升级时，先在共享库执行认账平台 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再执行本项目 `migrate-v0.1.7-order-invoice.sql`、`migrate-v0.1.8-recognized-invoice-orders.sql` 和 `migrate-v0.1.10-order-description-field.sql`。窄表默认保存在共享库；如配置 `TICKET_DATABASE_URL`，只把 v0.1.8 迁移改在该票据库执行，订单事实、投影任务和订单开票业务表仍从 `DATABASE_URL` 读取。`migrate-v0.1.10-drop-legacy-order-index.sql` 是不可逆的第二阶段清理，只能在认账平台 v10.68 与票据平台 v0.1.10 都部署并备份旧表后执行。
+票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。从已部署 v10.66 / v0.1.6 升级时，先在共享库执行认账平台 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再执行本项目 `migrate-v0.1.7-order-invoice.sql`、`migrate-v0.1.8-recognized-invoice-orders.sql` 和 `migrate-v0.1.10-order-description-field.sql`。窄表默认保存在共享库；如配置 `TICKET_DATABASE_URL`，只把 v0.1.8 迁移改在该票据库执行，订单事实、投影任务和订单开票业务表仍从 `DATABASE_URL` 读取。`migrate-v0.1.10-drop-legacy-order-index.sql` 是不可逆的第二阶段清理，只能在认账平台 v10.68 或更高版本、票据平台 v0.1.10 或更高版本均已部署并备份旧表后执行。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -34,7 +34,7 @@ npm install
 # migrate-v0.1.7-order-invoice.sql
 # migrate-v0.1.8-recognized-invoice-orders.sql（配置 TICKET_DATABASE_URL 时在票据库执行）
 # migrate-v0.1.10-order-description-field.sql
-# 仅在认账 v10.68、票据 v0.1.10 均已部署且旧表已备份后：
+# 仅在认账 v10.68+、票据 v0.1.10+ 均已部署且旧表已备份后：
 # migrate-v0.1.10-drop-legacy-order-index.sql
 npm run dev
 ```
@@ -78,3 +78,5 @@ chmod +x deploy-update-optimized-vX-local.sh
 ```
 
 测试服务器1和测试服务器2的环境准备、上传、部署、验证及回退命令分别维护在当前版本部署说明中，不在 README 重复。共享表或票据业务表结构发生变化时，必须同步更新显式 SQL 迁移、`db/schema.ts` 和项目 Skill。
+
+目标 Ubuntu 服务器除 Node.js、npm 和 PM2 外，还需提供 `timeout`、`nice` 和 `ionice`。部署脚本只在生产依赖实际变化、服务器缺少 `node_modules` 或显式设置 `FORCE_NPM_INSTALL=1` 时执行 `npm ci`；安装前默认要求至少 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode，并通过低优先级、Node 堆上限和总超时保护同机服务。完整阈值和临时覆盖方式见当前部署说明。
