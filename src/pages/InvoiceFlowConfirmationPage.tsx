@@ -134,7 +134,8 @@ export default function InvoiceFlowConfirmationPage() {
       setCancelErrorMessage(error.message);
     },
   });
-  const confirmation = detailQuery.data;
+  const detail = detailQuery.data;
+  const confirmation = detail?.invoiceMethod === "bank_flow" ? detail : undefined;
   const isFuzzyLookup = confirmation?.lookupMode === "fuzzy";
   const candidates = confirmation?.candidates ?? [];
 
@@ -197,6 +198,9 @@ export default function InvoiceFlowConfirmationPage() {
 
   if (!Number.isInteger(requestId) || requestId <= 0) {
     return <Navigate to="/invoices" replace />;
+  }
+  if (detail?.invoiceMethod === "order") {
+    return <Navigate to={`/invoices/${requestId}/order-confirm`} replace />;
   }
   if (confirmation?.status === "pending_review") {
     return <Navigate to={`/invoices/${requestId}/review`} replace />;

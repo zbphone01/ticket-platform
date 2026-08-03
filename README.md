@@ -1,17 +1,17 @@
 # 票据管理系统
 
-独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证，以及人工流水精确/模糊查找、持久化匹配队列、候选确认、申请信息补录、待审和实际开票金额记录；数据面板仍使用演示数据，订单开票和退款红冲尚未接入真实业务。
+独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程、已认账订单窄表查询，以及支付宝 T+1 订单开票的申请、候选确认、唯一占用、审核和确认开票流程；数据面板仍使用演示数据，退款红冲尚未接入真实业务。
 
 ## 文档入口
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.5-local.md)：`v0.1.5-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.5-local.md)：`v0.1.5-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.9-local.md)：`v0.1.9-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.9-local.md)：`v0.1.9-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
-票据系统复用认账平台数据库中的 `users`、`sessions` 和只读 `bank_flows` 数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。首次启用流水开票前，必须在该数据库依次执行 `migrate-v0.1.2-invoice-flow-queue.sql`、`migrate-v0.1.4-invoice-amount-mode.sql` 和 `migrate-v0.1.5-invoice-fuzzy-lookup.sql`；已有基础业务表的环境升级到包含模糊查找的代码前，仍需先确认前两个迁移已执行，再执行第三个增量迁移。
+票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。从已部署 v10.66 / v0.1.6 升级时，先在共享库执行认账平台 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再执行本项目 `migrate-v0.1.7-order-invoice.sql` 和 `migrate-v0.1.8-recognized-invoice-orders.sql`。窄表默认保存在共享库；如配置 `TICKET_DATABASE_URL`，只把 v0.1.8 迁移改在该票据库执行，订单事实、投影任务和订单开票业务表仍从 `DATABASE_URL` 读取。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -27,6 +27,12 @@ npm install
 # migrate-v0.1.2-invoice-flow-queue.sql
 # migrate-v0.1.4-invoice-amount-mode.sql
 # migrate-v0.1.5-invoice-fuzzy-lookup.sql
+# 认账平台 migrate-v10.65-invoice-order-no-fields.sql
+# 认账平台 migrate-v10.66-invoice-order-index-jobs.sql
+# migrate-v0.1.6-order-identifier-index.sql
+# 认账平台 migrate-v10.67-recognized-invoice-projection-jobs.sql
+# migrate-v0.1.7-order-invoice.sql
+# migrate-v0.1.8-recognized-invoice-orders.sql（配置 TICKET_DATABASE_URL 时在票据库执行）
 npm run dev
 ```
 

@@ -13,6 +13,7 @@ import Login from "./Login";
 import DashboardPage from "./pages/DashboardPage";
 import InvoiceFlowConfirmationPage from "./pages/InvoiceFlowConfirmationPage";
 import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
+import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
 import InvoiceRequestConfirmationPage from "./pages/InvoiceRequestConfirmationPage";
 import InvoiceReviewPage from "./pages/InvoiceReviewPage";
 import ManualInvoicePage from "./pages/ManualInvoicePage";
@@ -143,6 +144,7 @@ export default function App() {
         <Route path="/invoices/new" element={<ManualInvoicePage />} />
         <Route path="/invoices/:invoiceId/request-confirmation" element={<InvoiceRequestConfirmationPage />} />
         <Route path="/invoices/:invoiceId/confirm" element={<InvoiceFlowConfirmationPage />} />
+        <Route path="/invoices/:invoiceId/order-confirm" element={<InvoiceOrderConfirmationPage />} />
         <Route path="/invoices/:invoiceId/review" element={<InvoiceReviewPage />} />
         <Route path="/refunds" element={<PlaceholderPage title="退款红冲" description="管理退款票据与红字冲销业务。" icon={RotateCcw} />} />
       </Route>

@@ -26,6 +26,7 @@ export type InvoiceRequestStatus =
 
 type LookupMode = "exact" | "fuzzy";
 type LookupMethod = "account_name_date" | "bank_reference" | "account_name_month_keyword";
+type StoredLookupMethod = LookupMethod | "order_numbers";
 type StoredInvoiceAmountMode = InvoiceAmountMode | "unspecified";
 
 const FLOW_RECOGNITION_EVIDENCE_SELECT = `
@@ -69,8 +70,9 @@ type InvoiceRequestRow = RowDataPacket & {
   id: number;
   requestNo: string;
   idempotencyKey: string;
+  invoiceMethod?: "bank_flow" | "order";
   lookupMode: LookupMode;
-  lookupMethod: LookupMethod;
+  lookupMethod: StoredLookupMethod;
   arrivalDate: string | null;
   arrivalMonth: string | null;
   accountName: string | null;
@@ -252,8 +254,9 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
   return {
     id: Number(row.id),
     requestNo: row.requestNo,
+    invoiceMethod: "bank_flow" as const,
     lookupMode: row.lookupMode,
-    lookupMethod: row.lookupMethod,
+    lookupMethod: (row.lookupMethod === "order_numbers" ? "account_name_date" : row.lookupMethod) as LookupMethod,
     arrivalDate: row.arrivalDate,
     arrivalMonth: row.arrivalMonth,
     accountName: row.accountName,
@@ -513,10 +516,9 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
       input.applicantId,
       isFuzzyLookup ? "提交模糊流水查找申请" : "提交流水开票申请",
     );
-    await connection.commit();
-
     const created = await selectRequestById(connection, requestId);
     if (!created) throw new Error("开票申请创建后读取失败");
+    await connection.commit();
     return publicRequest(created);
   } catch (error) {
     await connection.rollback();
@@ -543,6 +545,7 @@ export async function listInvoiceRequests() {
          ir.id,
          ir.request_no AS requestNo,
          ir.idempotency_key AS idempotencyKey,
+         ir.invoice_method AS invoiceMethod,
          ir.lookup_mode AS lookupMode,
          ir.lookup_method AS lookupMethod,
          ir.arrival_date AS arrivalDate,
@@ -579,7 +582,36 @@ export async function listInvoiceRequests() {
        ORDER BY ir.id DESC
        LIMIT 500`,
     );
-    return rows.map(publicRequest);
+    const publicRows = rows.map((row) => ({
+      ...publicRequest(row),
+      invoiceMethod: row.invoiceMethod === "order" ? "order" as const : "bank_flow" as const,
+    }));
+    const orderRequestIds = publicRows
+      .filter((row) => row.invoiceMethod === "order")
+      .map((row) => row.id);
+    const orderNosByRequest = new Map<number, string[]>();
+    if (orderRequestIds.length > 0) {
+      const placeholders = orderRequestIds.map(() => "?").join(", ");
+      const [inputRows] = await connection.query<Array<RowDataPacket & {
+        requestId: number;
+        inputOrderNo: string;
+      }>>(
+        `SELECT request_id AS requestId, input_order_no AS inputOrderNo
+         FROM invoice_order_request_inputs
+         WHERE request_id IN (${placeholders})
+         ORDER BY request_id, rank_order, id`,
+        orderRequestIds,
+      );
+      for (const input of inputRows) {
+        const values = orderNosByRequest.get(Number(input.requestId)) ?? [];
+        values.push(input.inputOrderNo);
+        orderNosByRequest.set(Number(input.requestId), values);
+      }
+    }
+    return publicRows.map((row) => ({
+      ...row,
+      orderNos: orderNosByRequest.get(row.id) ?? [],
+    }));
   } finally {
     await connection.end();
   }
@@ -602,6 +634,7 @@ export async function getInvoiceRequestDetail(requestId: number) {
          ir.id,
          ir.request_no AS requestNo,
          ir.idempotency_key AS idempotencyKey,
+         ir.invoice_method AS invoiceMethod,
          ir.lookup_mode AS lookupMode,
          ir.lookup_method AS lookupMethod,
          ir.arrival_date AS arrivalDate,
@@ -1017,7 +1050,10 @@ export async function reserveFlowForRequest(
       await connection.commit();
       return;
     }
-    if (request.status !== "matching" && request.status !== "pending_confirmation") {
+    const allowedStatuses = actorId === null
+      ? ["queued", "matching", "waiting_recognition", "pending_confirmation"]
+      : ["pending_confirmation"];
+    if (!allowedStatuses.includes(request.status)) {
       throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "申请状态已变化，请刷新后重试");
     }
 
@@ -1328,7 +1364,9 @@ async function updateRequestAndTaskForRetry(
        WHERE id = ?`,
       [message, taskId],
     );
-    await addStatusEvent(connection, request.id, "matching", "waiting_recognition", null, message);
+    if (request.status !== "waiting_recognition") {
+      await addStatusEvent(connection, request.id, request.status, "waiting_recognition", null, message);
+    }
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -1359,6 +1397,7 @@ export async function processInvoiceMatchTask(
       || request.status === "pending_review"
       || request.status === "invoicing"
       || request.status === "invoice_success"
+      || request.status === "match_failed"
       || request.status === "cancelled"
     ) {
       await connection.execute(
@@ -1369,19 +1408,6 @@ export async function processInvoiceMatchTask(
       );
       return;
     }
-
-    await connection.beginTransaction();
-    await connection.execute(
-      `UPDATE invoice_requests
-       SET status = 'matching', failure_code = NULL, failure_message = NULL
-       WHERE id = ?`,
-      [requestId],
-    );
-    if (request.status !== "matching") {
-      await addStatusEvent(connection, requestId, request.status, "matching", null, "开始查找银行流水");
-    }
-    await connection.commit();
-    request.status = "matching";
 
     const flowRows = await loadMatchingFlows(connection, request);
     const selectedBankFlowId = request.selectedBankFlowId === null
@@ -1441,7 +1467,7 @@ export async function processInvoiceMatchTask(
       await addStatusEvent(
         connection,
         requestId,
-        "matching",
+        request.status,
         "pending_confirmation",
         null,
         failureMessage,
@@ -1480,7 +1506,7 @@ export async function processInvoiceMatchTask(
       await addStatusEvent(
         connection,
         requestId,
-        "matching",
+        request.status,
         "pending_confirmation",
         null,
         `匹配到 ${flowRows.length} 条流水，等待人工确认`,
@@ -1540,7 +1566,7 @@ export async function processInvoiceMatchTask(
     );
     await connection.execute(
       `UPDATE invoice_match_tasks
-       SET status = 'failed',
+           SET status = 'succeeded',
            system_error_count = 0,
            lease_owner = NULL,
            lease_expires_at = NULL,
@@ -1549,7 +1575,7 @@ export async function processInvoiceMatchTask(
        WHERE id = ?`,
       [failureMessage, taskId],
     );
-    await addStatusEvent(connection, requestId, "matching", "match_failed", null, failureMessage);
+    await addStatusEvent(connection, requestId, request.status, "match_failed", null, failureMessage);
     await connection.commit();
   } finally {
     if (!connectionClosed) {

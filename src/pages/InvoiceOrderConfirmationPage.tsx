@@ -1,0 +1,281 @@
+import {
+  ArrowLeft,
+  CheckCircle2,
+  CircleAlert,
+  ReceiptText,
+  XCircle,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Navigate, useNavigate, useParams } from "react-router";
+import { Button } from "../components/ui/button";
+import { trpc } from "../providers/trpc";
+
+function formatAmount(amount: number) {
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency: "CNY",
+    minimumFractionDigits: 2,
+  }).format(amount);
+}
+
+function formatIdentifiers(values: unknown[]) {
+  return values.map((value) => {
+    if (!value || typeof value !== "object") return String(value || "");
+    const item = value as { type?: unknown; value?: unknown };
+    const typeLabels: Record<string, string> = {
+      primary_order: "主订单号",
+      financial_flow: "财务流水号",
+      business_flow: "业务流水号",
+      merchant_order: "商户订单号",
+    };
+    const type = String(item.type || "");
+    return `${typeLabels[type] || type}：${String(item.value || "")}`;
+  }).filter(Boolean);
+}
+
+export default function InvoiceOrderConfirmationPage() {
+  const navigate = useNavigate();
+  const { invoiceId } = useParams();
+  const requestId = Number(invoiceId);
+  const utils = trpc.useUtils();
+  const [selectedByInput, setSelectedByInput] = useState<Record<number, number>>({});
+  const detailQuery = trpc.invoice.detail.useQuery(
+    { id: requestId },
+    { enabled: Number.isInteger(requestId) && requestId > 0 },
+  );
+  const detail = detailQuery.data;
+  const confirmation = detail?.invoiceMethod === "order" ? detail : undefined;
+  const confirmMutation = trpc.invoice.confirmOrders.useMutation({
+    onSuccess: async (confirmed) => {
+      await Promise.all([
+        utils.invoice.list.invalidate(),
+        utils.invoice.detail.invalidate({ id: requestId }),
+      ]);
+      navigate(confirmed?.status === "pending_review"
+        ? `/invoices/${requestId}/review`
+        : "/invoices", { replace: true });
+    },
+  });
+  const cancelMutation = trpc.invoice.cancelRequest.useMutation({
+    onSuccess: async () => {
+      await utils.invoice.list.invalidate();
+      navigate("/invoices", { replace: true });
+    },
+  });
+
+  useEffect(() => {
+    if (!confirmation) return;
+    setSelectedByInput((current) => {
+      const next = { ...current };
+      for (const input of confirmation.orderInputs) {
+        if (next[input.id]) continue;
+        const candidates = confirmation.candidates.filter((candidate) => (
+          candidate.requestInputId === input.id && candidate.isEligible
+        ));
+        const initial = candidates.find((candidate) => candidate.isSelected)
+          ?? (candidates.length === 1 ? candidates[0] : undefined);
+        if (initial) next[input.id] = initial.billDetailId;
+      }
+      return next;
+    });
+  }, [confirmation]);
+
+  const selectedCandidates = useMemo(() => {
+    if (!confirmation) return [];
+    return confirmation.orderInputs.flatMap((input) => {
+      const detailId = selectedByInput[input.id];
+      const candidate = confirmation.candidates.find((item) => (
+        item.requestInputId === input.id && item.billDetailId === detailId
+      ));
+      return candidate ? [candidate] : [];
+    });
+  }, [confirmation, selectedByInput]);
+  const totalAmount = Array.from(new Map(
+    selectedCandidates.map((candidate) => [candidate.billDetailId, candidate.orderAmount]),
+  ).values()).reduce((sum, amount) => sum + amount, 0);
+  const selectionComplete = Boolean(
+    confirmation
+    && confirmation.orderInputs.length > 0
+    && selectedCandidates.length === confirmation.orderInputs.length,
+  );
+
+  if (!Number.isInteger(requestId) || requestId <= 0) {
+    return <Navigate to="/invoices" replace />;
+  }
+  if (detail?.invoiceMethod === "bank_flow") {
+    return <Navigate to={`/invoices/${requestId}/confirm`} replace />;
+  }
+  if (confirmation?.status === "pending_review") {
+    return <Navigate to={`/invoices/${requestId}/review`} replace />;
+  }
+  if (confirmation && confirmation.status !== "pending_confirmation") {
+    return <Navigate to="/invoices" replace />;
+  }
+  if (detailQuery.isLoading) {
+    return <div className="py-16 text-center text-sm text-slate-500">正在加载订单候选明细...</div>;
+  }
+  if (detailQuery.error || !confirmation) {
+    return (
+      <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700">
+        订单候选加载失败：{detailQuery.error?.message || "申请不存在"}
+      </div>
+    );
+  }
+
+  const mutationPending = confirmMutation.isPending || cancelMutation.isPending;
+
+  return (
+    <section className="mx-auto max-w-6xl" aria-labelledby="order-confirmation-title">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="rounded-lg text-slate-500 hover:bg-white hover:text-sky-700"
+            onClick={() => navigate("/invoices")}
+            aria-label="返回开票记录"
+          >
+            <ArrowLeft className="size-4" />
+          </Button>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 id="order-confirmation-title" className="text-xl font-semibold tracking-tight text-slate-900">
+                支付宝订单明细确认
+              </h1>
+              <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700 ring-1 ring-inset ring-violet-200">
+                待确认
+              </span>
+            </div>
+            <p className="mt-1 text-sm text-slate-500">
+              系统已同时匹配财务流水号、业务流水号和商户订单号，请为每个输入确认实际订单明细。
+            </p>
+          </div>
+        </div>
+        <div className="rounded-lg border border-sky-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
+          申请单号：<span className="ml-1 font-mono font-medium text-slate-700">{confirmation.requestNo}</span>
+        </div>
+      </div>
+
+      <div className="space-y-5">
+        {confirmation.orderInputs.map((input, inputIndex) => {
+          const candidates = confirmation.candidates.filter((candidate) => candidate.requestInputId === input.id);
+          return (
+            <section key={input.id} className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50/60 px-5 py-4">
+                <div>
+                  <p className="text-xs font-medium text-sky-700">填写的订单号 {inputIndex + 1}</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-slate-800">{input.inputOrderNo}</p>
+                </div>
+                <span className="text-xs text-slate-500">匹配到 {candidates.length} 条明细</span>
+              </div>
+              <div className="grid gap-3 p-4 lg:grid-cols-2">
+                {candidates.map((candidate) => {
+                  const selected = selectedByInput[input.id] === candidate.billDetailId;
+                  const identifiers = formatIdentifiers(candidate.identifiers);
+                  return (
+                    <label
+                      key={candidate.id}
+                      className={`relative rounded-xl border p-4 transition ${
+                        !candidate.isEligible
+                          ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-75"
+                          : selected
+                            ? "cursor-pointer border-sky-400 bg-sky-50 ring-1 ring-sky-200"
+                            : "cursor-pointer border-slate-200 hover:border-sky-200"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={`order-input-${input.id}`}
+                        value={candidate.billDetailId}
+                        checked={selected}
+                        disabled={!candidate.isEligible || mutationPending}
+                        onChange={() => setSelectedByInput((current) => ({
+                          ...current,
+                          [input.id]: candidate.billDetailId,
+                        }))}
+                        className="absolute right-4 top-4 size-4 accent-sky-600"
+                      />
+                      <div className="pr-8">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ReceiptText className="size-4 text-sky-600" aria-hidden="true" />
+                          <span className="font-medium text-slate-800">支付宝 · {candidate.detailPackageType || "-"}</span>
+                          {candidate.isEligible ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                              <CheckCircle2 className="size-3" />可开票
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-xs text-rose-700">
+                              <XCircle className="size-3" />不可用
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-3 text-lg font-semibold tabular-nums text-slate-900">{formatAmount(candidate.orderAmount)}</p>
+                        <dl className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                          <div><dt className="inline text-slate-400">账单日期：</dt><dd className="inline">{candidate.billDate}</dd></div>
+                          <div><dt className="inline text-slate-400">明细 ID：</dt><dd className="inline font-mono">{candidate.billDetailId}</dd></div>
+                          <div className="sm:col-span-2"><dt className="inline text-slate-400">摘要：</dt><dd className="inline">{candidate.description || "-"}</dd></div>
+                        </dl>
+                        {identifiers.length > 0 ? (
+                          <div className="mt-3 space-y-1 rounded-lg bg-white/80 px-3 py-2 font-mono text-xs leading-5 text-slate-500">
+                            {identifiers.map((identifier) => <p key={identifier}>{identifier}</p>)}
+                          </div>
+                        ) : null}
+                        {!candidate.isEligible ? (
+                          <p className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-rose-600">
+                            <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+                            {candidate.exclusionMessage || "该订单明细当前不可开票"}
+                          </p>
+                        ) : null}
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur">
+        <div className="mr-auto">
+          <p className="text-xs text-slate-400">按唯一订单明细去重后的开票金额</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums text-slate-900">{formatAmount(totalAmount)}</p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={mutationPending}
+          onClick={() => {
+            if (window.confirm("确认取消这笔订单开票申请？")) {
+              cancelMutation.mutate({ requestId });
+            }
+          }}
+          className="h-10 min-w-24 border-slate-200 bg-white"
+        >
+          {cancelMutation.isPending ? "取消中..." : "取消申请"}
+        </Button>
+        <Button
+          type="button"
+          disabled={!selectionComplete || mutationPending}
+          onClick={() => confirmMutation.mutate({
+            requestId,
+            selections: confirmation.orderInputs.map((input) => ({
+              inputOrderNo: input.inputOrderNo,
+              billDetailId: selectedByInput[input.id],
+            })),
+          })}
+          className="h-10 min-w-28 bg-sky-600 text-white hover:bg-sky-700"
+        >
+          <CheckCircle2 className="size-4" />
+          {confirmMutation.isPending ? "确认中..." : "确认并提交审核"}
+        </Button>
+        {confirmMutation.error || cancelMutation.error ? (
+          <p className="w-full text-right text-xs text-rose-600">
+            {confirmMutation.error?.message || cancelMutation.error?.message}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}

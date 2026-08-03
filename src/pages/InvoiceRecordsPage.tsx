@@ -8,8 +8,7 @@ import {
   ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
-import { Link, useLocation } from "react-router";
-import type { InvoicePreviewData } from "../components/InvoicePreviewModal";
+import { Link } from "react-router";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
 import { trpc } from "../providers/trpc";
@@ -25,7 +24,7 @@ type InvoiceStatus =
   | "match_failed"
   | "cancelled";
 
-export type InvoicePreviewRecord = {
+type DisplayRecord = {
   id: number;
   requestTime: string;
   source: string;
@@ -37,15 +36,11 @@ export type InvoicePreviewRecord = {
   title: string;
   taxNo: string;
   status: InvoiceStatus;
-  invoicePreview?: InvoicePreviewData;
-};
-
-type DisplayRecord = InvoicePreviewRecord & {
-  amountMode?: "specified" | "full_available" | "unspecified";
-  accountName?: string;
-  failureMessage?: string | null;
-  applicantId?: number;
-  isReal?: boolean;
+  amountMode: "specified" | "full_available" | "unspecified";
+  accountName: string;
+  failureMessage: string | null;
+  applicantId: number;
+  invoiceMethod: "bank_flow" | "order";
 };
 
 const statusStyles: Record<InvoiceStatus, {
@@ -64,9 +59,9 @@ const statusStyles: Record<InvoiceStatus, {
     className: "bg-amber-50 text-amber-700 ring-amber-200",
   },
   matching: {
-    label: "匹配中",
-    icon: LoaderCircle,
-    className: "bg-sky-50 text-sky-700 ring-sky-200",
+    label: "排队中",
+    icon: Clock3,
+    className: "bg-slate-100 text-slate-600 ring-slate-200",
   },
   pending_confirmation: {
     label: "待确认",
@@ -118,7 +113,7 @@ function StatusBadge({
   const content = (
     <>
       <Icon
-        className={`size-3.5 ${record.status === "matching" || record.status === "invoicing" ? "animate-spin" : ""}`}
+        className={`size-3.5 ${record.status === "invoicing" ? "animate-spin" : ""}`}
         aria-hidden="true"
       />
       {config.label}
@@ -127,7 +122,9 @@ function StatusBadge({
   const to = record.status === "waiting_recognition"
     ? `/invoices/${record.id}/request-confirmation`
     : record.status === "pending_confirmation"
-      ? `/invoices/${record.id}/confirm`
+      ? record.invoiceMethod === "order"
+        ? `/invoices/${record.id}/order-confirm`
+        : `/invoices/${record.id}/confirm`
       : record.status === "pending_review"
         ? `/invoices/${record.id}/review`
         : undefined;
@@ -137,7 +134,7 @@ function StatusBadge({
       ? "确认页"
       : "审核页";
 
-  if (to && record.isReal) {
+  if (to) {
     return (
       <Link
         aria-label={`${config.label}，点击进入${destinationLabel}`}
@@ -161,7 +158,6 @@ function StatusBadge({
 }
 
 export default function InvoiceRecordsPage() {
-  const location = useLocation();
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const listQuery = trpc.invoice.list.useQuery(undefined, {
@@ -172,18 +168,14 @@ export default function InvoiceRecordsPage() {
   const retryMutation = trpc.invoice.retryMatch.useMutation({
     onSuccess: () => utils.invoice.list.invalidate(),
   });
-  const state = location.state as {
-    submittedRecord?: InvoicePreviewRecord;
-  } | null;
-
-  const realRecords: DisplayRecord[] = (listQuery.data ?? []).map((record) => ({
+  const records: DisplayRecord[] = (listQuery.data ?? []).map((record) => ({
     id: record.id,
     requestTime: record.submittedAt,
     source: "人工开票",
-    method: "流水开票",
-    bank: record.bankName || "-",
-    referenceNo: record.referenceNo || "-",
-    orderNo: "-",
+    method: record.invoiceMethod === "order" ? "订单开票" : "流水开票",
+    bank: record.invoiceMethod === "order" ? "-" : record.bankName || "-",
+    referenceNo: record.invoiceMethod === "order" ? "-" : record.referenceNo || "-",
+    orderNo: record.invoiceMethod === "order" ? record.orderNos.join("\n") : "-",
     amount: record.status === "invoice_success" && record.invoiceAmount > 0
       ? record.invoiceAmount
       : record.requestedAmount,
@@ -191,14 +183,13 @@ export default function InvoiceRecordsPage() {
     title: record.title || "-",
     taxNo: record.taxNo || "-",
     status: record.status,
-    accountName: record.accountName || record.selectedCounterpartyName || "-",
+    accountName: record.invoiceMethod === "order"
+      ? "-"
+      : record.accountName || record.selectedCounterpartyName || "-",
     failureMessage: record.failureMessage,
     applicantId: record.applicantId,
-    isReal: true,
+    invoiceMethod: record.invoiceMethod,
   }));
-  const records = state?.submittedRecord
-    ? [state.submittedRecord as DisplayRecord, ...realRecords]
-    : realRecords;
 
   return (
     <section aria-label="开票记录">
@@ -210,13 +201,6 @@ export default function InvoiceRecordsPage() {
           </Link>
         </Button>
       </div>
-
-      {state?.submittedRecord ? (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-          <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-          订单开票仍为页面演示记录，刷新后不会保留。
-        </div>
-      ) : null}
 
       {listQuery.error ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -244,7 +228,7 @@ export default function InvoiceRecordsPage() {
             <tbody className="divide-y divide-slate-100">
               {records.map((record, index) => (
                 <tr
-                  key={`${record.isReal ? "real" : "preview"}-${record.id}-${index}`}
+                  key={`${record.id}-${index}`}
                   className="text-sm text-slate-600 transition-colors hover:bg-sky-50/40"
                 >
                   <td className="whitespace-nowrap px-5 py-4 font-mono text-xs text-slate-500">{record.id}</td>
@@ -273,7 +257,12 @@ export default function InvoiceRecordsPage() {
                   </td>
                   <td className="px-5 py-4">
                     <StatusBadge record={record} />
-                    {record.isReal
+                    {record.status === "match_failed" && record.failureMessage ? (
+                      <p className="mt-2 max-w-64 text-xs leading-5 text-rose-600" title={record.failureMessage}>
+                        {record.failureMessage}
+                      </p>
+                    ) : null}
+                    {record.invoiceMethod === "bank_flow"
                       && record.applicantId === user?.id
                       && record.status === "match_failed" ? (
                         <button

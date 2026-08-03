@@ -22,3 +22,11 @@ export function createMysqlConnection() {
     dateStrings: true,
   });
 }
+
+export function createTicketProjectionConnection() {
+  if (!env.ticketDatabaseUrl) throw new Error("TICKET_DATABASE_URL / DATABASE_URL 未配置");
+  return mysql.createConnection({
+    uri: env.ticketDatabaseUrl.replace(/^mysql2:/, "mysql:"),
+    dateStrings: true,
+  });
+}

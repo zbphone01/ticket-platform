@@ -11,6 +11,16 @@ import {
   rejectInvoiceReview,
   retryInvoiceMatch,
 } from "./lib/invoiceFlowService";
+import {
+  cancelInvoiceOrderRequest,
+  confirmInvoiceOrderCandidates,
+  createInvoiceOrderRequest,
+  getInvoiceOrderRequestDetail,
+  getInvoiceRequestMethod,
+  InvoiceOrderConflictError,
+  markInvoiceOrderIssued,
+  rejectInvoiceOrderReview,
+} from "./lib/invoiceOrderService";
 import { authedQuery, createRouter } from "./middleware";
 
 function isCalendarDate(value: string) {
@@ -110,8 +120,27 @@ const supplementInput = z.object({
   }
 });
 
+const createOrderInput = z.object({
+  idempotencyKey: z.string().uuid("提交标识无效"),
+  orderNos: z.array(z.string().trim().min(1).max(100, "订单号最长100字")).min(1).max(100),
+  title: z.string().trim().min(1, "票据抬头不能为空").max(200),
+  taxNo: z.string().trim().regex(/^[0-9A-Za-z]{18}$/, "统一社会信用代码必须为18位字母或数字"),
+  applicantPhone: z.string().trim().regex(/^1[3-9][0-9]{9}$/, "请输入正确的11位手机号"),
+  applicantEmail: z.string().trim().email("申请人邮箱格式错误").max(255).optional().or(z.literal("")),
+  mailingAddress: z.string().trim().max(500, "邮寄地址最长500字").optional(),
+  remarks: z.string().trim().max(1000, "备注最长1000字").optional(),
+});
+
+const confirmOrderInput = z.object({
+  requestId: z.number().int().positive(),
+  selections: z.array(z.object({
+    inputOrderNo: z.string().trim().min(1).max(100),
+    billDetailId: z.number().int().positive(),
+  })).min(1).max(100),
+});
+
 function businessError(error: unknown): never {
-  if (error instanceof InvoiceFlowConflictError) {
+  if (error instanceof InvoiceFlowConflictError || error instanceof InvoiceOrderConflictError) {
     throw new TRPCError({ code: "CONFLICT", message: error.message });
   }
   throw error;
@@ -132,12 +161,29 @@ export const invoiceRouter = createRouter({
       }
     }),
 
+  createOrder: authedQuery
+    .input(createOrderInput)
+    .mutation(async ({ input, ctx }) => {
+      try {
+        return await createInvoiceOrderRequest({
+          ...input,
+          applicantId: Number(ctx.user.id),
+          applicantName: ctx.user.name || ctx.user.username,
+        });
+      } catch (error) {
+        businessError(error);
+      }
+    }),
+
   list: authedQuery.query(() => listInvoiceRequests()),
 
   detail: authedQuery
     .input(z.object({ id: z.number().int().positive() }))
     .query(async ({ input }) => {
-      const detail = await getInvoiceRequestDetail(input.id);
+      const method = await getInvoiceRequestMethod(input.id);
+      const detail = method === "order"
+        ? await getInvoiceOrderRequestDetail(input.id)
+        : await getInvoiceRequestDetail(input.id);
       if (!detail) throw new TRPCError({ code: "NOT_FOUND", message: "开票申请不存在" });
       return detail;
     }),
@@ -150,6 +196,9 @@ export const invoiceRouter = createRouter({
     }))
     .mutation(async ({ input, ctx }) => {
       try {
+        if (await getInvoiceRequestMethod(input.requestId) === "order") {
+          throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不能确认银行流水");
+        }
         return await confirmInvoiceCandidate(
           input.requestId,
           input.bankFlowId,
@@ -161,10 +210,30 @@ export const invoiceRouter = createRouter({
       }
     }),
 
+  confirmOrders: authedQuery
+    .input(confirmOrderInput)
+    .mutation(async ({ input, ctx }) => {
+      try {
+        if (await getInvoiceRequestMethod(input.requestId) !== "order") {
+          throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "该申请不是订单开票申请");
+        }
+        return await confirmInvoiceOrderCandidates(
+          input.requestId,
+          input.selections,
+          Number(ctx.user.id),
+        );
+      } catch (error) {
+        businessError(error);
+      }
+    }),
+
   retryMatch: authedQuery
     .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       try {
+        if (await getInvoiceRequestMethod(input.requestId) === "order") {
+          throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不使用流水重试");
+        }
         await retryInvoiceMatch(input.requestId, Number(ctx.user.id));
         return { success: true };
       } catch (error) {
@@ -176,7 +245,9 @@ export const invoiceRouter = createRouter({
     .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       try {
-        return await cancelInvoiceRequest(input.requestId, Number(ctx.user.id));
+        return await getInvoiceRequestMethod(input.requestId) === "order"
+          ? await cancelInvoiceOrderRequest(input.requestId, Number(ctx.user.id))
+          : await cancelInvoiceRequest(input.requestId, Number(ctx.user.id));
       } catch (error) {
         businessError(error);
       }
@@ -189,7 +260,9 @@ export const invoiceRouter = createRouter({
         throw new TRPCError({ code: "FORBIDDEN", message: "只有财务人员或管理员可以驳回开票" });
       }
       try {
-        return await rejectInvoiceReview(input.requestId, Number(ctx.user.id));
+        return await getInvoiceRequestMethod(input.requestId) === "order"
+          ? await rejectInvoiceOrderReview(input.requestId, Number(ctx.user.id))
+          : await rejectInvoiceReview(input.requestId, Number(ctx.user.id));
       } catch (error) {
         businessError(error);
       }
@@ -202,7 +275,9 @@ export const invoiceRouter = createRouter({
         throw new TRPCError({ code: "FORBIDDEN", message: "只有财务人员或管理员可以确认开票" });
       }
       try {
-        return await markInvoiceIssued(input.requestId, Number(ctx.user.id));
+        return await getInvoiceRequestMethod(input.requestId) === "order"
+          ? await markInvoiceOrderIssued(input.requestId, Number(ctx.user.id))
+          : await markInvoiceIssued(input.requestId, Number(ctx.user.id));
       } catch (error) {
         businessError(error);
       }

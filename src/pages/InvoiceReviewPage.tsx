@@ -38,7 +38,9 @@ export default function InvoiceReviewPage() {
     { enabled: Number.isInteger(requestId) && requestId > 0 },
   );
   const review = detailQuery.data;
-  const selectedCandidate = review?.candidates.find((candidate) => candidate.isSelected);
+  const selectedCandidate = review?.invoiceMethod === "bank_flow"
+    ? review.candidates.find((candidate) => candidate.isSelected)
+    : undefined;
   const markIssuedMutation = trpc.invoice.markIssued.useMutation({
     onSuccess: async () => {
       navigate("/invoices", { replace: true });
@@ -62,7 +64,9 @@ export default function InvoiceReviewPage() {
     return <Navigate to="/invoices" replace />;
   }
   if (review?.status === "pending_confirmation") {
-    return <Navigate to={`/invoices/${requestId}/confirm`} replace />;
+    return <Navigate to={review.invoiceMethod === "order"
+      ? `/invoices/${requestId}/order-confirm`
+      : `/invoices/${requestId}/confirm`} replace />;
   }
   if (review && review.status !== "pending_review" && review.status !== "invoicing") {
     return <Navigate to="/invoices" replace />;
@@ -70,10 +74,15 @@ export default function InvoiceReviewPage() {
   if (detailQuery.isLoading) {
     return <div className="py-16 text-center text-sm text-slate-500">正在加载开票审核信息...</div>;
   }
-  if (detailQuery.error || !review || !selectedCandidate) {
+  if (
+    detailQuery.error
+    || !review
+    || (review.invoiceMethod === "bank_flow" && !selectedCandidate)
+    || (review.invoiceMethod === "order" && review.orderAllocations.filter((item) => item.status !== "released").length === 0)
+  ) {
     return (
       <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700">
-        审核信息加载失败：{detailQuery.error?.message || "申请尚未匹配银行流水"}
+        审核信息加载失败：{detailQuery.error?.message || "申请尚未完成明细预占"}
       </div>
     );
   }
@@ -85,6 +94,13 @@ export default function InvoiceReviewPage() {
   const recognitionProjectSummary = firstRecognitionProjectName
     ? `${firstRecognitionProjectName}${review.recognitionProjectNames.length > 1 ? " 等" : ""}`
     : "-";
+  const activeOrderAllocations = review.invoiceMethod === "order"
+    ? review.orderAllocations.filter((allocation) => allocation.status !== "released")
+    : [];
+  const orderBillDates = Array.from(new Set(activeOrderAllocations.map((allocation) => allocation.billDate)));
+  const donationDate = review.invoiceMethod === "order"
+    ? `${orderBillDates[0] || "-"}${orderBillDates.length > 1 ? " 等" : ""}`
+    : formatDonationDate(selectedCandidate!.transactionTime);
   const preview: InvoicePreviewData = {
     ticketCode: "xxxxxxxx",
     payerCreditCode: review.taxNo || "-",
@@ -104,7 +120,7 @@ export default function InvoiceReviewPage() {
     amountUppercase: formatRmbUppercase(previewAmount),
     amountLowercase: previewAmount.toFixed(2),
     otherInfo:
-      `110100\n北京市企业家环保基金会统一社会信用代码： 53110000682855355J\n捐赠日期：${formatDonationDate(selectedCandidate.transactionTime)}`,
+      `110100\n北京市企业家环保基金会统一社会信用代码： 53110000682855355J\n捐赠日期：${donationDate}`,
     receivingUnit: "北京市企业家环保基金会",
     reviewer: "待审核",
     payee: review.applicantName,
@@ -138,7 +154,7 @@ export default function InvoiceReviewPage() {
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              核对票据内容、流水余额和本次实际开票金额。
+              核对票据内容、{review.invoiceMethod === "order" ? "订单明细" : "流水余额"}和本次实际开票金额。
             </p>
           </div>
         </div>
@@ -148,11 +164,51 @@ export default function InvoiceReviewPage() {
         </div>
       </div>
 
-      <InvoiceRequestMatchResult
-        request={review}
-        candidates={[selectedCandidate]}
-        mode="review"
-      />
+      {review.invoiceMethod === "bank_flow" ? (
+        <InvoiceRequestMatchResult
+          request={review}
+          candidates={[selectedCandidate!]}
+          mode="review"
+        />
+      ) : (
+        <section className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
+            <div>
+              <h2 className="text-base font-semibold text-slate-800">支付宝 T+1 订单明细</h2>
+              <p className="mt-1 text-xs text-slate-500">以下明细已被本申请唯一占用，金额由系统按订单事实汇总。</p>
+            </div>
+            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
+              共 {activeOrderAllocations.length} 条唯一明细
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-sm">
+              <thead className="border-b border-slate-100 bg-slate-50/70 text-xs text-slate-500">
+                <tr>
+                  <th className="px-5 py-3">明细 ID</th>
+                  <th className="px-5 py-3">账单日期</th>
+                  <th className="px-5 py-3">账单号</th>
+                  <th className="px-5 py-3">摘要</th>
+                  <th className="px-5 py-3 text-right">开票金额</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {activeOrderAllocations.map((allocation) => (
+                  <tr key={allocation.id} className="text-slate-600">
+                    <td className="px-5 py-3 font-mono text-xs">{allocation.billDetailId}</td>
+                    <td className="px-5 py-3 tabular-nums">{allocation.billDate}</td>
+                    <td className="px-5 py-3 font-mono text-xs">{allocation.billNo || "-"}</td>
+                    <td className="max-w-md px-5 py-3">{allocation.description || "-"}</td>
+                    <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-800">
+                      {formatAmount(allocation.reservedAmount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section
         className="mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]"
@@ -179,7 +235,7 @@ export default function InvoiceReviewPage() {
 
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6">
         <p className="text-xs text-slate-400">
-          驳回后将释放当前流水预占并返回待确认；开票成功后将永久记录实际开票金额。
+          驳回后将释放当前{review.invoiceMethod === "order" ? "订单明细占用" : "流水预占"}并返回待确认；开票成功后将永久记录实际开票金额。
         </p>
         <div className="ml-auto flex items-center gap-3">
           <Button

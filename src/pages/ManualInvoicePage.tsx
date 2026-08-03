@@ -19,26 +19,15 @@ import { Label } from "../components/ui/label";
 import { useAuth } from "../hooks/useAuth";
 import { createClientUuid } from "../lib/clientUuid";
 import { trpc } from "../providers/trpc";
-import type { InvoicePreviewRecord } from "./InvoiceRecordsPage";
 
 type InvoiceMethod = "bank_flow" | "order";
 type BankFlowLookupMode = "exact" | "fuzzy";
 type BankFlowLookupMethod = "account_name" | "reference_no";
 
 const fieldClassName = "h-10 border-sky-100 bg-white focus-visible:border-sky-400 focus-visible:ring-sky-100";
-let nextPreviewRecordId = 10;
 
 function RequiredMark() {
   return <span className="text-rose-500" aria-hidden="true">*</span>;
-}
-
-function formatLocalDateTime(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, "0");
-
-  return [
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
-  ].join(" ");
 }
 
 function FormField({
@@ -75,9 +64,11 @@ export default function ManualInvoicePage() {
   const [bankFlowLookupMethod, setBankFlowLookupMethod] = useState<BankFlowLookupMethod>("account_name");
   const [submitError, setSubmitError] = useState("");
   const [queuedRequestId, setQueuedRequestId] = useState<number | null>(null);
+  const [queuedMethod, setQueuedMethod] = useState<InvoiceMethod | null>(null);
   const [queuedLookupMode, setQueuedLookupMode] = useState<BankFlowLookupMode | null>(null);
   const [idempotencyKey] = useState(createClientUuid);
   const createInvoice = trpc.invoice.create.useMutation();
+  const createOrderInvoice = trpc.invoice.createOrder.useMutation();
   const applicantName = user?.name || user?.username || "";
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -146,6 +137,7 @@ export default function ManualInvoicePage() {
           return;
         }
         setQueuedRequestId(created.id);
+        setQueuedMethod("bank_flow");
         setQueuedLookupMode(bankFlowLookupMode);
       } catch (error) {
         setSubmitError(error instanceof Error ? error.message : "提交开票申请失败");
@@ -153,22 +145,27 @@ export default function ManualInvoicePage() {
       return;
     }
 
-    const submittedAt = new Date();
-    const submittedRecord: InvoicePreviewRecord = {
-      id: nextPreviewRecordId++,
-      requestTime: formatLocalDateTime(submittedAt),
-      source: "人工开票",
-      method: "订单开票",
-      bank: "-",
-      referenceNo: "-",
-      orderNo: orderNos.join("\n"),
-      amount: Number(formData.get("amount") || 0),
-      title: String(formData.get("title") || "-"),
-      taxNo: String(formData.get("taxNo") || "-"),
-      status: "queued",
-    };
-
-    navigate("/invoices", { state: { submittedRecord } });
+    try {
+      const created = await createOrderInvoice.mutateAsync({
+        idempotencyKey,
+        orderNos,
+        title: String(formData.get("title") || ""),
+        taxNo: String(formData.get("taxNo") || ""),
+        applicantPhone: String(formData.get("applicantPhone") || ""),
+        applicantEmail: String(formData.get("applicantEmail") || ""),
+        mailingAddress: String(formData.get("mailingAddress") || ""),
+        remarks: String(formData.get("remarks") || ""),
+      });
+      if (!created || created.status !== "queued") {
+        setSubmitError("订单开票申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
+        return;
+      }
+      setQueuedRequestId(created.id);
+      setQueuedMethod("order");
+      setQueuedLookupMode(null);
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "提交订单开票申请失败");
+    }
   }
 
   return (
@@ -403,28 +400,29 @@ export default function ManualInvoicePage() {
             <FormField id="taxNo" label="统一社会信用代码">
               <Input id="taxNo" name="taxNo" required minLength={18} maxLength={18} pattern="[0-9A-Za-z]{18}" placeholder="请输入18位统一社会信用代码" className={`${fieldClassName} uppercase`} />
             </FormField>
-            <FormField id="amount" label="申请开票金额" required={method === "order"}>
+            <FormField id="amount" label="申请开票金额" required={false}>
               <div className="relative">
                 <BadgeDollarSign className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                 <Input
                   id="amount"
                   name="amount"
                   type="number"
-                  required={method === "order"}
+                  required={false}
+                  disabled={method === "order"}
                   min="0.01"
                   step="0.01"
                   inputMode="decimal"
-                  placeholder={method === "bank_flow"
-                    ? "选填，不填则按到账剩余可开票金额全额开票"
-                    : "请输入申请开票金额"}
-                  className={`${fieldClassName} pl-9`}
+                  placeholder={method === "order"
+                    ? "无需手工填写"
+                    : "选填，不填则按到账剩余可开票金额全额开票"}
+                  className={`${fieldClassName} pl-9 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500 disabled:opacity-100`}
                 />
               </div>
-              {method === "bank_flow" ? (
-                <p className="text-xs leading-5 text-slate-400">
-                  不填写时，系统将在匹配或确认流水时按该流水当前剩余可开票金额全额预占。
-                </p>
-              ) : null}
+              <p className="text-xs leading-5 text-slate-400">
+                {method === "order"
+                  ? "无需手工填写，系统将按已认账且未开票的唯一订单明细自动汇总。"
+                  : "不填写时，系统将在匹配或确认流水时按该流水当前剩余可开票金额全额预占。"}
+              </p>
             </FormField>
             <FormField id="applicantName" label="申请人姓名">
               <Input
@@ -489,11 +487,11 @@ export default function ManualInvoicePage() {
           </Button>
           <Button
             type="submit"
-            disabled={createInvoice.isPending || queuedRequestId !== null}
+            disabled={createInvoice.isPending || createOrderInvoice.isPending || queuedRequestId !== null}
             className="h-10 min-w-24 bg-sky-600 text-white hover:bg-sky-700"
           >
             <Send className="size-4" aria-hidden="true" />
-            {createInvoice.isPending ? "提交中..." : "提交"}
+            {createInvoice.isPending || createOrderInvoice.isPending ? "提交中..." : "提交"}
           </Button>
         </div>
       </form>
@@ -510,22 +508,27 @@ export default function ManualInvoicePage() {
               <CircleCheckBig className="size-6" aria-hidden="true" />
             </span>
             <h2 id="invoice-submit-success-title" className="mt-4 text-lg font-semibold text-slate-900">
-              {queuedLookupMode === "fuzzy" ? "流水查找中" : "提交成功"}
+              {queuedMethod === "order"
+                ? "订单查找中"
+                : queuedLookupMode === "fuzzy"
+                  ? "流水查找中"
+                  : "提交成功"}
             </h2>
-            {queuedLookupMode === "fuzzy" ? (
-              <p className="mt-2 text-sm text-slate-500">请稍后进行确认</p>
-            ) : null}
+            <p className="mt-2 text-sm text-slate-500">
+              申请已进入查找队列，请稍后在开票记录中查看结果
+            </p>
             <Button
               type="button"
               autoFocus
               className="mt-6 h-10 w-full bg-sky-600 text-white hover:bg-sky-700"
               onClick={() => {
                 setQueuedRequestId(null);
+                setQueuedMethod(null);
                 setQueuedLookupMode(null);
                 navigate("/invoices", { replace: true });
               }}
             >
-              {queuedLookupMode === "fuzzy" ? "关闭" : "确定"}
+              确定
             </Button>
           </div>
         </div>

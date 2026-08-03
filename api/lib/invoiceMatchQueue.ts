@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
-import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
+import { getCrossAppDbHeavyLockNames, runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
+import { env } from "./env";
 import { processInvoiceMatchTask } from "./invoiceFlowService";
+import {
+  getInvoiceLookupConsumerLockName,
+  getInvoiceLookupExecutionMode,
+} from "./invoiceLookupQueuePolicy";
+import { getInvoiceRequestMethod, processInvoiceOrderMatchTask } from "./invoiceOrderService";
 
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_MINUTES = 10;
@@ -16,10 +22,12 @@ type ClaimedTaskRow = RowDataPacket & {
   systemErrorCount: number;
 };
 
+type ProcessTask = (taskId: number, requestId: number, attemptCount: number) => Promise<void>;
+
 type WorkerState = {
   started: boolean;
   running: boolean;
-  processTask: typeof processInvoiceMatchTask;
+  processTask: ProcessTask;
   timer?: NodeJS.Timeout;
 };
 
@@ -27,13 +35,53 @@ const globalWorkerState = globalThis as typeof globalThis & {
   __ticketInvoiceMatchWorker?: WorkerState;
 };
 
+async function processInvoiceLookupTask(taskId: number, requestId: number, attemptCount: number) {
+  const method = await getInvoiceRequestMethod(requestId);
+  if (method && getInvoiceLookupExecutionMode(method) === "segmented") {
+    await processInvoiceOrderMatchTask(taskId, requestId);
+    return;
+  }
+  if (method !== "bank_flow") throw new Error("开票申请不存在或开票方式无效");
+  await runWithCrossAppDbHeavyLock(
+    "invoice-flow-lookup",
+    () => processInvoiceMatchTask(taskId, requestId, attemptCount),
+  );
+}
+
 function getWorkerState() {
   globalWorkerState.__ticketInvoiceMatchWorker ??= {
     started: false,
     running: false,
-    processTask: processInvoiceMatchTask,
+    processTask: processInvoiceLookupTask,
   };
   return globalWorkerState.__ticketInvoiceMatchWorker;
+}
+
+async function runAsInvoiceLookupConsumer(run: () => Promise<void>) {
+  if (!env.databaseUrl) throw new Error("DATABASE_URL 未配置，无法启动开票查找队列");
+  const connection = await createMysqlConnection();
+  const consumerLockName = getInvoiceLookupConsumerLockName(
+    getCrossAppDbHeavyLockNames(env.databaseUrl).shared,
+  );
+  let acquired = false;
+  try {
+    const [rows] = await connection.query<Array<RowDataPacket & { lockResult: number | null }>>(
+      "SELECT GET_LOCK(?, 0) AS lockResult",
+      [consumerLockName],
+    );
+    acquired = Number(rows[0]?.lockResult) === 1;
+    if (!acquired) return;
+    await run();
+  } finally {
+    if (acquired) {
+      try {
+        await connection.query("SELECT RELEASE_LOCK(?) AS lockResult", [consumerLockName]);
+      } catch (error) {
+        console.error("[InvoiceMatchQueue] 释放查找队列消费者锁失败:", error);
+      }
+    }
+    await connection.end();
+  }
 }
 
 async function claimNextTask(leaseOwner: string) {
@@ -45,7 +93,6 @@ async function claimNextTask(leaseOwner: string) {
        SET status = 'queued',
            lease_owner = NULL,
            lease_expires_at = NULL,
-           available_at = NOW(),
            last_error = '任务租约过期，已自动恢复'
        WHERE status = 'running'
          AND lease_expires_at IS NOT NULL
@@ -96,12 +143,21 @@ async function claimNextTask(leaseOwner: string) {
 }
 
 async function handleSystemFailure(task: NonNullable<Awaited<ReturnType<typeof claimNextTask>>>, error: unknown) {
-  const message = error instanceof Error ? error.message : "流水匹配任务执行失败";
+  const message = error instanceof Error ? error.message : "开票查找任务执行失败";
   const connection = await createMysqlConnection();
   try {
     await connection.beginTransaction();
     const nextSystemErrorCount = task.systemErrorCount + 1;
     if (nextSystemErrorCount >= MAX_SYSTEM_ATTEMPTS) {
+      const [requestRows] = await connection.query<Array<RowDataPacket & { status: string }>>(
+        `SELECT status
+         FROM invoice_requests
+         WHERE id = ? AND status IN ('queued', 'matching', 'waiting_recognition')
+         LIMIT 1
+         FOR UPDATE`,
+        [task.requestId],
+      );
+      const requestStatus = requestRows[0]?.status;
       await connection.execute(
         `UPDATE invoice_match_tasks
          SET status = 'failed',
@@ -111,7 +167,7 @@ async function handleSystemFailure(task: NonNullable<Awaited<ReturnType<typeof c
              last_error = ?,
              finished_at = NOW()
          WHERE id = ?`,
-        [nextSystemErrorCount, message, task.id],
+        [nextSystemErrorCount, message.slice(0, 1000), task.id],
       );
       await connection.execute(
         `UPDATE invoice_requests
@@ -120,14 +176,16 @@ async function handleSystemFailure(task: NonNullable<Awaited<ReturnType<typeof c
              failure_message = ?
          WHERE id = ?
            AND status IN ('queued', 'matching', 'waiting_recognition')`,
-        [`流水匹配连续失败：${message}`.slice(0, 500), task.requestId],
+        [`开票查找连续失败：${message}`.slice(0, 500), task.requestId],
       );
-      await connection.execute(
-        `INSERT INTO invoice_status_events
-           (request_id, from_status, to_status, actor_id, reason)
-         VALUES (?, 'matching', 'match_failed', NULL, ?)`,
-        [task.requestId, `流水匹配连续失败：${message}`.slice(0, 500)],
-      );
+      if (requestStatus) {
+        await connection.execute(
+          `INSERT INTO invoice_status_events
+             (request_id, from_status, to_status, actor_id, reason)
+           VALUES (?, ?, 'match_failed', NULL, ?)`,
+          [task.requestId, requestStatus, `开票查找连续失败：${message}`.slice(0, 500)],
+        );
+      }
     } else {
       await connection.execute(
         `UPDATE invoice_match_tasks
@@ -143,9 +201,8 @@ async function handleSystemFailure(task: NonNullable<Awaited<ReturnType<typeof c
       );
       await connection.execute(
         `UPDATE invoice_requests
-         SET status = 'queued',
-             failure_code = 'MATCH_RETRYING',
-             failure_message = '流水匹配暂时失败，系统正在重试'
+         SET failure_code = 'MATCH_RETRYING',
+             failure_message = '开票查找暂时失败，系统正在重试'
          WHERE id = ?
            AND status IN ('queued', 'matching', 'waiting_recognition')`,
         [task.requestId],
@@ -165,19 +222,18 @@ async function pollQueue(leaseOwner: string) {
   if (state.running) return;
   state.running = true;
   try {
-    while (true) {
-      const task = await claimNextTask(leaseOwner);
-      if (!task) break;
-      try {
-        await runWithCrossAppDbHeavyLock(
-          "invoice-flow-lookup",
-          () => state.processTask(task.id, task.requestId, task.attemptCount),
-        );
-      } catch (error) {
-        console.error(`[InvoiceMatchQueue] request ${task.requestId} failed:`, error);
-        await handleSystemFailure(task, error);
+    await runAsInvoiceLookupConsumer(async () => {
+      while (true) {
+        const task = await claimNextTask(leaseOwner);
+        if (!task) break;
+        try {
+          await state.processTask(task.id, task.requestId, task.attemptCount);
+        } catch (error) {
+          console.error(`[InvoiceMatchQueue] request ${task.requestId} failed:`, error);
+          await handleSystemFailure(task, error);
+        }
       }
-    }
+    });
   } catch (error) {
     console.error("[InvoiceMatchQueue] 领取任务失败:", error);
   } finally {
@@ -187,7 +243,7 @@ async function pollQueue(leaseOwner: string) {
 
 export function startInvoiceMatchWorker() {
   const state = getWorkerState();
-  state.processTask = processInvoiceMatchTask;
+  state.processTask = processInvoiceLookupTask;
   if (state.started) return;
   state.started = true;
   const leaseOwner = `ticket-${process.pid}-${randomUUID().slice(0, 8)}`;

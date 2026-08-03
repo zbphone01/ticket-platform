@@ -31,7 +31,8 @@ export default function InvoiceRequestConfirmationPage() {
         query.state.data?.status === "waiting_recognition" ? 3_000 : false,
     },
   );
-  const request = detailQuery.data;
+  const detail = detailQuery.data;
+  const request = detail?.invoiceMethod === "bank_flow" ? detail : undefined;
   const cancelMutation = trpc.invoice.cancelRequest.useMutation({
     onMutate: () => {
       setCancelErrorMessage("");
@@ -62,6 +63,9 @@ export default function InvoiceRequestConfirmationPage() {
   }, [cancelMutation.isPending, showCancelConfirmation]);
 
   if (!Number.isInteger(requestId) || requestId <= 0) {
+    return <Navigate to="/invoices" replace />;
+  }
+  if (detail?.invoiceMethod === "order") {
     return <Navigate to="/invoices" replace />;
   }
   if (request?.status === "pending_confirmation") {
