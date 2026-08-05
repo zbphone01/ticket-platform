@@ -10,7 +10,9 @@ import {
 } from "./invoiceLookupQueuePolicy";
 import { getInvoiceRequestMethod, processInvoiceOrderMatchTask } from "./invoiceOrderService";
 
-const POLL_INTERVAL_MS = 1_000;
+const FALLBACK_POLL_INTERVAL_MS = 60_000;
+const MIN_SCHEDULE_DELAY_MS = 25;
+const WORKER_SCHEDULER_VERSION = 2;
 const LEASE_MINUTES = 10;
 const SYSTEM_RETRY_SECONDS = 30;
 const MAX_SYSTEM_ATTEMPTS = 3;
@@ -22,12 +24,19 @@ type ClaimedTaskRow = RowDataPacket & {
   systemErrorCount: number;
 };
 
+type NextWakeRow = RowDataPacket & {
+  delayMs: string | number | null;
+};
+
 type ProcessTask = (taskId: number, requestId: number, attemptCount: number) => Promise<void>;
 
 type WorkerState = {
   started: boolean;
   running: boolean;
+  wakeRequested: boolean;
   processTask: ProcessTask;
+  schedulerVersion: number;
+  leaseOwner?: string;
   timer?: NodeJS.Timeout;
 };
 
@@ -52,7 +61,9 @@ function getWorkerState() {
   globalWorkerState.__ticketInvoiceMatchWorker ??= {
     started: false,
     running: false,
+    wakeRequested: false,
     processTask: processInvoiceLookupTask,
+    schedulerVersion: WORKER_SCHEDULER_VERSION,
   };
   return globalWorkerState.__ticketInvoiceMatchWorker;
 }
@@ -70,8 +81,9 @@ async function runAsInvoiceLookupConsumer(run: () => Promise<void>) {
       [consumerLockName],
     );
     acquired = Number(rows[0]?.lockResult) === 1;
-    if (!acquired) return;
+    if (!acquired) return false;
     await run();
+    return true;
   } finally {
     if (acquired) {
       try {
@@ -82,6 +94,44 @@ async function runAsInvoiceLookupConsumer(run: () => Promise<void>) {
     }
     await connection.end();
   }
+}
+
+async function getNextPollDelayMs() {
+  const connection = await createMysqlConnection();
+  try {
+    const [rows] = await connection.query<NextWakeRow[]>(
+      `SELECT
+         TIMESTAMPDIFF(MICROSECOND, NOW(), MIN(scheduled.next_at)) / 1000 AS delayMs
+       FROM (
+         SELECT available_at AS next_at
+         FROM invoice_match_tasks
+         WHERE status IN ('queued', 'retry_wait')
+         UNION ALL
+         SELECT lease_expires_at AS next_at
+         FROM invoice_match_tasks
+         WHERE status = 'running'
+           AND lease_expires_at IS NOT NULL
+       ) scheduled`,
+    );
+    const delayMs = rows[0]?.delayMs;
+    if (delayMs === null || delayMs === undefined) return FALLBACK_POLL_INTERVAL_MS;
+    return Math.min(
+      FALLBACK_POLL_INTERVAL_MS,
+      Math.max(MIN_SCHEDULE_DELAY_MS, Math.ceil(Number(delayMs) || 0)),
+    );
+  } finally {
+    await connection.end();
+  }
+}
+
+function schedulePoll(leaseOwner: string, delayMs: number) {
+  const state = getWorkerState();
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = setTimeout(() => {
+    state.timer = undefined;
+    void pollQueue(leaseOwner);
+  }, Math.max(0, delayMs));
+  state.timer.unref();
 }
 
 async function claimNextTask(leaseOwner: string) {
@@ -219,10 +269,19 @@ async function handleSystemFailure(task: NonNullable<Awaited<ReturnType<typeof c
 
 async function pollQueue(leaseOwner: string) {
   const state = getWorkerState();
-  if (state.running) return;
+  if (state.running) {
+    state.wakeRequested = true;
+    return;
+  }
+  if (state.timer) {
+    clearTimeout(state.timer);
+    state.timer = undefined;
+  }
   state.running = true;
+  state.wakeRequested = false;
+  let nextPollDelayMs = FALLBACK_POLL_INTERVAL_MS;
   try {
-    await runAsInvoiceLookupConsumer(async () => {
+    const acquired = await runAsInvoiceLookupConsumer(async () => {
       while (true) {
         const task = await claimNextTask(leaseOwner);
         if (!task) break;
@@ -234,22 +293,38 @@ async function pollQueue(leaseOwner: string) {
         }
       }
     });
+    if (acquired) nextPollDelayMs = await getNextPollDelayMs();
   } catch (error) {
     console.error("[InvoiceMatchQueue] 领取任务失败:", error);
   } finally {
     state.running = false;
+    const wakeImmediately = state.wakeRequested;
+    state.wakeRequested = false;
+    schedulePoll(leaseOwner, wakeImmediately ? 0 : nextPollDelayMs);
   }
+}
+
+export function wakeInvoiceMatchWorker() {
+  const state = getWorkerState();
+  if (!state.started || !state.leaseOwner) return;
+  state.wakeRequested = true;
+  if (state.running) return;
+  schedulePoll(state.leaseOwner, 0);
 }
 
 export function startInvoiceMatchWorker() {
   const state = getWorkerState();
   state.processTask = processInvoiceLookupTask;
+  if (state.schedulerVersion !== WORKER_SCHEDULER_VERSION) {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = undefined;
+    state.started = false;
+    state.schedulerVersion = WORKER_SCHEDULER_VERSION;
+  }
   if (state.started) return;
   state.started = true;
   const leaseOwner = `ticket-${process.pid}-${randomUUID().slice(0, 8)}`;
+  state.leaseOwner = leaseOwner;
   void pollQueue(leaseOwner);
-  state.timer = setInterval(() => {
-    void pollQueue(leaseOwner);
-  }, POLL_INTERVAL_MS);
-  state.timer.unref();
+  schedulePoll(leaseOwner, FALLBACK_POLL_INTERVAL_MS);
 }

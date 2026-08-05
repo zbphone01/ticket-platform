@@ -21,6 +21,7 @@ import {
   markInvoiceOrderIssued,
   rejectInvoiceOrderReview,
 } from "./lib/invoiceOrderService";
+import { wakeInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { authedQuery, createRouter } from "./middleware";
 
 function isCalendarDate(value: string) {
@@ -151,11 +152,13 @@ export const invoiceRouter = createRouter({
     .input(createInput)
     .mutation(async ({ input, ctx }) => {
       try {
-        return await createInvoiceRequest({
+        const created = await createInvoiceRequest({
           ...input,
           applicantId: Number(ctx.user.id),
           applicantName: ctx.user.name || ctx.user.username,
         });
+        wakeInvoiceMatchWorker();
+        return created;
       } catch (error) {
         businessError(error);
       }
@@ -165,11 +168,13 @@ export const invoiceRouter = createRouter({
     .input(createOrderInput)
     .mutation(async ({ input, ctx }) => {
       try {
-        return await createInvoiceOrderRequest({
+        const created = await createInvoiceOrderRequest({
           ...input,
           applicantId: Number(ctx.user.id),
           applicantName: ctx.user.name || ctx.user.username,
         });
+        wakeInvoiceMatchWorker();
+        return created;
       } catch (error) {
         businessError(error);
       }
@@ -199,12 +204,14 @@ export const invoiceRouter = createRouter({
         if (await getInvoiceRequestMethod(input.requestId) === "order") {
           throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不能确认银行流水");
         }
-        return await confirmInvoiceCandidate(
+        const confirmed = await confirmInvoiceCandidate(
           input.requestId,
           input.bankFlowId,
           Number(ctx.user.id),
           input.supplement,
         );
+        wakeInvoiceMatchWorker();
+        return confirmed;
       } catch (error) {
         businessError(error);
       }
@@ -235,6 +242,7 @@ export const invoiceRouter = createRouter({
           throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不使用流水重试");
         }
         await retryInvoiceMatch(input.requestId, Number(ctx.user.id));
+        wakeInvoiceMatchWorker();
         return { success: true };
       } catch (error) {
         businessError(error);

@@ -6,7 +6,13 @@ APP_DIR="${APP_DIR:-/home/ubuntu/ticket-platform}"
 PM2_NAME="${PM2_NAME:-ticket-platform}"
 APP_PORT="${APP_PORT:-3002}"
 ACCESS_HOST="${ACCESS_HOST:-82.156.247.16}"
-TAR_INPUT="${1:-ticket-platform-v0.1.10-local.tar.gz}"
+CHECK_DATABASE_ONLY=0
+if [ "${1:-}" = "--check-database" ]; then
+  CHECK_DATABASE_ONLY=1
+  TAR_INPUT=""
+else
+  TAR_INPUT="${1:-ticket-platform-v0.1.11-local.tar.gz}"
+fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
 NPM_INSTALL_MIN_INODES="${NPM_INSTALL_MIN_INODES:-10000}"
@@ -15,7 +21,9 @@ NPM_INSTALL_MAX_OLD_SPACE_MB="${NPM_INSTALL_MAX_OLD_SPACE_MB:-384}"
 NPM_FETCH_TIMEOUT_MS="${NPM_FETCH_TIMEOUT_MS:-60000}"
 NPM_FETCH_RETRIES="${NPM_FETCH_RETRIES:-2}"
 
-if [[ "$TAR_INPUT" = /* ]]; then
+if [ "$CHECK_DATABASE_ONLY" -eq 1 ]; then
+  TAR_FILE=""
+elif [[ "$TAR_INPUT" = /* ]]; then
   TAR_FILE="$TAR_INPUT"
 else
   TAR_FILE="$APP_DIR/$TAR_INPUT"
@@ -124,13 +132,8 @@ handle_failure() {
   }; then
     rollback_runtime
   fi
-  cleanup_stage
   exit "$exit_code"
 }
-
-trap 'handle_failure $? $LINENO' ERR
-trap 'handle_failure 130 $LINENO' INT TERM HUP
-trap cleanup_stage EXIT
 
 require_positive_integer() {
   local name="$1"
@@ -146,6 +149,183 @@ check_runtime_dependencies() {
   (
     cd "$work_dir"
     node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
+  )
+}
+
+check_database_readiness() {
+  local work_dir="$1"
+  (
+    cd "$work_dir"
+    node --input-type=module <<'NODE'
+import { readFileSync } from "node:fs";
+import { parse as parseEnv } from "dotenv";
+import mysql from "mysql2/promise";
+
+let fileEnv = {};
+try {
+  fileEnv = parseEnv(readFileSync(".env"));
+} catch (error) {
+  console.error(`❌ 无法读取 .env，禁止继续部署：${error instanceof Error ? error.message : error}`);
+  process.exit(1);
+}
+
+const REQUIRED_TABLES = [
+  "invoice_requests",
+  "invoice_match_tasks",
+  "invoice_order_candidates",
+  "invoice_order_allocations",
+];
+
+function parseDatabaseUrl(rawValue, variableName) {
+  if (!rawValue) throw new Error(`${variableName} 未配置`);
+  let parsed;
+  try {
+    parsed = new URL(rawValue);
+  } catch {
+    throw new Error(`${variableName} 不是有效的数据库连接地址`);
+  }
+  if (parsed.protocol !== "mysql:") {
+    throw new Error(`${variableName} 必须使用 mysql:// 协议`);
+  }
+  const username = decodeURIComponent(parsed.username);
+  const databaseName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+  if (!username || !databaseName) {
+    throw new Error(`${variableName} 缺少数据库用户或数据库名`);
+  }
+  if (/sandbox/i.test(databaseName)) {
+    throw new Error(`${variableName} 指向沙盒数据库 ${databaseName}`);
+  }
+  return { parsed, username, databaseName };
+}
+
+function redactError(error, secretValues) {
+  let message = error instanceof Error ? error.message : String(error);
+  for (const secretValue of secretValues) {
+    if (secretValue) message = message.split(secretValue).join("[已隐藏连接信息]");
+  }
+  return message.replace(/mysql:\/\/[^@\s]+@/g, "mysql://***@");
+}
+
+async function verifyOptionalTicketDatabase(mainDatabaseUrl) {
+  const ticketDatabaseUrl = fileEnv.TICKET_DATABASE_URL?.trim();
+  if (!ticketDatabaseUrl || ticketDatabaseUrl === mainDatabaseUrl) return;
+  const { databaseName } = parseDatabaseUrl(ticketDatabaseUrl, "TICKET_DATABASE_URL");
+  const connection = await mysql.createConnection(ticketDatabaseUrl);
+  try {
+    await connection.query("SELECT 1");
+    console.log(`ℹ️ 票据窄表数据库连接通过：${databaseName}`);
+  } finally {
+    await connection.end();
+  }
+}
+
+async function main() {
+  const databaseUrl = fileEnv.DATABASE_URL?.trim();
+  const { username, databaseName } = parseDatabaseUrl(databaseUrl, "DATABASE_URL");
+  const hardFailures = [];
+
+  if (username !== "finance_user") {
+    hardFailures.push(`DATABASE_URL 用户应为 finance_user，实际为 ${username}`);
+  }
+  if (databaseName !== "finance_recon") {
+    hardFailures.push(`DATABASE_URL 数据库应为 finance_recon，实际为 ${databaseName}`);
+  }
+  if (hardFailures.length > 0) {
+    for (const failure of hardFailures) console.error(`❌ ${failure}`);
+    console.error("❌ 数据库环境检查未通过，禁止继续部署。");
+    process.exitCode = 1;
+    return;
+  }
+
+  const connection = await mysql.createConnection(databaseUrl);
+  let requiredTableCount = 0;
+  let descriptionColumnCount = 0;
+  let runningTaskCount = 0;
+  let waitingTaskCount = 0;
+  let failedTaskCount = 0;
+  try {
+    const tablePlaceholders = REQUIRED_TABLES.map(() => "?").join(", ");
+    const [tableRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.tables
+       WHERE table_schema = DATABASE()
+         AND table_name IN (${tablePlaceholders})`,
+      REQUIRED_TABLES,
+    );
+    requiredTableCount = Number(tableRows[0]?.count ?? 0);
+
+    const [columnRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND column_name = 'description_field_name'
+         AND table_name IN ('invoice_order_candidates', 'invoice_order_allocations')`,
+    );
+    descriptionColumnCount = Number(columnRows[0]?.count ?? 0);
+
+    if (requiredTableCount === REQUIRED_TABLES.length) {
+      const [taskRows] = await connection.query(
+        `SELECT
+           SUM(status = 'running') AS runningTaskCount,
+           SUM(status IN ('queued', 'retry_wait')) AS waitingTaskCount,
+           SUM(status = 'failed') AS failedTaskCount
+         FROM invoice_match_tasks`,
+      );
+      runningTaskCount = Number(taskRows[0]?.runningTaskCount ?? 0);
+      waitingTaskCount = Number(taskRows[0]?.waitingTaskCount ?? 0);
+      failedTaskCount = Number(taskRows[0]?.failedTaskCount ?? 0);
+    }
+  } finally {
+    await connection.end();
+  }
+
+  await verifyOptionalTicketDatabase(databaseUrl);
+
+  console.log(
+    `数据库检查结果：表=${requiredTableCount}/${REQUIRED_TABLES.length}，`
+      + `字段=${descriptionColumnCount}/2，运行中=${runningTaskCount}，`
+      + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
+  );
+
+  if (requiredTableCount !== REQUIRED_TABLES.length) {
+    hardFailures.push(
+      `必需业务表不完整：应为 ${REQUIRED_TABLES.length} 张，实际为 ${requiredTableCount} 张`,
+    );
+  }
+  if (descriptionColumnCount !== 2) {
+    hardFailures.push(
+      `v0.1.10 字段不完整：description_field_name 应为 2 列，实际为 ${descriptionColumnCount} 列`,
+    );
+  }
+  if (runningTaskCount !== 0) {
+    hardFailures.push(`当前有 ${runningTaskCount} 个运行中的匹配任务，请等待任务完成后重新检查`);
+  }
+  if (waitingTaskCount !== 0) {
+    console.log(`ℹ️ 当前有 ${waitingTaskCount} 个排队或等待重试任务；任务已持久化，不阻止部署。`);
+  }
+  if (failedTaskCount !== 0) {
+    console.log(`⚠️ 当前有 ${failedTaskCount} 个失败任务；不阻止部署，但部署后需要检查 PM2 日志。`);
+  }
+  if (hardFailures.length > 0) {
+    for (const failure of hardFailures) console.error(`❌ ${failure}`);
+    console.error("❌ 数据库检查未通过，禁止继续部署。");
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log("✅ 数据库检查通过，本版本无需迁移，可以继续部署。");
+}
+
+main().catch((error) => {
+  console.error(
+    `❌ 数据库连接或查询失败，禁止继续部署：${redactError(error, [
+      fileEnv.DATABASE_URL,
+      fileEnv.TICKET_DATABASE_URL,
+    ])}`,
+  );
+  process.exitCode = 1;
+});
+NODE
   )
 }
 
@@ -235,6 +415,19 @@ prune_successful_backups() {
   done
 }
 
+if [ "$CHECK_DATABASE_ONLY" -eq 1 ]; then
+  cd "$APP_DIR"
+  [ -f ".env" ] || { err ".env 不存在，请链接或复制认账平台环境文件"; exit 1; }
+  if ! check_database_readiness "$APP_DIR"; then
+    exit 1
+  fi
+  exit 0
+fi
+
+trap 'handle_failure $? $LINENO' ERR
+trap 'handle_failure 130 $LINENO' INT TERM HUP
+trap cleanup_stage EXIT
+
 info "Step 1/7: 检查发布包与服务器环境..."
 cd "$APP_DIR"
 if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then APP_EXISTS=1; fi
@@ -267,6 +460,22 @@ find "$STAGE_DIR/dist/public/assets" -maxdepth 1 -type f -size +0c -print -quit 
 }
 [ -s "$STAGE_DIR/package.json" ] || { err "package.json 不存在"; false; }
 [ -s "$STAGE_DIR/package-lock.json" ] || { err "package-lock.json 不存在"; false; }
+ARCHIVE_BASENAME="$(basename "$TAR_FILE")"
+if [[ "$ARCHIVE_BASENAME" =~ ^ticket-platform-v([0-9]+\.[0-9]+\.[0-9]+)-local\.tar\.gz$ ]]; then
+  EXPECTED_VERSION="${BASH_REMATCH[1]}"
+else
+  err "发布包文件名不符合 ticket-platform-vX.Y.Z-local.tar.gz：$ARCHIVE_BASENAME"
+  false
+fi
+STAGED_PACKAGE_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$STAGE_DIR/package.json")"
+STAGED_LOCK_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$STAGE_DIR/package-lock.json")"
+STAGED_ROOT_LOCK_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).packages[""].version' "$STAGE_DIR/package-lock.json")"
+if [ "$STAGED_PACKAGE_VERSION" != "$EXPECTED_VERSION" ] \
+  || [ "$STAGED_LOCK_VERSION" != "$EXPECTED_VERSION" ] \
+  || [ "$STAGED_ROOT_LOCK_VERSION" != "$EXPECTED_VERSION" ]; then
+  err "发布包文件名与 package.json/package-lock.json 版本不一致"
+  false
+fi
 if [ -s "$STAGE_DIR/scripts/runtime-lock-fingerprint.mjs" ]; then
   FINGERPRINT_SCRIPT="$STAGE_DIR/scripts/runtime-lock-fingerprint.mjs"
 elif [ -s "$APP_DIR/scripts/runtime-lock-fingerprint.mjs" ]; then
@@ -277,7 +486,7 @@ else
   false
 fi
 node --check "$STAGE_DIR/dist/ticketBoot.js"
-ok "预构建产物完整"
+ok "预构建产物完整，版本 v$EXPECTED_VERSION-local"
 
 info "Step 3/7: 检查运行依赖..."
 for config_pair in \
@@ -318,7 +527,9 @@ else
   info "生产依赖未变化，复用现有 node_modules"
   check_runtime_dependencies "$STAGE_DIR"
 fi
-ok "运行依赖检查通过"
+ln -s "$APP_DIR/.env" "$STAGE_DIR/.env"
+check_database_readiness "$STAGE_DIR"
+ok "运行依赖与数据库检查通过"
 
 info "Step 4/7: 更新源码并切换运行产物..."
 tar --warning=no-unknown-keyword \
@@ -331,8 +542,14 @@ tar --warning=no-unknown-keyword \
   --exclude='./releases' \
   -xzf "$TAR_FILE" -C "$APP_DIR" --overwrite
 
+DEPLOYED_PACKAGE_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$APP_DIR/package.json")"
+[ "$DEPLOYED_PACKAGE_VERSION" = "$EXPECTED_VERSION" ] || {
+  err "正式目录 package.json 版本与发布包不一致"
+  false
+}
+
 if [ "$APP_EXISTS" -eq 1 ]; then
-  pm2 stop "$PM2_NAME"
+  pm2 stop "$PM2_NAME" >/dev/null
   APP_STOPPED_BY_SCRIPT=1
 fi
 if [ -e "$APP_DIR/dist" ]; then mv "$APP_DIR/dist" "$ROLLBACK_DIST"; fi
@@ -351,9 +568,9 @@ ok "运行产物切换完成，回滚点：$ROLLBACK_DIST"
 
 info "Step 5/7: 启动票据平台..."
 if [ "$APP_EXISTS" -eq 1 ]; then
-  NODE_ENV=production PORT="$APP_PORT" pm2 restart "$PM2_NAME" --update-env
+  NODE_ENV=production PORT="$APP_PORT" pm2 restart "$PM2_NAME" --update-env >/dev/null
 else
-  NODE_ENV=production PORT="$APP_PORT" pm2 start "$APP_DIR/dist/ticketBoot.js" --name "$PM2_NAME" --cwd "$APP_DIR" --update-env
+  NODE_ENV=production PORT="$APP_PORT" pm2 start "$APP_DIR/dist/ticketBoot.js" --name "$PM2_NAME" --cwd "$APP_DIR" --update-env >/dev/null
   APP_STARTED_BY_SCRIPT=1
 fi
 
@@ -371,12 +588,20 @@ done
 
 ENTRY_ASSET="$(sed -nE 's#.*src="([^"]+\.js)".*#\1#p' "$APP_DIR/dist/public/index.html" | head -1)"
 [ -n "$ENTRY_ASSET" ] || { err "无法识别入口脚本"; false; }
+[[ "$ENTRY_ASSET" =~ ^/assets/[^/]+\.js$ ]] || { err "入口脚本路径不安全：$ENTRY_ASSET"; false; }
+LOCAL_ENTRY_ASSET="$APP_DIR/dist/public$ENTRY_ASSET"
+[ -s "$LOCAL_ENTRY_ASSET" ] || { err "正式目录入口脚本不存在"; false; }
 curl -fsS --max-time 5 "http://127.0.0.1:$APP_PORT$ENTRY_ASSET" -o "$STAGE_DIR/.health-entry.js"
+cmp -s "$LOCAL_ENTRY_ASSET" "$STAGE_DIR/.health-entry.js" || {
+  err "线上入口脚本与 v$EXPECTED_VERSION-local 发布产物不一致"
+  false
+}
 curl -fsS --max-time 5 "http://127.0.0.1:$APP_PORT/api/trpc/auth.me?input=%7B%22json%22%3Anull%7D" -o "$STAGE_DIR/.health-auth.json"
-ok "页面、入口资源和认证接口检查通过"
+[ -s "$STAGE_DIR/.health-auth.json" ] || { err "认证接口响应为空"; false; }
+ok "页面、入口资源、版本 v$EXPECTED_VERSION-local 和认证接口检查通过"
 
 info "Step 7/7: 保存 PM2 状态并清理旧备份..."
-pm2 save
+pm2 save >/dev/null
 DEPLOY_SUCCEEDED=1
 prune_successful_backups
 pm2 status

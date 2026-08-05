@@ -6,8 +6,8 @@
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.10-local.md)：`v0.1.10-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.10-local.md)：`v0.1.10-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.11-local.md)：`v0.1.11-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.11-local.md)：`v0.1.11-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
@@ -70,13 +70,14 @@ releases/deploy-update-optimized-vX-local.sh
 migrate-vX-说明.sql
 ```
 
-把当前版本所需文件同时上传到目标应用目录。若存在 SQL，先按版本部署文档检查并直接执行，再赋予更新脚本执行权限，并把发布包绝对路径作为脚本参数：
+把当前版本所需文件同时上传到目标应用目录。先使用独立部署脚本的 `--check-database` 模式读取服务器现有 `.env` 并完成数据库就绪检查；若存在 SQL，再按版本部署文档执行迁移和迁移后回读。检查通过后把发布包绝对路径作为脚本参数：
 
 ```bash
 chmod +x deploy-update-optimized-vX-local.sh
+./deploy-update-optimized-vX-local.sh --check-database
 ./deploy-update-optimized-vX-local.sh /应用目录/ticket-platform-vX-local.tar.gz
 ```
 
 测试服务器1和测试服务器2的环境准备、上传、部署、验证及回退命令分别维护在当前版本部署说明中，不在 README 重复。共享表或票据业务表结构发生变化时，必须同步更新显式 SQL 迁移、`db/schema.ts` 和项目 Skill。
 
-目标 Ubuntu 服务器除 Node.js、npm 和 PM2 外，还需提供 `timeout`、`nice` 和 `ionice`。部署脚本只在生产依赖实际变化、服务器缺少 `node_modules` 或显式设置 `FORCE_NPM_INSTALL=1` 时执行 `npm ci`；安装前默认要求至少 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode，并通过低优先级、Node 堆上限和总超时保护同机服务。完整阈值和临时覆盖方式见当前部署说明。
+目标 Ubuntu 服务器除 Node.js、npm 和 PM2 外，还需提供 `timeout`、`nice` 和 `ionice`。数据库检查从 `.env` 读取连接信息，不要求在命令行输入或显示密码；正式部署会在切换代码前复查数据库，并核对发布包文件名、包清单版本和线上入口资源一致。部署脚本只在生产依赖实际变化、服务器缺少 `node_modules` 或显式设置 `FORCE_NPM_INSTALL=1` 时执行 `npm ci`；安装前默认要求至少 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode，并通过低优先级、Node 堆上限和总超时保护同机服务。完整阈值和临时覆盖方式见当前部署说明。

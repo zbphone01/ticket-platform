@@ -59,6 +59,7 @@ function FormField({
 export default function ManualInvoicePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const utils = trpc.useUtils();
   const [method, setMethod] = useState<InvoiceMethod>("bank_flow");
   const [bankFlowLookupMode, setBankFlowLookupMode] = useState<BankFlowLookupMode>("exact");
   const [bankFlowLookupMethod, setBankFlowLookupMethod] = useState<BankFlowLookupMethod>("account_name");
@@ -136,6 +137,11 @@ export default function ManualInvoicePage() {
           setSubmitError("申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
           return;
         }
+        utils.invoice.list.setData(undefined, (records) => [
+          { ...created, orderNos: [] },
+          ...(records ?? []).filter((record) => record.id !== created.id),
+        ].slice(0, 500));
+        void utils.invoice.list.invalidate();
         setQueuedRequestId(created.id);
         setQueuedMethod("bank_flow");
         setQueuedLookupMode(bankFlowLookupMode);
@@ -160,6 +166,11 @@ export default function ManualInvoicePage() {
         setSubmitError("订单开票申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
         return;
       }
+      utils.invoice.list.setData(undefined, (records) => [
+        { ...created, lookupMethod: "account_name_date" as const, orderNos },
+        ...(records ?? []).filter((record) => record.id !== created.id),
+      ].slice(0, 500));
+      void utils.invoice.list.invalidate();
       setQueuedRequestId(created.id);
       setQueuedMethod("order");
       setQueuedLookupMode(null);
@@ -397,7 +408,7 @@ export default function ManualInvoicePage() {
                 <Input id="title" name="title" required maxLength={200} placeholder="请输入单位或个人名称" className={`${fieldClassName} pl-9`} />
               </div>
             </FormField>
-            <FormField id="taxNo" label="统一社会信用代码">
+            <FormField id="taxNo" label="统一社会信用代码（个人请填写身份证号）">
               <Input id="taxNo" name="taxNo" required minLength={18} maxLength={18} pattern="[0-9A-Za-z]{18}" placeholder="请输入18位统一社会信用代码" className={`${fieldClassName} uppercase`} />
             </FormField>
             <FormField id="amount" label="申请开票金额" required={false}>
