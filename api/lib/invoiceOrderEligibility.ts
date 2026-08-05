@@ -1,6 +1,11 @@
 import { toCents } from "./invoiceAmounts.ts";
+import {
+  getInvoiceOrderRetentionCutoffDate,
+  isInvoiceOrderPartitionRetained,
+} from "./invoiceOrderRetention.ts";
 
 export type InvoiceOrderFact = {
+  partitionDate: string | null;
   ruleName: string | null;
   detailPackageType: string | null;
   totalAmount: string | number | null;
@@ -23,7 +28,16 @@ function excluded(code: string, message: string): InvoiceOrderEligibility {
   return { isEligible: false, amountCents: 0, exclusionCode: code, exclusionMessage: message };
 }
 
-export function evaluateAlipayInvoiceOrder(fact: InvoiceOrderFact): InvoiceOrderEligibility {
+export function evaluateAlipayInvoiceOrder(
+  fact: InvoiceOrderFact,
+  options: { now?: Date } = {},
+): InvoiceOrderEligibility {
+  if (!isInvoiceOrderPartitionRetained(
+    fact.partitionDate,
+    getInvoiceOrderRetentionCutoffDate(options.now),
+  )) {
+    return excluded("ORDER_RETENTION_EXPIRED", "订单归属日期已超过两年开票期限");
+  }
   if (String(fact.ruleName || "").trim() !== "支付宝") {
     return excluded("ORDER_RULE_UNSUPPORTED", "当前只支持支付宝订单开票");
   }

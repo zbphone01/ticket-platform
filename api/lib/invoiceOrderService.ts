@@ -9,6 +9,11 @@ import {
 import { evaluateAlipayInvoiceOrder } from "./invoiceOrderEligibility";
 import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
 import { lookupInvoiceOrders } from "./invoiceOrderLookup";
+import {
+  getInvoiceOrderRetentionCutoffDate,
+  isInvoiceOrderPartitionRetained,
+  isMonthlyArchiveTableRetained,
+} from "./invoiceOrderRetention";
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
 
@@ -202,6 +207,7 @@ function assertDetailTable(tableName: string) {
 
 async function listDetailTables(connection: Connection, preferredTable: string) {
   assertDetailTable(preferredTable);
+  const cutoffDate = getInvoiceOrderRetentionCutoffDate();
   const [rows] = await connection.query<Array<RowDataPacket & { tableName: string }>>(
     `SELECT table_name AS tableName
      FROM information_schema.tables
@@ -209,11 +215,17 @@ async function listDetailTables(connection: Connection, preferredTable: string) 
        AND table_name REGEXP '^bill_details_archive_[0-9]{6}$'
      ORDER BY table_name DESC`,
   );
+  const availableTables = new Set([
+    "bill_details",
+    ...rows
+      .map((row) => String(row.tableName))
+      .filter((tableName) => isMonthlyArchiveTableRetained(tableName, cutoffDate)),
+  ]);
   return Array.from(new Set([
     preferredTable,
     "bill_details",
-    ...rows.map((row) => String(row.tableName)),
-  ])).filter((tableName) => tableName === "bill_details" || /^bill_details_archive_\d{6}$/.test(tableName));
+    ...availableTables,
+  ])).filter((tableName) => availableTables.has(tableName));
 }
 
 async function loadLiveOrderFact(
@@ -582,7 +594,11 @@ async function reserveSelections(
     selectedCandidates.map((candidate) => [Number(candidate.billDetailId), candidate]),
   ).values());
   const liveFacts = new Map<number, LiveOrderFact>();
+  const retentionCutoffDate = getInvoiceOrderRetentionCutoffDate();
   for (const candidate of uniqueCandidates) {
+    if (!isInvoiceOrderPartitionRetained(candidate.partitionDate, retentionCutoffDate)) {
+      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过两年开票期限");
+    }
     const fact = await loadLiveOrderFact(connection, Number(candidate.billDetailId), candidate.sourceTable);
     if (!fact) {
       throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${candidate.billDetailId} 已不存在`);
@@ -934,7 +950,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
           indexing ? "ORDER_INDEXING" : "ORDER_NOT_FOUND",
           indexing
             ? `已认账订单正在同步到票据查询表，暂未找到：${missingInputs.join("、")}`
-            : `未找到订单号：${missingInputs.join("、")}`,
+            : `未找到两年内的订单号：${missingInputs.join("、")}`,
         );
         await connection.commit();
         return;
@@ -964,6 +980,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         input: match.input,
         orders: match.orders.map((order) => {
           const eligibility = evaluateAlipayInvoiceOrder({
+            partitionDate: String(order.partitionDate).slice(0, 10),
             ruleName: String(order.ruleName || ""),
             detailPackageType: String(order.detailPackageType || ""),
             totalAmount: order.totalAmount as string | number | null,
@@ -1364,7 +1381,11 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单明细占用已失效");
     }
     let totalCents = 0;
+    const retentionCutoffDate = getInvoiceOrderRetentionCutoffDate();
     for (const allocation of reserved) {
+      if (!isInvoiceOrderPartitionRetained(allocation.partitionDate, retentionCutoffDate)) {
+        throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过两年开票期限");
+      }
       const fact = await loadLiveOrderFact(
         connection,
         Number(allocation.billDetailId),

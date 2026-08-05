@@ -9,15 +9,29 @@ import {
   buildRecognizedInvoiceOrderProjection,
   normalizeInvoiceOrderFieldSnapshot,
 } from "./invoiceOrderIdentifiers";
+import {
+  getInvoiceOrderRetentionCutoffDate,
+  isInvoiceOrderPartitionRetained,
+  isMonthlyArchiveTableFullyExpired,
+  isMonthlyArchiveTableRetained,
+} from "./invoiceOrderRetention";
+import {
+  INVOICE_PROJECTION_FALLBACK_POLL_INTERVAL_MS,
+  normalizeProjectionPollDelayMs,
+} from "./invoiceRecognizedProjectionScheduler";
 import { getRecognizedInvoiceProjectionArchiveTable } from "./invoiceRecognizedProjectionTables";
 
-const POLL_INTERVAL_MS = 1_000;
+const WORKER_SCHEDULER_VERSION = 3;
 const BATCH_SIZE = 1_000;
 const LEASE_MINUTES = 10;
 const SYSTEM_RETRY_SECONDS = 30;
 const MAX_SYSTEM_ERRORS = 3;
 const RECONCILE_INTERVAL_MS = 60_000;
 const ORPHAN_RECONCILE_INTERVAL_MS = 10 * 60_000;
+const RETENTION_CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
+const RETENTION_CLEANUP_CONTINUE_DELAY_MS = 60_000;
+const RETENTION_DELETE_BATCH_SIZE = 10_000;
+const RETENTION_DROP_TABLE_BATCH_SIZE = 12;
 
 type ClaimedProjectionTask = {
   id: number;
@@ -38,11 +52,18 @@ type DetailRow = RowDataPacket & {
   sourceTable: string;
 };
 
+type NextWakeRow = RowDataPacket & {
+  delayMs: string | number | null;
+};
+
 type WorkerState = {
   started: boolean;
   running: boolean;
+  wakeRequested: boolean;
+  schedulerVersion: number;
   lastReconcileAt: number;
   lastOrphanReconcileAt: number;
+  nextRetentionCleanupAt: number;
   orphanTableName: string | null;
   orphanCursorOrderFileId: number;
   processTask: (task: ClaimedProjectionTask) => Promise<void>;
@@ -57,7 +78,10 @@ function getWorkerState() {
   globalWorkerState.__ticketRecognizedInvoiceProjectionWorker ??= {
     started: false,
     running: false,
+    wakeRequested: false,
+    schedulerVersion: WORKER_SCHEDULER_VERSION,
     lastReconcileAt: 0,
+    nextRetentionCleanupAt: 0,
     // 孤儿清理按维护索引小批次推进，不在进程启动时争抢数据库。
     lastOrphanReconcileAt: Date.now(),
     orphanTableName: null,
@@ -65,6 +89,39 @@ function getWorkerState() {
     processTask: processProjectionBatch,
   };
   return globalWorkerState.__ticketRecognizedInvoiceProjectionWorker;
+}
+
+async function getNextPollDelayMs() {
+  const connection = await createMysqlConnection();
+  try {
+    const [rows] = await connection.query<NextWakeRow[]>(
+      `SELECT
+         TIMESTAMPDIFF(MICROSECOND, NOW(), MIN(scheduled.next_at)) / 1000 AS delayMs
+       FROM (
+         SELECT available_at AS next_at
+         FROM invoice_recognized_projection_jobs
+         WHERE status IN ('queued', 'retry_wait')
+         UNION ALL
+         SELECT lease_expires_at AS next_at
+         FROM invoice_recognized_projection_jobs
+         WHERE status = 'running'
+           AND lease_expires_at IS NOT NULL
+       ) scheduled`,
+    );
+    return normalizeProjectionPollDelayMs(rows[0]?.delayMs);
+  } finally {
+    await connection.end();
+  }
+}
+
+function schedulePoll(leaseOwner: string, delayMs: number) {
+  const state = getWorkerState();
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = setTimeout(() => {
+    state.timer = undefined;
+    void pollQueue(leaseOwner);
+  }, Math.max(0, delayMs));
+  state.timer.unref();
 }
 
 function normalizeDate(value: unknown) {
@@ -116,6 +173,7 @@ async function listProjectionTables() {
 async function reconcileWaitingProjectionJobs() {
   const connection = await createMysqlConnection();
   try {
+    const cutoffDate = getInvoiceOrderRetentionCutoffDate();
     const [waitingRows] = await connection.query<(RowDataPacket & { id: number })[]>(
       `SELECT projection_job.id
        FROM invoice_recognized_projection_jobs projection_job
@@ -124,12 +182,14 @@ async function reconcileWaitingProjectionJobs() {
            SELECT 1
            FROM bill_details detail
            WHERE detail.order_file_id = projection_job.order_file_id
+             AND detail.partition_date >= ?
              AND detail.detail_split_file_id IS NULL
              AND detail.match_result_id IS NOT NULL
            LIMIT 1
          )
        ORDER BY projection_job.id
        LIMIT 20`,
+      [cutoffDate],
     );
     if (waitingRows.length > 0) {
       const placeholders = waitingRows.map(() => "?").join(", ");
@@ -218,14 +278,18 @@ async function claimNextTask(leaseOwner: string): Promise<ClaimedProjectionTask 
 async function listPartitionDates(orderFileId: number) {
   const connection = await createMysqlConnection();
   try {
+    const cutoffDate = getInvoiceOrderRetentionCutoffDate();
     const [rows] = await connection.query<(RowDataPacket & { partitionDate: string })[]>(
       `SELECT partition_date AS partitionDate
        FROM order_file_partitions
        WHERE order_file_id = ? AND detail_count > 0
+         AND partition_date >= ?
        ORDER BY partition_date`,
-      [orderFileId],
+      [orderFileId, cutoffDate],
     );
-    const recorded = rows.map((row) => normalizeDate(row.partitionDate)).filter(Boolean);
+    const recorded = rows
+      .map((row) => normalizeDate(row.partitionDate))
+      .filter((partitionDate) => isInvoiceOrderPartitionRetained(partitionDate, cutoffDate));
     if (recorded.length > 0) return recorded;
 
     const [archiveRows] = await connection.query<(RowDataPacket & { tableName: string })[]>(
@@ -239,19 +303,26 @@ async function listPartitionDates(orderFileId: number) {
       "bill_details",
       ...archiveRows
         .map((row) => String(row.tableName || ""))
-        .filter((tableName) => /^bill_details_archive_\d{6}$/.test(tableName)),
+        .filter((tableName) => (
+          /^bill_details_archive_\d{6}$/.test(tableName)
+          && isMonthlyArchiveTableRetained(tableName, cutoffDate)
+        )),
     ];
     const dates = new Set<string>();
     for (const tableName of sourceTables) {
       const [partitionRows] = await connection.query<(RowDataPacket & { partitionDate: string })[]>(
         `SELECT DISTINCT partition_date AS partitionDate
          FROM ${tableName}
-         WHERE order_file_id = ? AND detail_split_file_id IS NULL`,
-        [orderFileId],
+         WHERE order_file_id = ?
+           AND partition_date >= ?
+           AND detail_split_file_id IS NULL`,
+        [orderFileId, cutoffDate],
       );
       for (const row of partitionRows) dates.add(normalizeDate(row.partitionDate));
     }
-    return Array.from(dates).filter(Boolean).sort();
+    return Array.from(dates)
+      .filter((partitionDate) => isInvoiceOrderPartitionRetained(partitionDate, cutoffDate))
+      .sort();
   } finally {
     await connection.end();
   }
@@ -515,14 +586,17 @@ async function processProjectionBatch(task: ClaimedProjectionTask) {
 }
 
 async function moveArchivedProjectionDays() {
+  const cutoffDate = getInvoiceOrderRetentionCutoffDate();
   const targetConnection = await createTicketProjectionConnection();
   let hotDates: string[] = [];
   try {
     const [rows] = await targetConnection.query<Array<RowDataPacket & { partitionDate: string }>>(
       `SELECT DISTINCT partition_date AS partitionDate
        FROM recognized_invoice_orders
+       WHERE partition_date >= ?
        ORDER BY partition_date
        LIMIT 30`,
+      [cutoffDate],
     );
     hotDates = rows.map((row) => normalizeDate(row.partitionDate)).filter(Boolean);
   } finally {
@@ -577,6 +651,58 @@ async function moveArchivedProjectionDays() {
     }
   } finally {
     await moveConnection.end();
+  }
+}
+
+async function cleanupExpiredProjectionData() {
+  const cutoffDate = getInvoiceOrderRetentionCutoffDate();
+  const boundaryTable = getRecognizedInvoiceProjectionArchiveTable(cutoffDate);
+  const connection = await createTicketProjectionConnection();
+  try {
+    const [tableRows] = await connection.query<(RowDataPacket & { tableName: string })[]>(
+      `SELECT table_name AS tableName
+       FROM information_schema.tables
+       WHERE table_schema = DATABASE()
+         AND table_name REGEXP '^recognized_invoice_orders_archive_[0-9]{6}$'
+       ORDER BY table_name`,
+    );
+    const archiveTables = tableRows
+      .map((row) => String(row.tableName || ""))
+      .filter(isProjectionArchiveTable);
+    const expiredTables = archiveTables.filter((tableName) => (
+      isMonthlyArchiveTableFullyExpired(tableName, cutoffDate)
+    ));
+    const tablesToDrop = expiredTables.slice(0, RETENTION_DROP_TABLE_BATCH_SIZE);
+    for (const tableName of tablesToDrop) {
+      await connection.query(`DROP TABLE IF EXISTS ${quoteTableName(tableName)}`);
+    }
+
+    let deletedRowCount = 0;
+    let needsContinuation = expiredTables.length > tablesToDrop.length;
+    const partiallyExpiredTables = [
+      "recognized_invoice_orders",
+      ...(archiveTables.includes(boundaryTable) ? [boundaryTable] : []),
+    ];
+    for (const tableName of partiallyExpiredTables) {
+      const [result] = await connection.execute<ResultSetHeader>(
+        `DELETE FROM ${quoteTableName(tableName)}
+         WHERE partition_date < ?
+         ORDER BY partition_date, bill_detail_id
+         LIMIT ?`,
+        [cutoffDate, RETENTION_DELETE_BATCH_SIZE],
+      );
+      deletedRowCount += result.affectedRows;
+      if (result.affectedRows >= RETENTION_DELETE_BATCH_SIZE) needsContinuation = true;
+    }
+    if (tablesToDrop.length > 0 || deletedRowCount > 0) {
+      console.log(
+        `[RecognizedInvoiceProjectionQueue] 已按 ${cutoffDate} 清理过期投影：`
+        + `删除月表 ${tablesToDrop.length} 张，删除临界/热表记录 ${deletedRowCount} 条`,
+      );
+    }
+    return needsContinuation;
+  } finally {
+    await connection.end();
   }
 }
 
@@ -670,8 +796,17 @@ async function handleFailure(task: ClaimedProjectionTask, error: unknown) {
 
 async function pollQueue(leaseOwner: string) {
   const state = getWorkerState();
-  if (state.running) return;
+  if (state.running) {
+    state.wakeRequested = true;
+    return;
+  }
+  if (state.timer) {
+    clearTimeout(state.timer);
+    state.timer = undefined;
+  }
   state.running = true;
+  state.wakeRequested = false;
+  let nextPollDelayMs = INVOICE_PROJECTION_FALLBACK_POLL_INTERVAL_MS;
   try {
     if (Date.now() - state.lastReconcileAt >= RECONCILE_INTERVAL_MS) {
       await runWithCrossAppDbHeavyLock("invoice-recognized-projection-reconcile", async () => {
@@ -687,6 +822,15 @@ async function pollQueue(leaseOwner: string) {
       );
       state.lastOrphanReconcileAt = Date.now();
     }
+    if (Date.now() >= state.nextRetentionCleanupAt) {
+      const needsContinuation = await runWithCrossAppDbHeavyLock(
+        "invoice-recognized-projection-retention-cleanup",
+        cleanupExpiredProjectionData,
+      );
+      state.nextRetentionCleanupAt = Date.now() + (
+        needsContinuation ? RETENTION_CLEANUP_CONTINUE_DELAY_MS : RETENTION_CLEANUP_INTERVAL_MS
+      );
+    }
     // 取得认账优先锁之后再领取任务，避免任务在等待共享锁时耗尽租约。
     await runWithCrossAppDbHeavyLock("invoice-recognized-projection", async () => {
       const task = await claimNextTask(leaseOwner);
@@ -699,20 +843,31 @@ async function pollQueue(leaseOwner: string) {
         await handleFailure(task, error);
       }
     });
+    nextPollDelayMs = await getNextPollDelayMs();
   } catch (error) {
     console.error("[RecognizedInvoiceProjectionQueue] 领取或协调任务失败:", error);
   } finally {
     state.running = false;
+    const wakeImmediately = state.wakeRequested;
+    state.wakeRequested = false;
+    schedulePoll(leaseOwner, wakeImmediately ? 0 : nextPollDelayMs);
   }
 }
 
 export function startInvoiceRecognizedProjectionWorker() {
   const state = getWorkerState();
   state.processTask = processProjectionBatch;
+  if (state.schedulerVersion !== WORKER_SCHEDULER_VERSION) {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = undefined;
+    state.started = false;
+    state.wakeRequested = false;
+    state.nextRetentionCleanupAt = 0;
+    state.schedulerVersion = WORKER_SCHEDULER_VERSION;
+  }
   if (state.started) return;
   state.started = true;
   const leaseOwner = `ticket-recognized-projection-${process.pid}-${randomUUID().slice(0, 8)}`;
   void pollQueue(leaseOwner);
-  state.timer = setInterval(() => void pollQueue(leaseOwner), POLL_INTERVAL_MS);
-  state.timer.unref();
+  schedulePoll(leaseOwner, INVOICE_PROJECTION_FALLBACK_POLL_INTERVAL_MS);
 }

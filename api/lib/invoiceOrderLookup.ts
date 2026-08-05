@@ -6,6 +6,10 @@ import {
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
 import { resolveInvoiceOrderDescriptionFieldName } from "./invoiceOrderDescriptionField";
 import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
+import {
+  getInvoiceOrderRetentionCutoffDate,
+  isMonthlyArchiveTableRetained,
+} from "./invoiceOrderRetention";
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
 
 type ProjectionRow = RowDataPacket & {
@@ -88,7 +92,10 @@ async function getDetailSources(connection: Awaited<ReturnType<typeof createMysq
   return sources;
 }
 
-async function getAllDetailSources(connection: Awaited<ReturnType<typeof createMysqlConnection>>) {
+async function getAllDetailSources(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  cutoffDate: string,
+) {
   const [rows] = await connection.query<(RowDataPacket & { tableName: string })[]>(
     `SELECT table_name AS tableName
      FROM information_schema.tables
@@ -100,7 +107,10 @@ async function getAllDetailSources(connection: Awaited<ReturnType<typeof createM
     "bill_details",
     ...rows
       .map((row) => String(row.tableName || ""))
-      .filter((tableName) => /^bill_details_archive_\d{6}$/.test(tableName)),
+      .filter((tableName) => (
+        /^bill_details_archive_\d{6}$/.test(tableName)
+        && isMonthlyArchiveTableRetained(tableName, cutoffDate)
+      )),
   ];
 }
 
@@ -281,6 +291,7 @@ function projectionIdentifiers(row: ProjectionRow) {
 
 async function listProjectionArchiveTables(
   connection: Awaited<ReturnType<typeof createTicketProjectionConnection>>,
+  cutoffDate: string,
 ) {
   const [rows] = await connection.query<(RowDataPacket & { tableName: string })[]>(
     `SELECT table_name AS tableName
@@ -291,7 +302,10 @@ async function listProjectionArchiveTables(
   );
   return rows
     .map((row) => String(row.tableName || ""))
-    .filter((tableName) => /^recognized_invoice_orders_archive_\d{6}$/.test(tableName));
+    .filter((tableName) => (
+      /^recognized_invoice_orders_archive_\d{6}$/.test(tableName)
+      && isMonthlyArchiveTableRetained(tableName, cutoffDate)
+    ));
 }
 
 async function scanProjectionTable(
@@ -299,10 +313,11 @@ async function scanProjectionTable(
   tableName: string,
   inputs: string[],
   limit: number,
+  cutoffDate: string,
 ) {
   if (inputs.length === 0 || limit <= 0) return [];
   const placeholders = inputs.map(() => "?").join(", ");
-  const values = [...inputs, ...inputs, ...inputs, ...inputs, limit];
+  const values = [cutoffDate, ...inputs, ...inputs, ...inputs, ...inputs, limit];
   const [rows] = await connection.query<ProjectionRow[]>(
     `SELECT
        order_file_id AS orderFileId,
@@ -313,10 +328,13 @@ async function scanProjectionTable(
        business_flow_no AS businessFlowNo,
        merchant_order_no AS merchantOrderNo
      FROM ${quoteProjectionTable(tableName)}
-     WHERE primary_order_no IN (${placeholders})
-        OR financial_flow_no IN (${placeholders})
-        OR business_flow_no IN (${placeholders})
-        OR merchant_order_no IN (${placeholders})
+     WHERE partition_date >= ?
+       AND (
+         primary_order_no IN (${placeholders})
+         OR financial_flow_no IN (${placeholders})
+         OR business_flow_no IN (${placeholders})
+         OR merchant_order_no IN (${placeholders})
+       )
      LIMIT ?`,
     values,
   );
@@ -338,6 +356,7 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
   const connection = await createMysqlConnection();
   const projectionConnection = await createTicketProjectionConnection();
   try {
+    const cutoffDate = getInvoiceOrderRetentionCutoffDate();
     const candidateLimit = Math.min(Math.max(inputs.length * 50, 200), 5_000);
     const projectionRows = await runWithCrossAppDbHeavyLock(
       "invoice-recognized-order-lookup-hot",
@@ -346,11 +365,12 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
         "recognized_invoice_orders",
         inputs,
         candidateLimit,
+        cutoffDate,
       ),
     );
     // 同一单号可能在不同月份对应多笔订单；即使热表已命中也必须继续查归档窄表。
     if (projectionRows.length < candidateLimit) {
-      for (const tableName of await listProjectionArchiveTables(projectionConnection)) {
+      for (const tableName of await listProjectionArchiveTables(projectionConnection, cutoffDate)) {
         const rows = await runWithCrossAppDbHeavyLock(
           "invoice-recognized-order-lookup-archive",
           () => scanProjectionTable(
@@ -358,6 +378,7 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
             tableName,
             inputs,
             candidateLimit - projectionRows.length,
+            cutoffDate,
           ),
         );
         projectionRows.push(...rows);
@@ -427,7 +448,7 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
       unresolvedById.set(locator.billDetailId, keys);
     }
     if (unresolvedById.size > 0) {
-      for (const tableName of await getAllDetailSources(connection)) {
+      for (const tableName of await getAllDetailSources(connection, cutoffDate)) {
         const unresolvedIds = Array.from(unresolvedById.keys());
         if (unresolvedIds.length === 0) break;
         const rows = await runWithCrossAppDbHeavyLock(
