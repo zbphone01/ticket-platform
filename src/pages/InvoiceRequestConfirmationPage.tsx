@@ -25,11 +25,7 @@ export default function InvoiceRequestConfirmationPage() {
   const [cancelErrorMessage, setCancelErrorMessage] = useState("");
   const detailQuery = trpc.invoice.detail.useQuery(
     { id: requestId },
-    {
-      enabled: Number.isInteger(requestId) && requestId > 0,
-      refetchInterval: (query) =>
-        query.state.data?.status === "waiting_recognition" ? 3_000 : false,
-    },
+    { enabled: Number.isInteger(requestId) && requestId > 0 },
   );
   const detail = detailQuery.data;
   const request = detail?.invoiceMethod === "bank_flow" ? detail : undefined;
@@ -125,7 +121,7 @@ export default function InvoiceRequestConfirmationPage() {
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              查看当前匹配问题，系统会自动复查已匹配流水的认账状态。
+              查看当前匹配问题；如需复查，请返回开票记录点击“等待认账”状态图标。
             </p>
           </div>
         </div>
@@ -181,13 +177,13 @@ export default function InvoiceRequestConfirmationPage() {
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6">
         <div>
           <p className="text-xs text-slate-400">
-            系统会自动复查银行流水的认账状态，无需人工操作。
+            系统不会自动复查；请在开票记录中点击“等待认账”状态图标手动启动。
           </p>
           {!canManage ? (
             <p className="mt-1 text-xs text-amber-600">只有该请求的申请人可以执行操作。</p>
           ) : request.candidates.length === 0 ? (
             <p className="mt-1 text-xs text-amber-600">
-              当前没有已定位流水，系统会继续按原条件自动查找。
+              当前没有已定位流水，手动复查时会继续按原申请条件查找。
             </p>
           ) : null}
         </div>

@@ -5,7 +5,11 @@ import {
 } from "../queries/connection";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
 import { resolveInvoiceOrderDescriptionFieldName } from "./invoiceOrderDescriptionField";
-import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
+import {
+  labelInvoiceOrderIdentifiers,
+  normalizeInvoiceOrderInputs,
+  type InvoiceOrderIdentifierSnapshot,
+} from "./invoiceOrderIdentifiers";
 import {
   getInvoiceOrderRetentionCutoffDate,
   isMonthlyArchiveTableRetained,
@@ -41,6 +45,7 @@ type DetailRow = {
   orderFileName: string | null;
   detailPackageType: string | null;
   sourceTable: string;
+  identifierFieldSnapshot: unknown;
 };
 
 type DetailSourceRow = RowDataPacket & Omit<DetailRow, "descriptionFieldName" | "sourceTable"> & {
@@ -49,8 +54,8 @@ type DetailSourceRow = RowDataPacket & Omit<DetailRow, "descriptionFieldName" | 
 };
 
 export type InvoiceOrderLookupRow = DetailRow & {
-  matchedIdentifiers: Array<{ value: string; type: string }>;
-  identifiers: Array<{ value: string; type: string }>;
+  matchedIdentifiers: InvoiceOrderIdentifierSnapshot[];
+  identifiers: InvoiceOrderIdentifierSnapshot[];
   splitChildCount: number;
   splitRecognizedChildCount: number;
   recognitionProjectNames: string[];
@@ -145,9 +150,12 @@ async function loadDetailRows(
        bd.operation_status AS operationStatus,
        bd.lifecycle_status AS lifecycleStatus,
        ofl.file_name AS orderFileName,
-       ofl.detail_package_type AS detailPackageType
+       ofl.detail_package_type AS detailPackageType,
+       projection_job.field_snapshot AS identifierFieldSnapshot
      FROM ${tableName} bd
      LEFT JOIN order_files ofl ON ofl.id = bd.order_file_id
+     LEFT JOIN invoice_recognized_projection_jobs projection_job
+       ON projection_job.order_file_id = bd.order_file_id
      LEFT JOIN recognition_rules rr ON rr.id = COALESCE(bd.rule_id, ofl.rule_id)
      LEFT JOIN rule_items item ON item.id = bd.rule_item_id
      WHERE ${partitionCondition} bd.id IN (${idPlaceholders})`,
@@ -167,8 +175,8 @@ async function loadDetailRows(
 async function loadOrderMetadata(
   connection: Awaited<ReturnType<typeof createMysqlConnection>>,
   orders: Array<DetailRow & {
-    matchedIdentifiers: Array<{ value: string; type: string }>;
-    allIdentifiers: Array<{ value: string; type: string }>;
+    matchedIdentifiers: InvoiceOrderIdentifierSnapshot[];
+    allIdentifiers: InvoiceOrderIdentifierSnapshot[];
   }>,
 ): Promise<InvoiceOrderLookupRow[]> {
   const ordersBySource = new Map<string, number[]>();
@@ -467,13 +475,19 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
         const detail = detailByLocator.get(key);
         return detail ? {
           ...detail,
-          matchedIdentifiers: locator.matchedIdentifiers,
-          allIdentifiers: locator.allIdentifiers,
+          matchedIdentifiers: labelInvoiceOrderIdentifiers(
+            locator.matchedIdentifiers,
+            detail.identifierFieldSnapshot,
+          ),
+          allIdentifiers: labelInvoiceOrderIdentifiers(
+            locator.allIdentifiers,
+            detail.identifierFieldSnapshot,
+          ),
         } : null;
       })
       .filter((item): item is DetailRow & {
-        matchedIdentifiers: Array<{ value: string; type: string }>;
-        allIdentifiers: Array<{ value: string; type: string }>;
+        matchedIdentifiers: InvoiceOrderIdentifierSnapshot[];
+        allIdentifiers: InvoiceOrderIdentifierSnapshot[];
       } => Boolean(item));
 
     const orders = await loadOrderMetadata(connection, locatedOrders);

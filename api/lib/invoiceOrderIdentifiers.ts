@@ -3,6 +3,12 @@ export type InvoiceOrderIdentifierType =
   | "other_order_no_1"
   | "other_order_no_2";
 
+export type InvoiceOrderIdentifierSnapshot = {
+  type: InvoiceOrderIdentifierType;
+  value: string;
+  fieldName: string;
+};
+
 export type InvoiceOrderFieldSnapshot = {
   version: 2;
   orderNo: string;
@@ -38,6 +44,54 @@ export function normalizeInvoiceOrderFieldSnapshot(value: unknown): InvoiceOrder
     otherOrderNo1: normalizeInvoiceOrderIdentifier(snapshot.otherOrderNo1),
     otherOrderNo2: normalizeInvoiceOrderIdentifier(snapshot.otherOrderNo2),
   };
+}
+
+const fallbackIdentifierFieldNames: Record<InvoiceOrderIdentifierType, string> = {
+  order_no: "订单号",
+  other_order_no_1: "其他单号1",
+  other_order_no_2: "其他单号2",
+};
+
+function isInvoiceOrderIdentifierType(value: string): value is InvoiceOrderIdentifierType {
+  return Object.prototype.hasOwnProperty.call(fallbackIdentifierFieldNames, value);
+}
+
+function normalizeInvoiceOrderIdentifierType(value: unknown): InvoiceOrderIdentifierType | null {
+  const type = String(value || "");
+  if (isInvoiceOrderIdentifierType(type)) return type;
+  if (type === "primary_order") return "order_no";
+  if (type === "financial_flow") return "other_order_no_1";
+  if (type === "business_flow") return "other_order_no_2";
+  return null;
+}
+
+export function labelInvoiceOrderIdentifiers(
+  values: unknown[],
+  fieldSnapshot: unknown,
+): InvoiceOrderIdentifierSnapshot[] {
+  const snapshot = normalizeInvoiceOrderFieldSnapshot(fieldSnapshot);
+  const configuredFieldNames: Record<InvoiceOrderIdentifierType, string> = {
+    order_no: snapshot.orderNo,
+    other_order_no_1: snapshot.otherOrderNo1,
+    other_order_no_2: snapshot.otherOrderNo2,
+  };
+  const identifiers: InvoiceOrderIdentifierSnapshot[] = [];
+
+  for (const value of values) {
+    if (!value || typeof value !== "object") continue;
+    const item = value as { type?: unknown; value?: unknown; fieldName?: unknown };
+    const type = normalizeInvoiceOrderIdentifierType(item.type);
+    const identifierValue = normalizeInvoiceOrderIdentifier(item.value);
+    if (!type || !identifierValue) continue;
+    identifiers.push({
+      type,
+      value: identifierValue,
+      fieldName: normalizeInvoiceOrderIdentifier(item.fieldName)
+        || configuredFieldNames[type]
+        || fallbackIdentifierFieldNames[type],
+    });
+  }
+  return identifiers;
 }
 
 export function collectInvoiceOrderIdentifiers(input: {

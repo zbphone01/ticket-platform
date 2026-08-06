@@ -177,7 +177,7 @@ export function InvoiceRequestMatchResult({
                 <AlertTriangle className="mx-auto size-6 text-amber-500" aria-hidden="true" />
                 <p className="mt-3 text-sm font-medium text-amber-800">尚未定位到具体银行流水</p>
                 <p className="mt-1 text-xs leading-5 text-amber-700">
-                  系统将继续按原申请条件自动查找；当前没有可供人工复查的流水状态。
+                  手动启动认账复查后，系统会按原申请条件重新查找；当前尚无可核对的流水状态。
                 </p>
               </div>
             </div>

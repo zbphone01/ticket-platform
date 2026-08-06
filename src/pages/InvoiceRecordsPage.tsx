@@ -38,7 +38,6 @@ type DisplayRecord = {
   status: InvoiceStatus;
   amountMode: "specified" | "full_available" | "unspecified";
   accountName: string;
-  failureMessage: string | null;
   applicantId: number;
   invoiceMethod: "bank_flow" | "order";
 };
@@ -105,8 +104,20 @@ function formatAmount(amount: number) {
 
 function StatusBadge({
   record,
+  canRecheckRecognition,
+  recheckPending,
+  onRecheckRecognition,
+  canRetryMatch,
+  retryPending,
+  onRetryMatch,
 }: {
   record: DisplayRecord;
+  canRecheckRecognition: boolean;
+  recheckPending: boolean;
+  onRecheckRecognition: () => void;
+  canRetryMatch: boolean;
+  retryPending: boolean;
+  onRetryMatch: () => void;
 }) {
   const config = statusStyles[record.status];
   const Icon = config.icon;
@@ -119,20 +130,86 @@ function StatusBadge({
       {config.label}
     </>
   );
-  const to = record.status === "waiting_recognition"
-    ? `/invoices/${record.id}/request-confirmation`
-    : record.status === "pending_confirmation"
-      ? record.invoiceMethod === "order"
-        ? `/invoices/${record.id}/order-confirm`
-        : `/invoices/${record.id}/confirm`
-      : record.status === "pending_review"
-        ? `/invoices/${record.id}/review`
-        : undefined;
-  const destinationLabel = record.status === "waiting_recognition"
-    ? "请求确认页"
-    : record.status === "pending_confirmation"
-      ? "确认页"
-      : "审核页";
+  if (record.status === "waiting_recognition") {
+    const RecognitionIcon = recheckPending ? LoaderCircle : RefreshCw;
+    const waitingContent = (
+      <>
+        <RecognitionIcon
+          className={`size-3.5 ${recheckPending ? "animate-spin" : ""}`}
+          aria-hidden="true"
+        />
+        {recheckPending ? "启动复查中" : config.label}
+      </>
+    );
+    if (canRecheckRecognition) {
+      return (
+        <button
+          type="button"
+          aria-label={recheckPending ? "正在启动认账复查" : "等待认账，点击启动认账复查"}
+          disabled={recheckPending}
+          onClick={onRecheckRecognition}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
+          title={recheckPending ? "正在启动认账复查" : "点击启动认账复查"}
+        >
+          {waitingContent}
+        </button>
+      );
+    }
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+        title="等待申请人手动复查"
+      >
+        {waitingContent}
+      </span>
+    );
+  }
+
+  if (record.status === "match_failed") {
+    const RetryIcon = retryPending ? LoaderCircle : RefreshCw;
+    const failedContent = (
+      <>
+        <RetryIcon
+          className={`size-3.5 ${retryPending ? "animate-spin" : ""}`}
+          aria-hidden="true"
+        />
+        {retryPending ? "重新入队中" : config.label}
+      </>
+    );
+    if (canRetryMatch) {
+      return (
+        <button
+          type="button"
+          aria-label={retryPending ? "正在重新进入查找队列" : "匹配失败，点击重新进入查找队列"}
+          disabled={retryPending}
+          onClick={onRetryMatch}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
+          title={retryPending ? "正在重新进入查找队列" : "点击重新进入查找队列"}
+        >
+          {failedContent}
+        </button>
+      );
+    }
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+        title={config.label}
+      >
+        {failedContent}
+      </span>
+    );
+  }
+
+  const to = record.status === "pending_confirmation"
+    ? record.invoiceMethod === "order"
+      ? `/invoices/${record.id}/order-confirm`
+      : `/invoices/${record.id}/confirm`
+    : record.status === "pending_review"
+      ? `/invoices/${record.id}/review`
+      : undefined;
+  const destinationLabel = record.status === "pending_confirmation"
+    ? "确认页"
+    : "审核页";
 
   if (to) {
     return (
@@ -162,11 +239,24 @@ export default function InvoiceRecordsPage() {
   const utils = trpc.useUtils();
   const listQuery = trpc.invoice.list.useQuery(undefined, {
     refetchInterval: (query) => query.state.data?.some((record) =>
-      ["queued", "matching", "waiting_recognition"].includes(record.status),
+      ["queued", "matching"].includes(record.status),
     ) ? 3_000 : false,
   });
+  const recognitionRecheckMutation = trpc.invoice.recheckRecognition.useMutation({
+    onSuccess: async (_, variables) => {
+      await Promise.all([
+        utils.invoice.list.invalidate(),
+        utils.invoice.detail.invalidate({ id: variables.requestId }),
+      ]);
+    },
+  });
   const retryMutation = trpc.invoice.retryMatch.useMutation({
-    onSuccess: () => utils.invoice.list.invalidate(),
+    onSuccess: async (_, variables) => {
+      await Promise.all([
+        utils.invoice.list.invalidate(),
+        utils.invoice.detail.invalidate({ id: variables.requestId }),
+      ]);
+    },
   });
   const records: DisplayRecord[] = (listQuery.data ?? []).map((record) => ({
     id: record.id,
@@ -186,7 +276,6 @@ export default function InvoiceRecordsPage() {
     accountName: record.invoiceMethod === "order"
       ? "-"
       : record.accountName || record.selectedCounterpartyName || "-",
-    failureMessage: record.failureMessage,
     applicantId: record.applicantId,
     invoiceMethod: record.invoiceMethod,
   }));
@@ -256,24 +345,38 @@ export default function InvoiceRecordsPage() {
                     <p className="mt-1 font-mono text-xs text-slate-400">{record.taxNo}</p>
                   </td>
                   <td className="px-5 py-4">
-                    <StatusBadge record={record} />
-                    {record.status === "match_failed" && record.failureMessage ? (
-                      <p className="mt-2 max-w-64 text-xs leading-5 text-rose-600" title={record.failureMessage}>
-                        {record.failureMessage}
-                      </p>
+                    <StatusBadge
+                      record={record}
+                      canRecheckRecognition={record.applicantId === user?.id}
+                      recheckPending={recognitionRecheckMutation.isPending
+                        && recognitionRecheckMutation.variables?.requestId === record.id}
+                      onRecheckRecognition={() => recognitionRecheckMutation.mutate({ requestId: record.id })}
+                      canRetryMatch={record.applicantId === user?.id}
+                      retryPending={retryMutation.isPending
+                        && retryMutation.variables?.requestId === record.id}
+                      onRetryMatch={() => retryMutation.mutate({ requestId: record.id })}
+                    />
+                    {record.status === "waiting_recognition" ? (
+                      <Link
+                        to={`/invoices/${record.id}/request-confirmation`}
+                        className="mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
+                      >
+                        {record.applicantId === user?.id ? "查看详情/取消" : "查看详情"}
+                      </Link>
                     ) : null}
-                    {record.invoiceMethod === "bank_flow"
-                      && record.applicantId === user?.id
-                      && record.status === "match_failed" ? (
-                        <button
-                          type="button"
-                          disabled={retryMutation.isPending}
-                          onClick={() => retryMutation.mutate({ requestId: record.id })}
-                          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-800 disabled:opacity-50"
-                        >
-                          <RefreshCw className="size-3" aria-hidden="true" />
-                          重新匹配
-                        </button>
+                    {record.status === "waiting_recognition"
+                      && recognitionRecheckMutation.error
+                      && recognitionRecheckMutation.variables?.requestId === record.id ? (
+                        <p className="mt-2 max-w-64 text-xs leading-5 text-rose-600">
+                          {recognitionRecheckMutation.error.message}
+                        </p>
+                      ) : null}
+                    {record.status === "match_failed"
+                      && retryMutation.error
+                      && retryMutation.variables?.requestId === record.id ? (
+                        <p className="mt-2 max-w-64 text-xs leading-5 text-rose-600">
+                          {retryMutation.error.message}
+                        </p>
                       ) : null}
                   </td>
                 </tr>

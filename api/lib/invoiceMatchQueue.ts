@@ -12,7 +12,7 @@ import { getInvoiceRequestMethod, processInvoiceOrderMatchTask } from "./invoice
 
 const FALLBACK_POLL_INTERVAL_MS = 60_000;
 const MIN_SCHEDULE_DELAY_MS = 25;
-const WORKER_SCHEDULER_VERSION = 2;
+const WORKER_SCHEDULER_VERSION = 3;
 const LEASE_MINUTES = 10;
 const SYSTEM_RETRY_SECONDS = 30;
 const MAX_SYSTEM_ATTEMPTS = 3;
@@ -34,6 +34,7 @@ type WorkerState = {
   started: boolean;
   running: boolean;
   wakeRequested: boolean;
+  recognitionWaitTasksSuspended: boolean;
   processTask: ProcessTask;
   schedulerVersion: number;
   leaseOwner?: string;
@@ -62,6 +63,7 @@ function getWorkerState() {
     started: false,
     running: false,
     wakeRequested: false,
+    recognitionWaitTasksSuspended: false,
     processTask: processInvoiceLookupTask,
     schedulerVersion: WORKER_SCHEDULER_VERSION,
   };
@@ -103,14 +105,24 @@ async function getNextPollDelayMs() {
       `SELECT
          TIMESTAMPDIFF(MICROSECOND, NOW(), MIN(scheduled.next_at)) / 1000 AS delayMs
        FROM (
-         SELECT available_at AS next_at
-         FROM invoice_match_tasks
-         WHERE status IN ('queued', 'retry_wait')
+         SELECT task.available_at AS next_at
+         FROM invoice_match_tasks task
+         INNER JOIN invoice_requests request ON request.id = task.request_id
+         WHERE task.status IN ('queued', 'retry_wait')
+           AND NOT (
+             request.invoice_method = 'bank_flow'
+             AND request.status = 'waiting_recognition'
+           )
          UNION ALL
-         SELECT lease_expires_at AS next_at
-         FROM invoice_match_tasks
-         WHERE status = 'running'
-           AND lease_expires_at IS NOT NULL
+         SELECT task.lease_expires_at AS next_at
+         FROM invoice_match_tasks task
+         INNER JOIN invoice_requests request ON request.id = task.request_id
+         WHERE task.status = 'running'
+           AND task.lease_expires_at IS NOT NULL
+           AND NOT (
+             request.invoice_method = 'bank_flow'
+             AND request.status = 'waiting_recognition'
+           )
        ) scheduled`,
     );
     const delayMs = rows[0]?.delayMs;
@@ -118,6 +130,27 @@ async function getNextPollDelayMs() {
     return Math.min(
       FALLBACK_POLL_INTERVAL_MS,
       Math.max(MIN_SCHEDULE_DELAY_MS, Math.ceil(Number(delayMs) || 0)),
+    );
+  } finally {
+    await connection.end();
+  }
+}
+
+async function suspendAutomaticRecognitionRechecks() {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.execute(
+      `UPDATE invoice_match_tasks task
+       INNER JOIN invoice_requests request ON request.id = task.request_id
+       SET task.status = 'succeeded',
+           task.available_at = NOW(),
+           task.lease_owner = NULL,
+           task.lease_expires_at = NULL,
+           task.last_error = '等待申请人手动复查认账状态',
+           task.finished_at = NOW()
+       WHERE request.invoice_method = 'bank_flow'
+         AND request.status = 'waiting_recognition'
+         AND task.status IN ('queued', 'retry_wait')`,
     );
   } finally {
     await connection.end();
@@ -139,25 +172,47 @@ async function claimNextTask(leaseOwner: string) {
   try {
     await connection.beginTransaction();
     await connection.execute(
-      `UPDATE invoice_match_tasks
-       SET status = 'queued',
-           lease_owner = NULL,
-           lease_expires_at = NULL,
-           last_error = '任务租约过期，已自动恢复'
-       WHERE status = 'running'
-         AND lease_expires_at IS NOT NULL
-         AND lease_expires_at < NOW()`,
+      `UPDATE invoice_match_tasks task
+       INNER JOIN invoice_requests request ON request.id = task.request_id
+       SET task.status = CASE
+             WHEN request.invoice_method = 'bank_flow'
+               AND request.status = 'waiting_recognition'
+             THEN 'succeeded'
+             ELSE 'queued'
+           END,
+           task.lease_owner = NULL,
+           task.lease_expires_at = NULL,
+           task.last_error = CASE
+             WHEN request.invoice_method = 'bank_flow'
+               AND request.status = 'waiting_recognition'
+             THEN '等待申请人手动复查认账状态'
+             ELSE '任务租约过期，已自动恢复'
+           END,
+           task.finished_at = CASE
+             WHEN request.invoice_method = 'bank_flow'
+               AND request.status = 'waiting_recognition'
+             THEN NOW()
+             ELSE task.finished_at
+           END
+       WHERE task.status = 'running'
+         AND task.lease_expires_at IS NOT NULL
+         AND task.lease_expires_at < NOW()`,
     );
     const [rows] = await connection.query<ClaimedTaskRow[]>(
       `SELECT
-         id,
-         request_id AS requestId,
-         attempt_count AS attemptCount,
-         system_error_count AS systemErrorCount
-       FROM invoice_match_tasks
-       WHERE status IN ('queued', 'retry_wait')
-         AND available_at <= NOW()
-       ORDER BY available_at, id
+         task.id,
+         task.request_id AS requestId,
+         task.attempt_count AS attemptCount,
+         task.system_error_count AS systemErrorCount
+       FROM invoice_match_tasks task
+       INNER JOIN invoice_requests request ON request.id = task.request_id
+       WHERE task.status IN ('queued', 'retry_wait')
+         AND task.available_at <= NOW()
+         AND NOT (
+           request.invoice_method = 'bank_flow'
+           AND request.status = 'waiting_recognition'
+         )
+       ORDER BY task.available_at, task.id
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
     );
@@ -281,6 +336,10 @@ async function pollQueue(leaseOwner: string) {
   state.wakeRequested = false;
   let nextPollDelayMs = FALLBACK_POLL_INTERVAL_MS;
   try {
+    if (!state.recognitionWaitTasksSuspended) {
+      await suspendAutomaticRecognitionRechecks();
+      state.recognitionWaitTasksSuspended = true;
+    }
     const acquired = await runAsInvoiceLookupConsumer(async () => {
       while (true) {
         const task = await claimNextTask(leaseOwner);
@@ -319,6 +378,7 @@ export function startInvoiceMatchWorker() {
     if (state.timer) clearInterval(state.timer);
     state.timer = undefined;
     state.started = false;
+    state.recognitionWaitTasksSuspended = false;
     state.schedulerVersion = WORKER_SCHEDULER_VERSION;
   }
   if (state.started) return;

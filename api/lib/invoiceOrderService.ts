@@ -7,7 +7,10 @@ import {
   resolveInvoiceOrderDescriptionFieldName,
 } from "./invoiceOrderDescriptionField";
 import { evaluateAlipayInvoiceOrder } from "./invoiceOrderEligibility";
-import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
+import {
+  labelInvoiceOrderIdentifiers,
+  normalizeInvoiceOrderInputs,
+} from "./invoiceOrderIdentifiers";
 import { lookupInvoiceOrders } from "./invoiceOrderLookup";
 import {
   InvoiceOrderSelectionValidationError,
@@ -462,6 +465,33 @@ async function loadAllocations(connection: Connection, requestId: number, forUpd
     [requestId],
   );
   return rows;
+}
+
+async function loadIdentifierFieldSnapshots(
+  connection: Connection,
+  rows: Array<{ orderFileId: number }>,
+) {
+  const orderFileIds = Array.from(new Set(rows
+    .map((row) => Number(row.orderFileId))
+    .filter((id) => Number.isInteger(id) && id > 0)));
+  const snapshots = new Map<number, unknown>();
+  if (orderFileIds.length === 0) return snapshots;
+  const placeholders = orderFileIds.map(() => "?").join(", ");
+  const [snapshotRows] = await connection.query<Array<RowDataPacket & {
+    orderFileId: number;
+    fieldSnapshot: unknown;
+  }>>(
+    `SELECT
+       order_file_id AS orderFileId,
+       field_snapshot AS fieldSnapshot
+     FROM invoice_recognized_projection_jobs
+     WHERE order_file_id IN (${placeholders})`,
+    orderFileIds,
+  );
+  for (const row of snapshotRows) {
+    snapshots.set(Number(row.orderFileId), row.fieldSnapshot);
+  }
+  return snapshots;
 }
 
 async function loadLegacyDescriptionFieldNames(
@@ -1125,6 +1155,10 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
       connection,
       [...candidates, ...allocations],
     );
+    const identifierFieldSnapshots = await loadIdentifierFieldSnapshots(
+      connection,
+      [...candidates, ...allocations],
+    );
     const snapshotRemarkNames = Array.from(new Set(
       allocations.flatMap((allocation) => jsonArray(allocation.recognitionProjectSnapshot))
         .map((value) => String(value || "").trim())
@@ -1165,7 +1199,10 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         ),
         orderAmount: Number(candidate.orderAmount || 0),
         refundAmount: Number(candidate.refundAmount || 0),
-        identifiers: jsonArray(candidate.identifierSnapshot),
+        identifiers: labelInvoiceOrderIdentifiers(
+          jsonArray(candidate.identifierSnapshot),
+          identifierFieldSnapshots.get(Number(candidate.orderFileId)),
+        ),
         recognitionProjectNames: jsonArray(candidate.recognitionProjectSnapshot).map(String),
         splitChildCount: Number(candidate.splitChildCount || 0),
         splitRecognizedChildCount: Number(candidate.splitRecognizedChildCount || 0),
@@ -1190,7 +1227,10 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         status: allocation.status,
         reservedAmount: Number(allocation.reservedAmount || 0),
         invoicedAmount: Number(allocation.invoicedAmount || 0),
-        identifiers: jsonArray(allocation.identifierSnapshot),
+        identifiers: labelInvoiceOrderIdentifiers(
+          jsonArray(allocation.identifierSnapshot),
+          identifierFieldSnapshots.get(Number(allocation.orderFileId)),
+        ),
         recognitionProjectNames: jsonArray(allocation.recognitionProjectSnapshot).map(String),
         releaseReason: allocation.releaseReason,
       })),
@@ -1230,6 +1270,73 @@ export async function confirmInvoiceOrderCandidates(
     await connection.end();
   }
   return getInvoiceOrderRequestDetail(requestId);
+}
+
+export async function retryInvoiceOrderMatch(requestId: number, actorId: number) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const request = await selectOrderRequest(connection, requestId, true);
+    if (!request) throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不存在");
+    if (Number(request.applicantId) !== actorId) {
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "只能重新查找本人提交的订单开票申请");
+    }
+    if (request.status !== "match_failed") {
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不需要重新查找");
+    }
+
+    const [taskRows] = await connection.query<Array<RowDataPacket & {
+      id: number;
+      status: "queued" | "running" | "retry_wait" | "succeeded" | "failed";
+    }>>(
+      `SELECT id, status
+       FROM invoice_match_tasks
+       WHERE request_id = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [requestId],
+    );
+    const task = taskRows[0];
+    if (!task) throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单查找任务不存在");
+    if (task.status === "running") {
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "系统正在查找该订单，请稍后重试");
+    }
+
+    await connection.execute(`DELETE FROM invoice_order_candidates WHERE request_id = ?`, [requestId]);
+    await connection.execute(
+      `UPDATE invoice_requests
+       SET status = 'queued', failure_code = NULL, failure_message = NULL
+       WHERE id = ? AND status = 'match_failed'`,
+      [requestId],
+    );
+    await connection.execute(
+      `UPDATE invoice_match_tasks
+       SET status = 'queued',
+           attempt_count = 0,
+           system_error_count = 0,
+           available_at = NOW(),
+           lease_owner = NULL,
+           lease_expires_at = NULL,
+           last_error = NULL,
+           finished_at = NULL
+       WHERE id = ?`,
+      [task.id],
+    );
+    await addStatusEvent(
+      connection,
+      requestId,
+      request.status,
+      "queued",
+      actorId,
+      "人工重新查找订单",
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
 }
 
 export async function cancelInvoiceOrderRequest(requestId: number, actorId: number) {

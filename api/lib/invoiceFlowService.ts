@@ -1187,10 +1187,10 @@ export async function reserveFlowForRequest(
       );
       await connection.execute(
         `UPDATE invoice_match_tasks
-         SET status = 'retry_wait',
+         SET status = 'succeeded',
              attempt_count = 0,
              system_error_count = 0,
-             available_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE),
+             available_at = NOW(),
              lease_owner = NULL,
              lease_expires_at = NULL,
              last_error = ?,
@@ -1336,7 +1336,7 @@ export async function reserveFlowForRequest(
   }
 }
 
-async function updateRequestAndTaskForRetry(
+async function updateRequestAndTaskForManualRecognitionWait(
   connection: Awaited<ReturnType<typeof createMysqlConnection>>,
   request: InvoiceRequestRow,
   taskId: number,
@@ -1354,9 +1354,9 @@ async function updateRequestAndTaskForRetry(
     );
     await connection.execute(
       `UPDATE invoice_match_tasks
-       SET status = 'retry_wait',
+       SET status = 'succeeded',
            system_error_count = 0,
-           available_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE),
+           available_at = NOW(),
            lease_owner = NULL,
            lease_expires_at = NULL,
            last_error = ?,
@@ -1377,7 +1377,7 @@ async function updateRequestAndTaskForRetry(
 export async function processInvoiceMatchTask(
   taskId: number,
   requestId: number,
-  attemptCount: number,
+  _attemptCount: number,
 ) {
   const connection = await createMysqlConnection();
   let connectionClosed = false;
@@ -1541,11 +1541,11 @@ export async function processInvoiceMatchTask(
     const recognitionWaitRows = decisionRows.filter((row) =>
       resolveInvoiceFlowRecognitionSource(row) !== "detail"
     );
-    if (shouldWaitForRecognition(recognitionWaitRows, attemptCount)) {
+    if (shouldWaitForRecognition(recognitionWaitRows)) {
       const message = selectedBankFlowId === null
         ? "符合条件的银行流水尚未全部完成认账"
         : "已选择的银行流水尚未完成认账";
-      await updateRequestAndTaskForRetry(connection, request, taskId, message);
+      await updateRequestAndTaskForManualRecognitionWait(connection, request, taskId, message);
       return;
     }
 
@@ -2005,73 +2005,92 @@ export async function cancelInvoiceRequest(requestId: number, actorId: number) {
   }
 }
 
-export async function retryInvoiceMatch(requestId: number, actorId: number) {
+async function queueInvoiceFlowTask(input: {
+  requestId: number;
+  actorId: number;
+  expectedStatus: "waiting_recognition" | "match_failed";
+  eventReason: string;
+}) {
   const connection = await createMysqlConnection();
   try {
     await connection.beginTransaction();
-    const [requestRows] = await connection.query<InvoiceRequestRow[]>(
+    const [requestRows] = await connection.query<Array<RowDataPacket & {
+      id: number;
+      applicantId: number;
+      status: InvoiceRequestStatus;
+    }>>(
       `SELECT
          id,
-         request_no AS requestNo,
-         idempotency_key AS idempotencyKey,
-         lookup_mode AS lookupMode,
-         lookup_method AS lookupMethod,
-         arrival_date AS arrivalDate,
-         arrival_month AS arrivalMonth,
-         account_name AS accountName,
-         bank_name AS bankName,
-         reference_no AS referenceNo,
-         amount_mode AS amountMode,
-         requested_amount AS requestedAmount,
-         invoice_amount AS invoiceAmount,
-         title,
-         tax_no AS taxNo,
          applicant_id AS applicantId,
-         applicant_name AS applicantName,
-         applicant_phone AS applicantPhone,
-         applicant_email AS applicantEmail,
-         mailing_address AS mailingAddress,
-         remarks,
-         selected_bank_flow_id AS selectedBankFlowId,
-         status,
-         failure_code AS failureCode,
-         failure_message AS failureMessage,
-         submitted_at AS submittedAt,
-         matched_at AS matchedAt,
-         invoiced_at AS invoicedAt
+         status
        FROM invoice_requests
        WHERE id = ?
        FOR UPDATE`,
-      [requestId],
+      [input.requestId],
     );
     const request = requestRows[0];
     if (!request) throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "开票申请不存在");
-    if (request.applicantId !== actorId) {
-      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "只能重试本人提交的开票申请");
+    if (Number(request.applicantId) !== input.actorId) {
+      throw new InvoiceFlowConflictError(
+        "REQUEST_STATE_CHANGED",
+        input.expectedStatus === "waiting_recognition"
+          ? "只能复查本人提交的开票申请"
+          : "只能重试本人提交的开票申请",
+      );
     }
-    if (request.status !== "waiting_recognition" && request.status !== "match_failed") {
-      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "当前申请不需要重新匹配");
+    if (request.status !== input.expectedStatus) {
+      throw new InvoiceFlowConflictError(
+        "REQUEST_STATE_CHANGED",
+        input.expectedStatus === "waiting_recognition"
+          ? "当前申请不需要认账复查"
+          : "当前申请不需要重新匹配",
+      );
+    }
+
+    const [taskRows] = await connection.query<Array<RowDataPacket & {
+      id: number;
+      status: MatchTaskDbRow["status"];
+    }>>(
+      `SELECT id, status
+       FROM invoice_match_tasks
+       WHERE request_id = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [input.requestId],
+    );
+    const task = taskRows[0];
+    if (!task) throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "开票查找任务不存在");
+    if (task.status === "running") {
+      throw new InvoiceFlowConflictError("REQUEST_STATE_CHANGED", "系统正在校验该流水，请稍后重试");
     }
 
     await connection.execute(
       `UPDATE invoice_requests
        SET status = 'queued', failure_code = NULL, failure_message = NULL
        WHERE id = ?`,
-      [requestId],
+      [input.requestId],
     );
     await connection.execute(
       `UPDATE invoice_match_tasks
        SET status = 'queued',
+           attempt_count = 0,
            system_error_count = 0,
            available_at = NOW(),
            lease_owner = NULL,
            lease_expires_at = NULL,
            last_error = NULL,
            finished_at = NULL
-       WHERE request_id = ?`,
-      [requestId],
+       WHERE id = ?`,
+      [task.id],
     );
-    await addStatusEvent(connection, requestId, request.status, "queued", actorId, "人工重新匹配");
+    await addStatusEvent(
+      connection,
+      input.requestId,
+      request.status,
+      "queued",
+      input.actorId,
+      input.eventReason,
+    );
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -2079,4 +2098,22 @@ export async function retryInvoiceMatch(requestId: number, actorId: number) {
   } finally {
     await connection.end();
   }
+}
+
+export async function recheckInvoiceRecognition(requestId: number, actorId: number) {
+  return queueInvoiceFlowTask({
+    requestId,
+    actorId,
+    expectedStatus: "waiting_recognition",
+    eventReason: "人工启动认账复查",
+  });
+}
+
+export async function retryInvoiceMatch(requestId: number, actorId: number) {
+  return queueInvoiceFlowTask({
+    requestId,
+    actorId,
+    expectedStatus: "match_failed",
+    eventReason: "人工重新匹配",
+  });
 }

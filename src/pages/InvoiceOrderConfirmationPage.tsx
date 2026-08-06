@@ -20,15 +20,18 @@ function formatAmount(amount: number) {
 
 function formatIdentifiers(values: unknown[]) {
   return values.map((value) => {
-    if (!value || typeof value !== "object") return String(value || "");
-    const item = value as { type?: unknown; value?: unknown };
+    if (!value || typeof value !== "object") return "";
+    const item = value as { type?: unknown; value?: unknown; fieldName?: unknown };
     const typeLabels: Record<string, string> = {
       order_no: "订单号",
       other_order_no_1: "其他单号1",
       other_order_no_2: "其他单号2",
     };
     const type = String(item.type || "");
-    return `${typeLabels[type] || type}：${String(item.value || "")}`;
+    const identifierValue = String(item.value || "").trim();
+    if (!identifierValue) return "";
+    const fieldName = String(item.fieldName || "").trim();
+    return `${fieldName || typeLabels[type] || type}：${identifierValue}`;
   }).filter(Boolean);
 }
 

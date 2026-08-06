@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildRecognizedInvoiceOrderProjection,
   collectInvoiceOrderIdentifiers,
+  labelInvoiceOrderIdentifiers,
   normalizeInvoiceOrderIdentifier,
   normalizeInvoiceOrderInputs,
 } from "./invoiceOrderIdentifiers.ts";
@@ -40,6 +41,65 @@ test("未配置额外字段时使用现有订单号，不额外生成空索引",
     fieldSnapshot: { version: 2, orderNo: "订单号", otherOrderNo1: "", otherOrderNo2: "" },
   }), [
     { identifierType: "order_no", identifierValue: "BASE-100" },
+  ]);
+});
+
+test("候选单号使用上传字段快照中的实际名称", () => {
+  assert.deepEqual(labelInvoiceOrderIdentifiers([
+    { type: "order_no", value: "F-001" },
+    { type: "other_order_no_1", value: "B-001" },
+    { type: "other_order_no_2", value: "M-001" },
+  ], {
+    version: 2,
+    orderNo: "账务流水号",
+    otherOrderNo1: "业务流水号",
+    otherOrderNo2: "商户订单号",
+  }), [
+    { type: "order_no", value: "F-001", fieldName: "账务流水号" },
+    { type: "other_order_no_1", value: "B-001", fieldName: "业务流水号" },
+    { type: "other_order_no_2", value: "M-001", fieldName: "商户订单号" },
+  ]);
+});
+
+test("候选单号不显示空值并兼容缺少实际名称的历史快照", () => {
+  assert.deepEqual(labelInvoiceOrderIdentifiers([
+    { type: "order_no", value: "ORDER-001" },
+    { type: "other_order_no_1", value: "" },
+    { type: "other_order_no_2", value: "M-001" },
+  ], null), [
+    { type: "order_no", value: "ORDER-001", fieldName: "订单号" },
+    { type: "other_order_no_2", value: "M-001", fieldName: "其他单号2" },
+  ]);
+});
+
+test("候选中已固化的实际名称不随之后的字段配置变化", () => {
+  assert.deepEqual(labelInvoiceOrderIdentifiers([
+    { type: "order_no", value: "F-001", fieldName: "原账务流水号" },
+  ], {
+    version: 2,
+    orderNo: "新账务流水号",
+    otherOrderNo1: "",
+    otherOrderNo2: "",
+  }), [
+    { type: "order_no", value: "F-001", fieldName: "原账务流水号" },
+  ]);
+});
+
+test("升级前四类候选只保留迁移后对应的三个单号", () => {
+  assert.deepEqual(labelInvoiceOrderIdentifiers([
+    { type: "primary_order", value: "P-001" },
+    { type: "financial_flow", value: "F-001" },
+    { type: "business_flow", value: "B-001" },
+    { type: "merchant_order", value: "M-001" },
+  ], {
+    version: 2,
+    orderNo: "订单号",
+    otherOrderNo1: "账务流水号",
+    otherOrderNo2: "业务流水号",
+  }), [
+    { type: "order_no", value: "P-001", fieldName: "订单号" },
+    { type: "other_order_no_1", value: "F-001", fieldName: "账务流水号" },
+    { type: "other_order_no_2", value: "B-001", fieldName: "业务流水号" },
   ]);
 });
 

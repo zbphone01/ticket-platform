@@ -8,6 +8,7 @@ import {
   InvoiceFlowConflictError,
   listInvoiceRequests,
   markInvoiceIssued,
+  recheckInvoiceRecognition,
   rejectInvoiceReview,
   retryInvoiceMatch,
 } from "./lib/invoiceFlowService";
@@ -20,6 +21,7 @@ import {
   InvoiceOrderConflictError,
   markInvoiceOrderIssued,
   rejectInvoiceOrderReview,
+  retryInvoiceOrderMatch,
 } from "./lib/invoiceOrderService";
 import { wakeInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { authedQuery, createRouter } from "./middleware";
@@ -238,10 +240,27 @@ export const invoiceRouter = createRouter({
     .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       try {
-        if (await getInvoiceRequestMethod(input.requestId) === "order") {
-          throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不使用流水重试");
+        const method = await getInvoiceRequestMethod(input.requestId);
+        if (method === "order") {
+          await retryInvoiceOrderMatch(input.requestId, Number(ctx.user.id));
+        } else {
+          await retryInvoiceMatch(input.requestId, Number(ctx.user.id));
         }
-        await retryInvoiceMatch(input.requestId, Number(ctx.user.id));
+        wakeInvoiceMatchWorker();
+        return { success: true };
+      } catch (error) {
+        businessError(error);
+      }
+    }),
+
+  recheckRecognition: authedQuery
+    .input(z.object({ requestId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      try {
+        if (await getInvoiceRequestMethod(input.requestId) === "order") {
+          throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不使用认账复查");
+        }
+        await recheckInvoiceRecognition(input.requestId, Number(ctx.user.id));
         wakeInvoiceMatchWorker();
         return { success: true };
       } catch (error) {
