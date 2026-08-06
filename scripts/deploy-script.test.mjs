@@ -15,6 +15,10 @@ test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /import mysql from "mysql2\/promise"/);
   assert.match(deployScript, /check_database_readiness "\$APP_DIR"/);
   assert.match(deployScript, /check_database_readiness "\$STAGE_DIR"/);
+  assert.match(deployScript, /TARGET_APP_VERSION/);
+  assert.match(deployScript, /recognized_invoice_orders_archive_/);
+  assert.match(deployScript, /目标版本 v\$\{targetAppVersion\} 需要先完成 v0\.1\.13/);
+  assert.match(deployScript, /目标版本 v\$\{targetAppVersion\} 需要先恢复 v0\.1\.12/);
   assert.match(deployScript, /username !== "finance_user"/);
   assert.match(deployScript, /databaseName !== "finance_recon"/);
   assert.doesNotMatch(deployScript, /mysql\s+--protocol=.*\s-p(?:\s|$)/);

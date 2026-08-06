@@ -137,7 +137,7 @@ const confirmOrderInput = z.object({
   selections: z.array(z.object({
     inputOrderNo: z.string().trim().min(1).max(100),
     billDetailId: z.number().int().positive(),
-  })).min(1).max(100),
+  })).min(1).max(15_000),
 });
 
 function businessError(error: unknown): never {

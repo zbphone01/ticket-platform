@@ -62,15 +62,14 @@ export const bankFlows = mysqlTable("bank_flows", {
   ]).notNull(),
 });
 
-// 票据侧已认账订单窄表：一条原始订单一行，不为四类单号建立二级索引。
+// 票据侧已认账订单窄表：一条原始订单一行，不为三类单号建立二级索引。
 export const recognizedInvoiceOrders = mysqlTable("recognized_invoice_orders", {
   partitionDate: date("partition_date", { mode: "string" }).notNull(),
   billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
   orderFileId: bigint("order_file_id", { mode: "number", unsigned: true }).notNull(),
-  primaryOrderNo: varchar("primary_order_no", { length: 100 }),
-  financialFlowNo: varchar("financial_flow_no", { length: 100 }),
-  businessFlowNo: varchar("business_flow_no", { length: 100 }),
-  merchantOrderNo: varchar("merchant_order_no", { length: 100 }),
+  orderNo: varchar("order_no", { length: 100 }),
+  otherOrderNo1: varchar("other_order_no_1", { length: 100 }),
+  otherOrderNo2: varchar("other_order_no_2", { length: 100 }),
   sourceGeneration: bigint("source_generation", { mode: "number", unsigned: true }).notNull(),
 }, (table) => ({
   pk: primaryKey({

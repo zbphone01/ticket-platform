@@ -1,15 +1,13 @@
 export type InvoiceOrderIdentifierType =
-  | "primary_order"
-  | "financial_flow"
-  | "business_flow"
-  | "merchant_order";
+  | "order_no"
+  | "other_order_no_1"
+  | "other_order_no_2";
 
 export type InvoiceOrderFieldSnapshot = {
-  version: 1;
-  primaryOrder: string;
-  financialFlow: string;
-  businessFlow: string;
-  merchantOrder: string;
+  version: 2;
+  orderNo: string;
+  otherOrderNo1: string;
+  otherOrderNo2: string;
 };
 
 export function normalizeInvoiceOrderIdentifier(value: unknown) {
@@ -35,11 +33,10 @@ function parseJsonObject(value: unknown): Record<string, unknown> {
 export function normalizeInvoiceOrderFieldSnapshot(value: unknown): InvoiceOrderFieldSnapshot {
   const snapshot = parseJsonObject(value);
   return {
-    version: 1,
-    primaryOrder: normalizeInvoiceOrderIdentifier(snapshot.primaryOrder),
-    financialFlow: normalizeInvoiceOrderIdentifier(snapshot.financialFlow),
-    businessFlow: normalizeInvoiceOrderIdentifier(snapshot.businessFlow),
-    merchantOrder: normalizeInvoiceOrderIdentifier(snapshot.merchantOrder),
+    version: 2,
+    orderNo: normalizeInvoiceOrderIdentifier(snapshot.orderNo),
+    otherOrderNo1: normalizeInvoiceOrderIdentifier(snapshot.otherOrderNo1),
+    otherOrderNo2: normalizeInvoiceOrderIdentifier(snapshot.otherOrderNo2),
   };
 }
 
@@ -61,13 +58,12 @@ export function collectInvoiceOrderIdentifiers(input: {
     identifiers.push({ identifierType, identifierValue: value });
   };
 
-  const primaryValue = snapshot.primaryOrder
-    ? normalizeInvoiceOrderIdentifier(rawData[snapshot.primaryOrder])
+  const orderNoValue = snapshot.orderNo
+    ? normalizeInvoiceOrderIdentifier(rawData[snapshot.orderNo])
     : "";
-  add("primary_order", "", primaryValue || input.billNo);
-  if (snapshot.financialFlow) add("financial_flow", snapshot.financialFlow);
-  if (snapshot.businessFlow) add("business_flow", snapshot.businessFlow);
-  if (snapshot.merchantOrder) add("merchant_order", snapshot.merchantOrder);
+  add("order_no", "", orderNoValue || input.billNo);
+  if (snapshot.otherOrderNo1) add("other_order_no_1", snapshot.otherOrderNo1);
+  if (snapshot.otherOrderNo2) add("other_order_no_2", snapshot.otherOrderNo2);
   return identifiers;
 }
 
@@ -81,10 +77,9 @@ export function buildRecognizedInvoiceOrderProjection(input: {
       .map((item) => [item.identifierType, item.identifierValue] as const),
   );
   return {
-    primaryOrderNo: values.get("primary_order") || null,
-    financialFlowNo: values.get("financial_flow") || null,
-    businessFlowNo: values.get("business_flow") || null,
-    merchantOrderNo: values.get("merchant_order") || null,
+    orderNo: values.get("order_no") || null,
+    otherOrderNo1: values.get("other_order_no_1") || null,
+    otherOrderNo2: values.get("other_order_no_2") || null,
   };
 }
 

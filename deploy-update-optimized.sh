@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.12-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.13-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -154,9 +154,10 @@ check_runtime_dependencies() {
 
 check_database_readiness() {
   local work_dir="$1"
+  local target_app_version="${2:-}"
   (
     cd "$work_dir"
-    node --input-type=module <<'NODE'
+    TARGET_APP_VERSION="$target_app_version" node --input-type=module <<'NODE'
 import { readFileSync } from "node:fs";
 import { parse as parseEnv } from "dotenv";
 import mysql from "mysql2/promise";
@@ -206,14 +207,78 @@ function redactError(error, secretValues) {
   return message.replace(/mysql:\/\/[^@\s]+@/g, "mysql://***@");
 }
 
-async function verifyOptionalTicketDatabase(mainDatabaseUrl) {
+function isVersionAtLeast(version, minimum) {
+  const current = version.split(".").map(Number);
+  const required = minimum.split(".").map(Number);
+  return required.every((value, index) => (current[index] ?? 0) === value)
+    || current.some((value, index) => {
+      const requiredValue = required[index] ?? 0;
+      if (value === requiredValue) return false;
+      return value > requiredValue
+        && current.slice(0, index).every((item, itemIndex) => item === (required[itemIndex] ?? 0));
+    });
+}
+
+async function inspectProjectionDatabase(mainDatabaseUrl) {
   const ticketDatabaseUrl = fileEnv.TICKET_DATABASE_URL?.trim();
-  if (!ticketDatabaseUrl || ticketDatabaseUrl === mainDatabaseUrl) return;
-  const { databaseName } = parseDatabaseUrl(ticketDatabaseUrl, "TICKET_DATABASE_URL");
-  const connection = await mysql.createConnection(ticketDatabaseUrl);
+  const projectionDatabaseUrl = ticketDatabaseUrl || mainDatabaseUrl;
+  const variableName = ticketDatabaseUrl ? "TICKET_DATABASE_URL" : "DATABASE_URL";
+  const { databaseName } = parseDatabaseUrl(projectionDatabaseUrl, variableName);
+  const connection = await mysql.createConnection(projectionDatabaseUrl);
   try {
-    await connection.query("SELECT 1");
-    console.log(`ℹ️ 票据窄表数据库连接通过：${databaseName}`);
+    const [tableRows] = await connection.query(
+      `SELECT table_name AS tableName
+       FROM information_schema.tables
+       WHERE table_schema = DATABASE()
+         AND (
+           table_name = 'recognized_invoice_orders'
+           OR table_name REGEXP '^recognized_invoice_orders_archive_[0-9]{6}$'
+         )
+       ORDER BY table_name`,
+    );
+    const [columnRows] = await connection.query(
+      `SELECT table_name AS tableName, column_name AS columnName
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND (
+           table_name = 'recognized_invoice_orders'
+           OR table_name REGEXP '^recognized_invoice_orders_archive_[0-9]{6}$'
+         )
+         AND column_name IN (
+           'primary_order_no', 'financial_flow_no', 'business_flow_no', 'merchant_order_no',
+           'order_no', 'other_order_no_1', 'other_order_no_2'
+         )`,
+    );
+    const columnsByTable = new Map(tableRows.map((row) => [String(row.tableName), new Set()]));
+    for (const row of columnRows) {
+      columnsByTable.get(String(row.tableName))?.add(String(row.columnName));
+    }
+    const legacyColumns = [
+      "primary_order_no",
+      "financial_flow_no",
+      "business_flow_no",
+      "merchant_order_no",
+    ];
+    const currentColumns = ["order_no", "other_order_no_1", "other_order_no_2"];
+    let legacyCount = 0;
+    let currentCount = 0;
+    const invalidTables = [];
+    for (const [tableName, columns] of columnsByTable) {
+      const isLegacy = legacyColumns.every((column) => columns.has(column))
+        && currentColumns.every((column) => !columns.has(column));
+      const isCurrent = currentColumns.every((column) => columns.has(column))
+        && legacyColumns.every((column) => !columns.has(column));
+      if (isLegacy) legacyCount += 1;
+      else if (isCurrent) currentCount += 1;
+      else invalidTables.push(tableName);
+    }
+    return {
+      databaseName,
+      tableCount: tableRows.length,
+      legacyCount,
+      currentCount,
+      invalidTables,
+    };
   } finally {
     await connection.end();
   }
@@ -222,6 +287,7 @@ async function verifyOptionalTicketDatabase(mainDatabaseUrl) {
 async function main() {
   const databaseUrl = fileEnv.DATABASE_URL?.trim();
   const { username, databaseName } = parseDatabaseUrl(databaseUrl, "DATABASE_URL");
+  const targetAppVersion = process.env.TARGET_APP_VERSION?.trim() || "";
   const hardFailures = [];
 
   if (username !== "finance_user") {
@@ -279,12 +345,17 @@ async function main() {
     await connection.end();
   }
 
-  await verifyOptionalTicketDatabase(databaseUrl);
+  const projectionStatus = await inspectProjectionDatabase(databaseUrl);
 
   console.log(
     `数据库检查结果：表=${requiredTableCount}/${REQUIRED_TABLES.length}，`
       + `字段=${descriptionColumnCount}/2，运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
+  );
+  console.log(
+    `票据窄表检查结果：数据库=${projectionStatus.databaseName}，`
+      + `表=${projectionStatus.tableCount}，旧字段=${projectionStatus.legacyCount}，`
+      + `v0.1.13 字段=${projectionStatus.currentCount}，异常=${projectionStatus.invalidTables.length}`,
   );
 
   if (requiredTableCount !== REQUIRED_TABLES.length) {
@@ -296,6 +367,24 @@ async function main() {
     hardFailures.push(
       `v0.1.10 字段不完整：description_field_name 应为 2 列，实际为 ${descriptionColumnCount} 列`,
     );
+  }
+  if (projectionStatus.tableCount === 0) {
+    hardFailures.push("票据窄表数据库缺少 recognized_invoice_orders");
+  }
+  if (projectionStatus.invalidTables.length > 0) {
+    hardFailures.push(`窄表字段状态异常：${projectionStatus.invalidTables.join("、")}`);
+  }
+  if (projectionStatus.legacyCount > 0 && projectionStatus.currentCount > 0) {
+    hardFailures.push("窄表处于新旧字段混合状态，请完成或恢复 v0.1.13 迁移");
+  }
+  if (targetAppVersion) {
+    const targetNeedsCurrentSchema = isVersionAtLeast(targetAppVersion, "0.1.13");
+    if (targetNeedsCurrentSchema && projectionStatus.currentCount !== projectionStatus.tableCount) {
+      hardFailures.push(`目标版本 v${targetAppVersion} 需要先完成 v0.1.13 窄表字段迁移`);
+    }
+    if (!targetNeedsCurrentSchema && projectionStatus.legacyCount !== projectionStatus.tableCount) {
+      hardFailures.push(`目标版本 v${targetAppVersion} 需要先恢复 v0.1.12 旧窄表字段`);
+    }
   }
   if (runningTaskCount !== 0) {
     hardFailures.push(`当前有 ${runningTaskCount} 个运行中的匹配任务，请等待任务完成后重新检查`);
@@ -313,7 +402,13 @@ async function main() {
     return;
   }
 
-  console.log("✅ 数据库检查通过，本版本无需迁移，可以继续部署。");
+  if (targetAppVersion) {
+    console.log(`✅ 数据库检查通过，字段结构与目标版本 v${targetAppVersion} 一致，可以继续部署。`);
+  } else if (projectionStatus.legacyCount === projectionStatus.tableCount) {
+    console.log("✅ 数据库前置检查通过，可以继续执行 v0.1.13 迁移；迁移完成前禁止部署代码。");
+  } else {
+    console.log("✅ 数据库检查通过，v0.1.13 迁移已完成，可以继续部署。");
+  }
 }
 
 main().catch((error) => {
@@ -528,7 +623,7 @@ else
   check_runtime_dependencies "$STAGE_DIR"
 fi
 ln -s "$APP_DIR/.env" "$STAGE_DIR/.env"
-check_database_readiness "$STAGE_DIR"
+check_database_readiness "$STAGE_DIR" "$EXPECTED_VERSION"
 ok "运行依赖与数据库检查通过"
 
 info "Step 4/7: 更新源码并切换运行产物..."

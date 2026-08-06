@@ -23,10 +23,9 @@ function formatIdentifiers(values: unknown[]) {
     if (!value || typeof value !== "object") return String(value || "");
     const item = value as { type?: unknown; value?: unknown };
     const typeLabels: Record<string, string> = {
-      primary_order: "主订单号",
-      financial_flow: "财务流水号",
-      business_flow: "业务流水号",
-      merchant_order: "商户订单号",
+      order_no: "订单号",
+      other_order_no_1: "其他单号1",
+      other_order_no_2: "其他单号2",
     };
     const type = String(item.type || "");
     return `${typeLabels[type] || type}：${String(item.value || "")}`;
@@ -38,7 +37,7 @@ export default function InvoiceOrderConfirmationPage() {
   const { invoiceId } = useParams();
   const requestId = Number(invoiceId);
   const utils = trpc.useUtils();
-  const [selectedByInput, setSelectedByInput] = useState<Record<number, number>>({});
+  const [selectedByInput, setSelectedByInput] = useState<Record<number, number[]>>({});
   const detailQuery = trpc.invoice.detail.useQuery(
     { id: requestId },
     { enabled: Number.isInteger(requestId) && requestId > 0 },
@@ -64,17 +63,26 @@ export default function InvoiceOrderConfirmationPage() {
   });
 
   useEffect(() => {
+    setSelectedByInput({});
+  }, [requestId]);
+
+  useEffect(() => {
     if (!confirmation) return;
     setSelectedByInput((current) => {
       const next = { ...current };
       for (const input of confirmation.orderInputs) {
-        if (next[input.id]) continue;
+        if (Object.prototype.hasOwnProperty.call(next, input.id)) continue;
         const candidates = confirmation.candidates.filter((candidate) => (
           candidate.requestInputId === input.id && candidate.isEligible
         ));
-        const initial = candidates.find((candidate) => candidate.isSelected)
-          ?? (candidates.length === 1 ? candidates[0] : undefined);
-        if (initial) next[input.id] = initial.billDetailId;
+        const selectedIds = candidates
+          .filter((candidate) => candidate.isSelected)
+          .map((candidate) => candidate.billDetailId);
+        next[input.id] = selectedIds.length > 0
+          ? selectedIds
+          : candidates.length === 1
+            ? [candidates[0].billDetailId]
+            : [];
       }
       return next;
     });
@@ -83,11 +91,12 @@ export default function InvoiceOrderConfirmationPage() {
   const selectedCandidates = useMemo(() => {
     if (!confirmation) return [];
     return confirmation.orderInputs.flatMap((input) => {
-      const detailId = selectedByInput[input.id];
-      const candidate = confirmation.candidates.find((item) => (
-        item.requestInputId === input.id && item.billDetailId === detailId
+      const detailIds = new Set(selectedByInput[input.id] ?? []);
+      return confirmation.candidates.filter((candidate) => (
+        candidate.requestInputId === input.id
+        && candidate.isEligible
+        && detailIds.has(candidate.billDetailId)
       ));
-      return candidate ? [candidate] : [];
     });
   }, [confirmation, selectedByInput]);
   const totalAmount = Array.from(new Map(
@@ -96,7 +105,9 @@ export default function InvoiceOrderConfirmationPage() {
   const selectionComplete = Boolean(
     confirmation
     && confirmation.orderInputs.length > 0
-    && selectedCandidates.length === confirmation.orderInputs.length,
+    && confirmation.orderInputs.every((input) => selectedCandidates.some((candidate) => (
+      candidate.requestInputId === input.id
+    ))),
   );
 
   if (!Number.isInteger(requestId) || requestId <= 0) {
@@ -148,7 +159,7 @@ export default function InvoiceOrderConfirmationPage() {
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              系统已按填写的订单号匹配候选，请为每个输入确认实际订单明细。
+              系统已按填写的订单号匹配候选，请为每个输入选择一条或多条实际订单明细。
             </p>
           </div>
         </div>
@@ -167,11 +178,13 @@ export default function InvoiceOrderConfirmationPage() {
                   <p className="text-xs font-medium text-sky-700">填写的订单号 {inputIndex + 1}</p>
                   <p className="mt-1 font-mono text-sm font-semibold text-slate-800">{input.inputOrderNo}</p>
                 </div>
-                <span className="text-xs text-slate-500">匹配到 {candidates.length} 条明细</span>
+                <span className="text-xs text-slate-500">
+                  匹配到 {candidates.length} 条明细，可多选
+                </span>
               </div>
               <div className="grid gap-3 p-4 lg:grid-cols-2">
                 {candidates.map((candidate) => {
-                  const selected = selectedByInput[input.id] === candidate.billDetailId;
+                  const selected = (selectedByInput[input.id] ?? []).includes(candidate.billDetailId);
                   const identifiers = formatIdentifiers(candidate.identifiers);
                   return (
                     <label
@@ -185,15 +198,17 @@ export default function InvoiceOrderConfirmationPage() {
                       }`}
                     >
                       <input
-                        type="radio"
-                        name={`order-input-${input.id}`}
+                        type="checkbox"
                         value={candidate.billDetailId}
                         checked={selected}
                         disabled={!candidate.isEligible || mutationPending}
-                        onChange={() => setSelectedByInput((current) => ({
-                          ...current,
-                          [input.id]: candidate.billDetailId,
-                        }))}
+                        onChange={(event) => setSelectedByInput((current) => {
+                          const currentIds = current[input.id] ?? [];
+                          const nextIds = event.target.checked
+                            ? Array.from(new Set([...currentIds, candidate.billDetailId]))
+                            : currentIds.filter((detailId) => detailId !== candidate.billDetailId);
+                          return { ...current, [input.id]: nextIds };
+                        })}
                         className="absolute right-4 top-4 size-4 accent-sky-600"
                       />
                       <div className="pr-8">
@@ -265,9 +280,9 @@ export default function InvoiceOrderConfirmationPage() {
           disabled={!selectionComplete || mutationPending}
           onClick={() => confirmMutation.mutate({
             requestId,
-            selections: confirmation.orderInputs.map((input) => ({
-              inputOrderNo: input.inputOrderNo,
-              billDetailId: selectedByInput[input.id],
+            selections: selectedCandidates.map((candidate) => ({
+              inputOrderNo: candidate.inputOrderNo,
+              billDetailId: candidate.billDetailId,
             })),
           })}
           className="h-10 min-w-28 bg-sky-600 text-white hover:bg-sky-700"

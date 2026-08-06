@@ -10,6 +10,11 @@ import { evaluateAlipayInvoiceOrder } from "./invoiceOrderEligibility";
 import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
 import { lookupInvoiceOrders } from "./invoiceOrderLookup";
 import {
+  InvoiceOrderSelectionValidationError,
+  validateInvoiceOrderSelections,
+  type InvoiceOrderSelection,
+} from "./invoiceOrderSelections";
+import {
   getInvoiceOrderRetentionCutoffDate,
   isInvoiceOrderPartitionRetained,
   isMonthlyArchiveTableRetained,
@@ -154,10 +159,7 @@ export type CreateInvoiceOrderRequestInput = {
   remarks?: string;
 };
 
-export type InvoiceOrderSelection = {
-  inputOrderNo: string;
-  billDetailId: number;
-};
+export type { InvoiceOrderSelection } from "./invoiceOrderSelections";
 
 export class InvoiceOrderConflictError extends Error {
   constructor(
@@ -565,30 +567,15 @@ async function reserveSelections(
   }
   const inputs = await loadInputs(connection, requestId, true);
   const candidates = await loadCandidates(connection, requestId, true);
-  const normalizedSelections = selections.map((selection) => ({
-    inputOrderNo: String(selection.inputOrderNo || "").trim(),
-    billDetailId: Number(selection.billDetailId),
-  }));
-  const selectedByInput = new Map(normalizedSelections.map((selection) => [selection.inputOrderNo, selection]));
-  if (
-    normalizedSelections.length !== inputs.length
-    || selectedByInput.size !== inputs.length
-    || inputs.some((input) => !selectedByInput.has(input.inputOrderNo))
-  ) {
-    throw new InvoiceOrderConflictError("ORDER_SELECTION_INVALID", "每个填写的订单号都必须确认一条订单明细");
-  }
-
-  const selectedCandidates = inputs.map((input) => {
-    const selection = selectedByInput.get(input.inputOrderNo)!;
-    const candidate = candidates.find((item) => (
-      Number(item.requestInputId) === Number(input.id)
-      && Number(item.billDetailId) === selection.billDetailId
-    ));
-    if (!candidate || !candidate.isEligible) {
-      throw new InvoiceOrderConflictError("ORDER_SELECTION_INVALID", `订单号 ${input.inputOrderNo} 的候选明细不可用`);
+  let selectedCandidates: CandidateRow[];
+  try {
+    selectedCandidates = validateInvoiceOrderSelections(selections, inputs, candidates);
+  } catch (error) {
+    if (error instanceof InvoiceOrderSelectionValidationError) {
+      throw new InvoiceOrderConflictError("ORDER_SELECTION_INVALID", error.message);
     }
-    return candidate;
-  });
+    throw error;
+  }
 
   const uniqueCandidates = Array.from(new Map(
     selectedCandidates.map((candidate) => [Number(candidate.billDetailId), candidate]),

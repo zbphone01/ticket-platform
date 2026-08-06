@@ -16,10 +16,9 @@ type ProjectionRow = RowDataPacket & {
   orderFileId: number;
   billDetailId: number;
   partitionDate: string;
-  primaryOrderNo: string | null;
-  financialFlowNo: string | null;
-  businessFlowNo: string | null;
-  merchantOrderNo: string | null;
+  orderNo: string | null;
+  otherOrderNo1: string | null;
+  otherOrderNo2: string | null;
 };
 
 type DetailRow = {
@@ -280,10 +279,9 @@ function quoteProjectionTable(tableName: string) {
 
 function projectionIdentifiers(row: ProjectionRow) {
   return [
-    { type: "primary_order", value: row.primaryOrderNo },
-    { type: "financial_flow", value: row.financialFlowNo },
-    { type: "business_flow", value: row.businessFlowNo },
-    { type: "merchant_order", value: row.merchantOrderNo },
+    { type: "order_no", value: row.orderNo },
+    { type: "other_order_no_1", value: row.otherOrderNo1 },
+    { type: "other_order_no_2", value: row.otherOrderNo2 },
   ]
     .filter((item): item is { type: string; value: string } => Boolean(item.value))
     .map((item) => ({ type: item.type, value: String(item.value) }));
@@ -317,23 +315,21 @@ async function scanProjectionTable(
 ) {
   if (inputs.length === 0 || limit <= 0) return [];
   const placeholders = inputs.map(() => "?").join(", ");
-  const values = [cutoffDate, ...inputs, ...inputs, ...inputs, ...inputs, limit];
+  const values = [cutoffDate, ...inputs, ...inputs, ...inputs, limit];
   const [rows] = await connection.query<ProjectionRow[]>(
     `SELECT
        order_file_id AS orderFileId,
        bill_detail_id AS billDetailId,
        partition_date AS partitionDate,
-       primary_order_no AS primaryOrderNo,
-       financial_flow_no AS financialFlowNo,
-       business_flow_no AS businessFlowNo,
-       merchant_order_no AS merchantOrderNo
+       order_no AS orderNo,
+       other_order_no_1 AS otherOrderNo1,
+       other_order_no_2 AS otherOrderNo2
      FROM ${quoteProjectionTable(tableName)}
      WHERE partition_date >= ?
        AND (
-         primary_order_no IN (${placeholders})
-         OR financial_flow_no IN (${placeholders})
-         OR business_flow_no IN (${placeholders})
-         OR merchant_order_no IN (${placeholders})
+         order_no IN (${placeholders})
+         OR other_order_no_1 IN (${placeholders})
+         OR other_order_no_2 IN (${placeholders})
        )
      LIMIT ?`,
     values,

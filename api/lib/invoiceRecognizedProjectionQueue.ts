@@ -394,10 +394,9 @@ async function writeProjectionRows(task: ClaimedProjectionTask, batch: DetailRow
   const snapshot = normalizeInvoiceOrderFieldSnapshot(task.fieldSnapshot);
   const rowsByTable = new Map<string, Array<{
     detail: DetailRow;
-    primaryOrderNo: string | null;
-    financialFlowNo: string | null;
-    businessFlowNo: string | null;
-    merchantOrderNo: string | null;
+    orderNo: string | null;
+    otherOrderNo1: string | null;
+    otherOrderNo2: string | null;
   }>>();
   for (const detail of batch) {
     const projection = buildRecognizedInvoiceOrderProjection({
@@ -420,28 +419,26 @@ async function writeProjectionRows(task: ClaimedProjectionTask, batch: DetailRow
     await connection.beginTransaction();
     for (const [tableName, rows] of rowsByTable) {
       if (rows.length === 0) continue;
-      const placeholders = rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+      const placeholders = rows.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ");
       const values = rows.flatMap((row) => [
         normalizeDate(row.detail.partitionDate),
         Number(row.detail.id),
         Number(row.detail.orderFileId || task.orderFileId),
-        row.primaryOrderNo,
-        row.financialFlowNo,
-        row.businessFlowNo,
-        row.merchantOrderNo,
+        row.orderNo,
+        row.otherOrderNo1,
+        row.otherOrderNo2,
         task.generation,
       ]);
       await connection.query(
         `INSERT INTO ${quoteTableName(tableName)} (
-           partition_date, bill_detail_id, order_file_id, primary_order_no,
-           financial_flow_no, business_flow_no, merchant_order_no, source_generation
+           partition_date, bill_detail_id, order_file_id, order_no,
+           other_order_no_1, other_order_no_2, source_generation
          ) VALUES ${placeholders}
          ON DUPLICATE KEY UPDATE
            order_file_id = VALUES(order_file_id),
-           primary_order_no = VALUES(primary_order_no),
-           financial_flow_no = VALUES(financial_flow_no),
-           business_flow_no = VALUES(business_flow_no),
-           merchant_order_no = VALUES(merchant_order_no),
+           order_no = VALUES(order_no),
+           other_order_no_1 = VALUES(other_order_no_1),
+           other_order_no_2 = VALUES(other_order_no_2),
            source_generation = VALUES(source_generation)`,
         values,
       );
@@ -632,10 +629,9 @@ async function moveArchivedProjectionDays() {
            SELECT * FROM recognized_invoice_orders WHERE partition_date = ?
            ON DUPLICATE KEY UPDATE
              order_file_id = VALUES(order_file_id),
-             primary_order_no = VALUES(primary_order_no),
-             financial_flow_no = VALUES(financial_flow_no),
-             business_flow_no = VALUES(business_flow_no),
-             merchant_order_no = VALUES(merchant_order_no),
+             order_no = VALUES(order_no),
+             other_order_no_1 = VALUES(other_order_no_1),
+             other_order_no_2 = VALUES(other_order_no_2),
              source_generation = VALUES(source_generation)`,
           [archiveDate],
         );

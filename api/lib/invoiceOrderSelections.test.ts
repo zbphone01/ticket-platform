@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  InvoiceOrderSelectionValidationError,
+  validateInvoiceOrderSelections,
+} from "./invoiceOrderSelections.ts";
+
+const inputs = [
+  { id: 1, inputOrderNo: "ORDER-A" },
+  { id: 2, inputOrderNo: "ORDER-B" },
+];
+const candidates = [
+  { requestInputId: 1, billDetailId: 11, isEligible: 1 },
+  { requestInputId: 1, billDetailId: 12, isEligible: 1 },
+  { requestInputId: 1, billDetailId: 13, isEligible: 0 },
+  { requestInputId: 2, billDetailId: 21, isEligible: 1 },
+];
+
+test("每个输入订单号可以确认多条候选明细", () => {
+  const selected = validateInvoiceOrderSelections([
+    { inputOrderNo: "ORDER-A", billDetailId: 11 },
+    { inputOrderNo: "ORDER-A", billDetailId: 12 },
+    { inputOrderNo: "ORDER-B", billDetailId: 21 },
+  ], inputs, candidates);
+
+  assert.deepEqual(selected.map((candidate) => candidate.billDetailId), [11, 12, 21]);
+});
+
+test("重复的同一候选选择只保留一次", () => {
+  const selected = validateInvoiceOrderSelections([
+    { inputOrderNo: " ORDER-A ", billDetailId: 11 },
+    { inputOrderNo: "ORDER-A", billDetailId: 11 },
+    { inputOrderNo: "ORDER-B", billDetailId: 21 },
+  ], inputs, candidates);
+
+  assert.deepEqual(selected.map((candidate) => candidate.billDetailId), [11, 21]);
+});
+
+test("每个输入订单号仍须至少确认一条明细", () => {
+  assert.throws(
+    () => validateInvoiceOrderSelections([
+      { inputOrderNo: "ORDER-A", billDetailId: 11 },
+    ], inputs, candidates),
+    (error) => error instanceof InvoiceOrderSelectionValidationError
+      && error.message === "每个填写的订单号都必须至少确认一条订单明细",
+  );
+});
+
+test("不可用或不属于对应输入的候选不能确认", () => {
+  assert.throws(
+    () => validateInvoiceOrderSelections([
+      { inputOrderNo: "ORDER-A", billDetailId: 13 },
+      { inputOrderNo: "ORDER-B", billDetailId: 21 },
+    ], inputs, candidates),
+    /订单号 ORDER-A 的候选明细不可用/,
+  );
+  assert.throws(
+    () => validateInvoiceOrderSelections([
+      { inputOrderNo: "ORDER-A", billDetailId: 21 },
+      { inputOrderNo: "ORDER-B", billDetailId: 21 },
+    ], inputs, candidates),
+    /订单号 ORDER-A 的候选明细不可用/,
+  );
+});
