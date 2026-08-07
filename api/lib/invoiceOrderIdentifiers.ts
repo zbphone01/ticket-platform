@@ -94,49 +94,6 @@ export function labelInvoiceOrderIdentifiers(
   return identifiers;
 }
 
-export function collectInvoiceOrderIdentifiers(input: {
-  rawData: unknown;
-  billNo?: string | null;
-  fieldSnapshot: unknown;
-}) {
-  const rawData = parseJsonObject(input.rawData);
-  const snapshot = normalizeInvoiceOrderFieldSnapshot(input.fieldSnapshot);
-  const identifiers: Array<{
-    identifierType: InvoiceOrderIdentifierType;
-    identifierValue: string;
-  }> = [];
-
-  const add = (identifierType: InvoiceOrderIdentifierType, fieldName: string, fallback?: unknown) => {
-    const value = normalizeInvoiceOrderIdentifier(fieldName ? rawData[fieldName] : fallback);
-    if (!value || value.length > 100) return;
-    identifiers.push({ identifierType, identifierValue: value });
-  };
-
-  const orderNoValue = snapshot.orderNo
-    ? normalizeInvoiceOrderIdentifier(rawData[snapshot.orderNo])
-    : "";
-  add("order_no", "", orderNoValue || input.billNo);
-  if (snapshot.otherOrderNo1) add("other_order_no_1", snapshot.otherOrderNo1);
-  if (snapshot.otherOrderNo2) add("other_order_no_2", snapshot.otherOrderNo2);
-  return identifiers;
-}
-
-export function buildRecognizedInvoiceOrderProjection(input: {
-  rawData: unknown;
-  billNo?: string | null;
-  fieldSnapshot: unknown;
-}) {
-  const values = new Map(
-    collectInvoiceOrderIdentifiers(input)
-      .map((item) => [item.identifierType, item.identifierValue] as const),
-  );
-  return {
-    orderNo: values.get("order_no") || null,
-    otherOrderNo1: values.get("other_order_no_1") || null,
-    otherOrderNo2: values.get("other_order_no_2") || null,
-  };
-}
-
 export function normalizeInvoiceOrderInputs(values: unknown[]) {
   return Array.from(new Set(values
     .map(normalizeInvoiceOrderIdentifier)

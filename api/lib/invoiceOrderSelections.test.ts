@@ -36,14 +36,24 @@ test("重复的同一候选选择只保留一次", () => {
   assert.deepEqual(selected.map((candidate) => candidate.billDetailId), [11, 21]);
 });
 
-test("每个输入订单号仍须至少确认一条明细", () => {
+test("每个存在可开票候选的输入订单号仍须至少确认一条明细", () => {
   assert.throws(
     () => validateInvoiceOrderSelections([
       { inputOrderNo: "ORDER-A", billDetailId: 11 },
     ], inputs, candidates),
     (error) => error instanceof InvoiceOrderSelectionValidationError
-      && error.message === "每个填写的订单号都必须至少确认一条订单明细",
+      && error.message === "每个存在可开票明细的订单号都必须至少确认一条明细",
   );
+});
+
+test("只有已开票候选的输入订单号可以跳过", () => {
+  const selected = validateInvoiceOrderSelections([
+    { inputOrderNo: "ORDER-A", billDetailId: 11 },
+  ], inputs, [
+    ...candidates.filter((candidate) => candidate.requestInputId === 1),
+    { requestInputId: 2, billDetailId: 21, isEligible: 0 },
+  ]);
+  assert.deepEqual(selected.map((candidate) => candidate.billDetailId), [11]);
 });
 
 test("不可用或不属于对应输入的候选不能确认", () => {

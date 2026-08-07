@@ -54,6 +54,11 @@ chmod 755 "$DEPLOY_SCRIPT_PATH"
 shopt -s nullglob
 MIGRATION_FILES=(migrate-v*.sql)
 shopt -u nullglob
+VERSION_MIGRATION_RUNNER="scripts/migrate-v${VERSION}.mjs"
+EXTRA_REQUIRED_ENTRIES=("${MIGRATION_FILES[@]}")
+if [ -e "$VERSION_MIGRATION_RUNNER" ]; then
+  EXTRA_REQUIRED_ENTRIES+=("$VERSION_MIGRATION_RUNNER")
+fi
 
 PACKAGE_ENTRIES=(
   .gitignore
@@ -86,7 +91,7 @@ COPYFILE_DISABLE=1 tar -czf "$ARCHIVE_PATH" \
 node scripts/validate-release-archive.mjs \
   "$ARCHIVE_PATH" \
   "$VERSION" \
-  "${MIGRATION_FILES[@]}"
+  "${EXTRA_REQUIRED_ENTRIES[@]}"
 
 if [ ! -s "$DEPLOY_SCRIPT_PATH" ] || [ ! -x "$DEPLOY_SCRIPT_PATH" ]; then
   echo "独立部署脚本为空或不可执行" >&2
@@ -98,6 +103,10 @@ cmp -s deploy-update-optimized.sh "$DEPLOY_SCRIPT_PATH"
 for migration_file in "${MIGRATION_FILES[@]}"; do
   cmp -s "$migration_file" <(tar -xOf "$ARCHIVE_PATH" "$migration_file")
 done
+if [ -e "$VERSION_MIGRATION_RUNNER" ]; then
+  cmp -s "$VERSION_MIGRATION_RUNNER" \
+    <(tar -xOf "$ARCHIVE_PATH" "$VERSION_MIGRATION_RUNNER")
+fi
 
 echo ""
 echo "发版产物生成并验证通过："

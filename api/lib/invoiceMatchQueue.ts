@@ -6,9 +6,7 @@ import { env } from "./env";
 import { processInvoiceMatchTask } from "./invoiceFlowService";
 import {
   getInvoiceLookupConsumerLockName,
-  getInvoiceLookupExecutionMode,
 } from "./invoiceLookupQueuePolicy";
-import { getInvoiceRequestMethod, processInvoiceOrderMatchTask } from "./invoiceOrderService";
 
 const FALLBACK_POLL_INTERVAL_MS = 60_000;
 const MIN_SCHEDULE_DELAY_MS = 25;
@@ -46,12 +44,6 @@ const globalWorkerState = globalThis as typeof globalThis & {
 };
 
 async function processInvoiceLookupTask(taskId: number, requestId: number, attemptCount: number) {
-  const method = await getInvoiceRequestMethod(requestId);
-  if (method && getInvoiceLookupExecutionMode(method) === "segmented") {
-    await processInvoiceOrderMatchTask(taskId, requestId);
-    return;
-  }
-  if (method !== "bank_flow") throw new Error("开票申请不存在或开票方式无效");
   await runWithCrossAppDbHeavyLock(
     "invoice-flow-lookup",
     () => processInvoiceMatchTask(taskId, requestId, attemptCount),
@@ -109,6 +101,7 @@ async function getNextPollDelayMs() {
          FROM invoice_match_tasks task
          INNER JOIN invoice_requests request ON request.id = task.request_id
          WHERE task.status IN ('queued', 'retry_wait')
+           AND request.invoice_method = 'bank_flow'
            AND NOT (
              request.invoice_method = 'bank_flow'
              AND request.status = 'waiting_recognition'
@@ -118,6 +111,7 @@ async function getNextPollDelayMs() {
          FROM invoice_match_tasks task
          INNER JOIN invoice_requests request ON request.id = task.request_id
          WHERE task.status = 'running'
+           AND request.invoice_method = 'bank_flow'
            AND task.lease_expires_at IS NOT NULL
            AND NOT (
              request.invoice_method = 'bank_flow'
@@ -195,6 +189,7 @@ async function claimNextTask(leaseOwner: string) {
              ELSE task.finished_at
            END
        WHERE task.status = 'running'
+         AND request.invoice_method = 'bank_flow'
          AND task.lease_expires_at IS NOT NULL
          AND task.lease_expires_at < NOW()`,
     );
@@ -207,6 +202,7 @@ async function claimNextTask(leaseOwner: string) {
        FROM invoice_match_tasks task
        INNER JOIN invoice_requests request ON request.id = task.request_id
        WHERE task.status IN ('queued', 'retry_wait')
+         AND request.invoice_method = 'bank_flow'
          AND task.available_at <= NOW()
          AND NOT (
            request.invoice_method = 'bank_flow'

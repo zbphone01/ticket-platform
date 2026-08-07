@@ -6,12 +6,12 @@ import {
   displayInvoiceOrderDescriptionFieldName,
   resolveInvoiceOrderDescriptionFieldName,
 } from "./invoiceOrderDescriptionField";
-import { evaluateAlipayInvoiceOrder } from "./invoiceOrderEligibility";
+import { evaluateInvoiceOrder } from "./invoiceOrderEligibility";
 import {
   labelInvoiceOrderIdentifiers,
   normalizeInvoiceOrderInputs,
 } from "./invoiceOrderIdentifiers";
-import { lookupInvoiceOrders } from "./invoiceOrderLookup";
+import { lookupInvoiceOrderClaimHints, lookupInvoiceOrders } from "./invoiceOrderLookup";
 import {
   InvoiceOrderSelectionValidationError,
   validateInvoiceOrderSelections,
@@ -120,7 +120,7 @@ type AllocationRow = RowDataPacket & {
   releaseReason: string | null;
 };
 
-type ClaimRow = RowDataPacket & {
+type ClaimRow = {
   billDetailId: number;
   requestId: number;
   allocationId: number;
@@ -169,7 +169,6 @@ export class InvoiceOrderConflictError extends Error {
     public readonly code:
       | "REQUEST_STATE_CHANGED"
       | "ORDER_NOT_FOUND"
-      | "ORDER_INDEXING"
       | "ORDER_NOT_ELIGIBLE"
       | "ORDER_ALREADY_CLAIMED"
       | "ORDER_SELECTION_INVALID",
@@ -482,10 +481,10 @@ async function loadIdentifierFieldSnapshots(
     fieldSnapshot: unknown;
   }>>(
     `SELECT
-       order_file_id AS orderFileId,
-       field_snapshot AS fieldSnapshot
-     FROM invoice_recognized_projection_jobs
-     WHERE order_file_id IN (${placeholders})`,
+       id AS orderFileId,
+       invoice_order_no_field_snapshot AS fieldSnapshot
+     FROM order_files
+     WHERE id IN (${placeholders})`,
     orderFileIds,
   );
   for (const row of snapshotRows) {
@@ -614,13 +613,13 @@ async function reserveSelections(
   const retentionCutoffDate = getInvoiceOrderRetentionCutoffDate();
   for (const candidate of uniqueCandidates) {
     if (!isInvoiceOrderPartitionRetained(candidate.partitionDate, retentionCutoffDate)) {
-      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过两年开票期限");
+      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过最近 24 个月开票范围");
     }
     const fact = await loadLiveOrderFact(connection, Number(candidate.billDetailId), candidate.sourceTable);
     if (!fact) {
       throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${candidate.billDetailId} 已不存在`);
     }
-    const eligibility = evaluateAlipayInvoiceOrder(fact);
+    const eligibility = evaluateInvoiceOrder(fact);
     if (!eligibility.isEligible) {
       throw new InvoiceOrderConflictError(
         "ORDER_NOT_ELIGIBLE",
@@ -632,7 +631,7 @@ async function reserveSelections(
 
   const detailIds = uniqueCandidates.map((candidate) => Number(candidate.billDetailId));
   const placeholders = detailIds.map(() => "?").join(", ");
-  const [claimRows] = await connection.query<ClaimRow[]>(
+  const [claimRows] = await connection.query<Array<RowDataPacket & ClaimRow>>(
     `SELECT
        bill_detail_id AS billDetailId,
        request_id AS requestId,
@@ -656,7 +655,7 @@ async function reserveSelections(
   for (const candidate of uniqueCandidates) {
     const detailId = Number(candidate.billDetailId);
     const fact = liveFacts.get(detailId)!;
-    const eligibility = evaluateAlipayInvoiceOrder(fact);
+    const eligibility = evaluateInvoiceOrder(fact);
     totalCents += eligibility.amountCents;
     const existing = existingAllocations.find((allocation) => Number(allocation.billDetailId) === detailId);
     let allocationId: number;
@@ -711,11 +710,27 @@ async function reserveSelections(
       allocationId = Number(insertResult.insertId);
     }
     try {
+      const identifierValues = new Map(jsonArray(candidate.identifierSnapshot).flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const item = value as { type?: unknown; value?: unknown };
+        const type = String(item.type || "");
+        const identifierValue = cleanOptional(String(item.value || ""));
+        return identifierValue ? [[type, identifierValue] as const] : [];
+      }));
       await connection.execute(
         `INSERT INTO invoice_order_claims
-           (bill_detail_id, request_id, allocation_id, status)
-         VALUES (?, ?, ?, 'reserved')`,
-        [detailId, requestId, allocationId],
+           (bill_detail_id, request_id, allocation_id, partition_date,
+            order_no, other_order_no_1, other_order_no_2, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved')`,
+        [
+          detailId,
+          requestId,
+          allocationId,
+          fact.partitionDate,
+          identifierValues.get("order_no") || fact.billNo,
+          identifierValues.get("other_order_no_1") || null,
+          identifierValues.get("other_order_no_2") || null,
+        ],
       );
     } catch (error) {
       if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
@@ -815,7 +830,7 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
       createdInputs.push({ id: Number(inputResult.insertId), inputOrderNo: orderNo, rankOrder });
     }
     await connection.execute(
-      `INSERT INTO invoice_match_tasks (request_id, status, available_at)
+      `INSERT INTO invoice_order_lookup_tasks (request_id, status, available_at)
        VALUES (?, 'queued', NOW())`,
       [requestId],
     );
@@ -825,7 +840,7 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
       null,
       "queued",
       input.applicantId,
-      "提交支付宝订单开票申请，进入查找队列",
+      "提交订单开票申请，进入查找队列",
     );
     const created = await selectOrderRequest(connection, requestId);
     if (!created) throw new Error("订单开票申请创建后读取失败");
@@ -867,7 +882,7 @@ async function completeOrderMatchFailure(
     [failureCode, failureMessage.slice(0, 500), request.id],
   );
   await connection.execute(
-    `UPDATE invoice_match_tasks
+    `UPDATE invoice_order_lookup_tasks
      SET status = 'succeeded', system_error_count = 0, lease_owner = NULL,
          lease_expires_at = NULL, last_error = ?, finished_at = NOW()
      WHERE id = ?`,
@@ -883,6 +898,21 @@ async function completeOrderMatchFailure(
   );
 }
 
+async function lookupConnectionStage(
+  taskId: number,
+  stage: "claim_lookup" | "fact_lookup" | "finalize",
+) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.execute(
+      `UPDATE invoice_order_lookup_tasks SET stage = ? WHERE id = ? AND status = 'running'`,
+      [stage, taskId],
+    );
+  } finally {
+    await connection.end();
+  }
+}
+
 export async function processInvoiceOrderMatchTask(taskId: number, requestId: number) {
   const lookupConnection = await createMysqlConnection();
   let request: OrderRequestRow | null;
@@ -891,7 +921,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
     request = await selectOrderRequest(lookupConnection, requestId);
     if (!request) {
       await lookupConnection.execute(
-        `UPDATE invoice_match_tasks
+        `UPDATE invoice_order_lookup_tasks
          SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL,
              last_error = '订单开票申请不存在', finished_at = NOW()
          WHERE id = ?`,
@@ -902,7 +932,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
     if (["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
       .includes(request.status)) {
       await lookupConnection.execute(
-        `UPDATE invoice_match_tasks
+        `UPDATE invoice_order_lookup_tasks
          SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL, finished_at = NOW()
          WHERE id = ?`,
         [taskId],
@@ -915,7 +945,11 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
     await lookupConnection.end();
   }
 
+  await lookupConnectionStage(taskId, "claim_lookup");
+  const claimHints = await lookupInvoiceOrderClaimHints(orderNos);
+  await lookupConnectionStage(taskId, "fact_lookup");
   const lookup = await lookupInvoiceOrders(orderNos);
+  await lookupConnectionStage(taskId, "finalize");
   await runWithCrossAppDbHeavyLock("invoice-order-match-finalize", async () => {
     const connection = await createMysqlConnection();
     try {
@@ -923,7 +957,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       const lockedRequest = await selectOrderRequest(connection, requestId, true);
       if (!lockedRequest) {
         await connection.execute(
-          `UPDATE invoice_match_tasks
+          `UPDATE invoice_order_lookup_tasks
            SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL,
                last_error = '订单开票申请不存在', finished_at = NOW()
            WHERE id = ?`,
@@ -935,7 +969,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       if (["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
         .includes(lockedRequest.status)) {
         await connection.execute(
-          `UPDATE invoice_match_tasks
+          `UPDATE invoice_order_lookup_tasks
            SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL, finished_at = NOW()
            WHERE id = ?`,
           [taskId],
@@ -959,15 +993,12 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         .filter((match) => match.orderCount === 0)
         .map((match) => match.input);
       if (missingInputs.length > 0) {
-        const indexing = lookup.indexing.pendingJobs > 0;
         await completeOrderMatchFailure(
           connection,
           taskId,
           lockedRequest,
-          indexing ? "ORDER_INDEXING" : "ORDER_NOT_FOUND",
-          indexing
-            ? `已认账订单正在同步到票据查询表，暂未找到：${missingInputs.join("、")}`
-            : `未找到两年内的订单号：${missingInputs.join("、")}`,
+          "ORDER_NOT_FOUND",
+          `未找到最近 24 个月内的订单号：${missingInputs.join("、")}`,
         );
         await connection.commit();
         return;
@@ -976,10 +1007,17 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       const allDetailIds = Array.from(new Set(
         lookup.matches.flatMap((match) => match.orders.map((order) => Number(order.id))),
       ));
-      const claimsByDetail = new Map<number, ClaimRow>();
+      const claimsByDetail = new Map<number, ClaimRow>(Array.from(claimHints)
+        .filter(([detailId]) => allDetailIds.includes(detailId))
+        .map(([detailId, hint]) => [detailId, {
+          billDetailId: detailId,
+          requestId: hint.requestId,
+          allocationId: 0,
+          status: hint.status,
+        }]));
       if (allDetailIds.length > 0) {
         const placeholders = allDetailIds.map(() => "?").join(", ");
-        const [claimRows] = await connection.query<ClaimRow[]>(
+        const [claimRows] = await connection.query<Array<RowDataPacket & ClaimRow>>(
           `SELECT
              bill_detail_id AS billDetailId,
              request_id AS requestId,
@@ -990,14 +1028,19 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
            FOR UPDATE`,
           allDetailIds,
         );
+        const currentClaimIds = new Set(claimRows.map((claim) => Number(claim.billDetailId)));
+        for (const detailId of claimsByDetail.keys()) {
+          if (!currentClaimIds.has(detailId)) claimsByDetail.delete(detailId);
+        }
         for (const claim of claimRows) claimsByDetail.set(Number(claim.billDetailId), claim);
       }
 
       const evaluatedMatches = lookup.matches.map((match) => ({
         input: match.input,
         orders: match.orders.map((order) => {
-          const eligibility = evaluateAlipayInvoiceOrder({
+          const eligibility = evaluateInvoiceOrder({
             partitionDate: String(order.partitionDate).slice(0, 10),
+            ruleId: order.ruleId as string | number | null,
             ruleName: String(order.ruleName || ""),
             detailPackageType: String(order.detailPackageType || ""),
             totalAmount: order.totalAmount as string | number | null,
@@ -1015,7 +1058,9 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
               eligibility: {
                 isEligible: false,
                 amountCents: 0,
-                exclusionCode: "ORDER_ALREADY_CLAIMED",
+                exclusionCode: claim.status === "invoiced"
+                  ? "ORDER_ALREADY_INVOICED"
+                  : "ORDER_ALREADY_RESERVED",
                 exclusionMessage: claim.status === "invoiced"
                   ? "该订单明细已经开票"
                   : "该订单明细已进入其他待审开票申请",
@@ -1024,21 +1069,6 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             : { order, eligibility };
         }),
       }));
-      const unavailableInputs = evaluatedMatches
-        .filter((match) => !match.orders.some((item) => item.eligibility.isEligible))
-        .map((match) => match.input);
-      if (unavailableInputs.length > 0) {
-        await completeOrderMatchFailure(
-          connection,
-          taskId,
-          lockedRequest,
-          "ORDER_NOT_ELIGIBLE",
-          `以下订单号没有可开票的支付宝 T+1 明细：${unavailableInputs.join("、")}`,
-        );
-        await connection.commit();
-        return;
-      }
-
       const inputs = await loadInputs(connection, requestId, true);
       const inputIds = new Map(inputs.map((item) => [item.inputOrderNo, Number(item.id)]));
       await connection.execute(`DELETE FROM invoice_order_candidates WHERE request_id = ?`, [requestId]);
@@ -1099,7 +1129,11 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
           ? { inputOrderNo: match.input, billDetailId: Number(eligible[0].order.id) }
           : null;
       });
-      if (automaticSelections.every((selection): selection is InvoiceOrderSelection => Boolean(selection))) {
+      const canAutomaticallyConfirm = evaluatedMatches.every((match) => (
+        match.orders.length === 1 && match.orders[0].eligibility.isEligible
+      ));
+      if (canAutomaticallyConfirm
+        && automaticSelections.every((selection): selection is InvoiceOrderSelection => Boolean(selection))) {
         const totalCents = await reserveSelections(
           connection,
           requestId,
@@ -1125,7 +1159,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         );
       }
       await connection.execute(
-        `UPDATE invoice_match_tasks
+        `UPDATE invoice_order_lookup_tasks
          SET status = 'succeeded', system_error_count = 0, lease_owner = NULL,
              lease_expires_at = NULL, last_error = NULL, finished_at = NOW()
          WHERE id = ?`,
@@ -1290,7 +1324,7 @@ export async function retryInvoiceOrderMatch(requestId: number, actorId: number)
       status: "queued" | "running" | "retry_wait" | "succeeded" | "failed";
     }>>(
       `SELECT id, status
-       FROM invoice_match_tasks
+       FROM invoice_order_lookup_tasks
        WHERE request_id = ?
        LIMIT 1
        FOR UPDATE`,
@@ -1310,8 +1344,9 @@ export async function retryInvoiceOrderMatch(requestId: number, actorId: number)
       [requestId],
     );
     await connection.execute(
-      `UPDATE invoice_match_tasks
+      `UPDATE invoice_order_lookup_tasks
        SET status = 'queued',
+           stage = 'claim_lookup',
            attempt_count = 0,
            system_error_count = 0,
            available_at = NOW(),
@@ -1457,7 +1492,7 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
     }
     const detailIds = reserved.map((allocation) => Number(allocation.billDetailId));
     const placeholders = detailIds.map(() => "?").join(", ");
-    const [claims] = await connection.query<ClaimRow[]>(
+    const [claims] = await connection.query<Array<RowDataPacket & ClaimRow>>(
       `SELECT
          bill_detail_id AS billDetailId,
          request_id AS requestId,
@@ -1478,7 +1513,7 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
     const retentionCutoffDate = getInvoiceOrderRetentionCutoffDate();
     for (const allocation of reserved) {
       if (!isInvoiceOrderPartitionRetained(allocation.partitionDate, retentionCutoffDate)) {
-        throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过两年开票期限");
+        throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过最近 24 个月开票范围");
       }
       const fact = await loadLiveOrderFact(
         connection,
@@ -1488,7 +1523,7 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
       if (!fact) {
         throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${allocation.billDetailId} 已不存在`);
       }
-      const eligibility = evaluateAlipayInvoiceOrder(fact);
+      const eligibility = evaluateInvoiceOrder(fact);
       if (!eligibility.isEligible) {
         throw new InvoiceOrderConflictError(
           "ORDER_NOT_ELIGIBLE",
@@ -1532,7 +1567,7 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
       request.status,
       "invoice_success",
       actorId,
-      `确认支付宝订单开票 ¥${formatCents(totalCents)}`,
+      `确认订单开票 ¥${formatCents(totalCents)}`,
     );
     await connection.commit();
   } catch (error) {

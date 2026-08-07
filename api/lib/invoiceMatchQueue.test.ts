@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getInvoiceLookupConsumerLockName,
+  getInvoiceOrderLookupConsumerLockName,
   getInvoiceLookupExecutionMode,
 } from "./invoiceLookupQueuePolicy.ts";
 
@@ -17,6 +18,10 @@ test("开票查找消费者锁沿用数据库隔离范围且满足 MySQL 名称�
   assert.notEqual(first, second);
   assert.match(first, /^finance-db:[0-9a-f]{16}:invoice-lookup:v1$/);
   assert.ok(first.length <= 64);
+  assert.match(
+    getInvoiceOrderLookupConsumerLockName("finance-db:0123456789abcdef:heavy:v1"),
+    /^finance-db:[0-9a-f]{16}:invoice-order-lookup:v1$/,
+  );
 });
 
 test("开票查找消费者锁拒绝脱离共享重任务锁范围的名称", () => {

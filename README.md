@@ -1,17 +1,17 @@
 # 票据管理系统
 
-独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程、已认账订单窄表查询，以及支付宝 T+1 订单开票的申请、候选确认、唯一占用、审核和确认开票流程；数据面板仍使用演示数据，退款红冲尚未接入真实业务。
+独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及支付宝和指定财付通 T+1 订单开票的申请、候选确认、唯一占用、审核和确认开票流程；数据面板仍使用演示数据，退款红冲尚未接入真实业务。
 
 ## 文档入口
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.14-local.md)：`v0.1.14-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.14-local.md)：`v0.1.14-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.16-local.md)：`v0.1.16-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.16-local.md)：`v0.1.16-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
-票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。从已部署 v10.66 / v0.1.6 升级时，先在共享库执行认账平台 `migrate-v10.67-recognized-invoice-projection-jobs.sql`，再执行本项目 `migrate-v0.1.7-order-invoice.sql`、`migrate-v0.1.8-recognized-invoice-orders.sql`、`migrate-v0.1.10-order-description-field.sql` 和 `migrate-v0.1.13-generic-order-no-fields.sql`。窄表默认保存在共享库；如配置 `TICKET_DATABASE_URL`，v0.1.8 和 v0.1.13 两份窄表迁移都在该票据库执行，订单事实、投影任务和订单开票业务表仍从 `DATABASE_URL` 读取。`migrate-v0.1.10-drop-legacy-order-index.sql` 是不可逆的第二阶段清理，只能在认账平台 v10.68 或更高版本、票据平台 v0.1.10 或更高版本均已部署并备份旧表后执行。
+票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。订单开票先查本项目的 `invoice_order_claims` 防重窄表，再通过订单专用队列查询最近 24 个月内的 `bill_details` 热表和月归档表；截止日按上海当月月初减 24 个月计算。原 `recognized_invoice_orders` 投影结构和 `TICKET_DATABASE_URL` 配置已取消。启用本链路前，先在认账平台执行 `migrate-v10.71-order-invoice-fields.sql`，再在共享库执行本项目 `migrate-v0.1.16-order-fact-lookup.sql`；若旧 `TICKET_DATABASE_URL` 指向另一数据库，再在旧票据库执行 `migrate-v0.1.16-drop-recognized-invoice-projection.sql` 清理遗留投影表。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -30,13 +30,14 @@ npm install
 # 认账平台 migrate-v10.65-invoice-order-no-fields.sql
 # 认账平台 migrate-v10.66-invoice-order-index-jobs.sql
 # migrate-v0.1.6-order-identifier-index.sql
-# 认账平台 migrate-v10.67-recognized-invoice-projection-jobs.sql
 # migrate-v0.1.7-order-invoice.sql
-# migrate-v0.1.8-recognized-invoice-orders.sql（配置 TICKET_DATABASE_URL 时在票据库执行）
 # migrate-v0.1.10-order-description-field.sql
-# migrate-v0.1.13-generic-order-no-fields.sql（配置 TICKET_DATABASE_URL 时在票据库执行）
 # 仅在认账 v10.68+、票据 v0.1.10+ 均已部署且旧表已备份后：
 # migrate-v0.1.10-drop-legacy-order-index.sql
+# 认账平台 migrate-v10.71-order-invoice-fields.sql（先执行）
+# migrate-v0.1.16-order-fact-lookup.sql
+# 仅旧 TICKET_DATABASE_URL 指向另一数据库时，在旧票据库执行：
+# migrate-v0.1.16-drop-recognized-invoice-projection.sql
 npm run dev
 ```
 

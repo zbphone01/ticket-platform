@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateAlipayInvoiceOrder } from "./invoiceOrderEligibility.ts";
+import { evaluateInvoiceOrder } from "./invoiceOrderEligibility.ts";
 
 const validOrder = {
   partitionDate: "2026-08-05",
+  ruleId: 27,
   ruleName: "支付宝",
   detailPackageType: "T+1",
   totalAmount: "100.00",
@@ -13,8 +14,8 @@ const validOrder = {
   lifecycleStatus: "normal",
 };
 const evaluationNow = new Date("2026-08-06T04:00:00.000Z");
-const evaluate = (fact: Parameters<typeof evaluateAlipayInvoiceOrder>[0]) => (
-  evaluateAlipayInvoiceOrder(fact, { now: evaluationNow })
+const evaluate = (fact: Parameters<typeof evaluateInvoiceOrder>[0]) => (
+  evaluateInvoiceOrder(fact, { now: evaluationNow })
 );
 
 test("已认账的支付宝 T+1 正数订单可开票", () => {
@@ -44,19 +45,33 @@ test("明细分账订单必须所有子明细完成认账", () => {
   assert.equal(evaluate({ ...splitOrder, splitRecognizedChildCount: 2 }).exclusionCode, "ORDER_NOT_RECOGNIZED");
 });
 
-test("非支付宝或非 T+1 订单留给后续适配器", () => {
-  assert.equal(evaluate({ ...validOrder, ruleName: "微信" }).exclusionCode, "ORDER_RULE_UNSUPPORTED");
+test("指定财付通规则的 T+1 明细可开票", () => {
+  for (const ruleId of [18, 20, 21, 22, 23, 25, 26, 35]) {
+    assert.equal(evaluate({
+      ...validOrder,
+      ruleId,
+      ruleName: `财付通规则${ruleId}`,
+    }).isEligible, true);
+  }
+});
+
+test("其他财付通规则或非 T+1 订单留给后续适配器", () => {
+  assert.equal(evaluate({
+    ...validOrder,
+    ruleId: 24,
+    ruleName: "财付通其他规则",
+  }).exclusionCode, "ORDER_RULE_UNSUPPORTED");
   assert.equal(evaluate({ ...validOrder, detailPackageType: "打包明细" }).exclusionCode, "ORDER_PACKAGE_TYPE_UNSUPPORTED");
 });
 
-test("订单开票只允许归属日期在两年内", () => {
+test("订单开票只允许归属日期在当月月初回溯 24 个月内", () => {
   const now = new Date("2026-08-06T04:00:00.000Z");
-  assert.equal(evaluateAlipayInvoiceOrder({
+  assert.equal(evaluateInvoiceOrder({
     ...validOrder,
     partitionDate: "2024-08-06",
   }, { now }).isEligible, true);
-  assert.equal(evaluateAlipayInvoiceOrder({
+  assert.equal(evaluateInvoiceOrder({
     ...validOrder,
-    partitionDate: "2024-08-05",
+    partitionDate: "2024-07-31",
   }, { now }).exclusionCode, "ORDER_RETENTION_EXPIRED");
 });

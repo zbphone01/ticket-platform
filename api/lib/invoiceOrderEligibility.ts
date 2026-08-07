@@ -6,6 +6,7 @@ import {
 
 export type InvoiceOrderFact = {
   partitionDate: string | null;
+  ruleId: string | number | null;
   ruleName: string | null;
   detailPackageType: string | null;
   totalAmount: string | number | null;
@@ -28,7 +29,14 @@ function excluded(code: string, message: string): InvoiceOrderEligibility {
   return { isEligible: false, amountCents: 0, exclusionCode: code, exclusionMessage: message };
 }
 
-export function evaluateAlipayInvoiceOrder(
+const TENCENTPAY_INVOICE_RULE_IDS = new Set([18, 20, 21, 22, 23, 25, 26, 35]);
+
+function isSupportedInvoiceOrderRule(fact: InvoiceOrderFact) {
+  if (String(fact.ruleName || "").trim() === "支付宝") return true;
+  return TENCENTPAY_INVOICE_RULE_IDS.has(Number(fact.ruleId || 0));
+}
+
+export function evaluateInvoiceOrder(
   fact: InvoiceOrderFact,
   options: { now?: Date } = {},
 ): InvoiceOrderEligibility {
@@ -36,10 +44,10 @@ export function evaluateAlipayInvoiceOrder(
     fact.partitionDate,
     getInvoiceOrderRetentionCutoffDate(options.now),
   )) {
-    return excluded("ORDER_RETENTION_EXPIRED", "订单归属日期已超过两年开票期限");
+    return excluded("ORDER_RETENTION_EXPIRED", "订单归属日期已超过最近 24 个月开票范围");
   }
-  if (String(fact.ruleName || "").trim() !== "支付宝") {
-    return excluded("ORDER_RULE_UNSUPPORTED", "当前只支持支付宝订单开票");
+  if (!isSupportedInvoiceOrderRule(fact)) {
+    return excluded("ORDER_RULE_UNSUPPORTED", "当前只支持支付宝或指定财付通规则的订单开票");
   }
   if (String(fact.detailPackageType || "").trim() !== "T+1") {
     return excluded("ORDER_PACKAGE_TYPE_UNSUPPORTED", "当前只支持 T+1 订单开票");

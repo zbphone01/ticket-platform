@@ -107,10 +107,15 @@ export default function InvoiceOrderConfirmationPage() {
   ).values()).reduce((sum, amount) => sum + amount, 0);
   const selectionComplete = Boolean(
     confirmation
-    && confirmation.orderInputs.length > 0
-    && confirmation.orderInputs.every((input) => selectedCandidates.some((candidate) => (
-      candidate.requestInputId === input.id
-    ))),
+    && selectedCandidates.length > 0
+    && confirmation.orderInputs.every((input) => {
+      const eligibleCandidates = confirmation.candidates.filter((candidate) => (
+        candidate.requestInputId === input.id && candidate.isEligible
+      ));
+      return eligibleCandidates.length === 0 || selectedCandidates.some((candidate) => (
+        candidate.requestInputId === input.id
+      ));
+    }),
   );
 
   if (!Number.isInteger(requestId) || requestId <= 0) {
@@ -223,6 +228,10 @@ export default function InvoiceOrderConfirmationPage() {
                           {candidate.isEligible ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
                               <CheckCircle2 className="size-3" />可开票
+                            </span>
+                          ) : candidate.exclusionCode === "ORDER_ALREADY_INVOICED" ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700">
+                              <XCircle className="size-3" />已开票
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-xs text-rose-700">

@@ -24,6 +24,7 @@ import {
   retryInvoiceOrderMatch,
 } from "./lib/invoiceOrderService";
 import { wakeInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
+import { wakeInvoiceOrderLookupWorker } from "./lib/invoiceOrderLookupQueue";
 import { authedQuery, createRouter } from "./middleware";
 
 function isCalendarDate(value: string) {
@@ -175,7 +176,7 @@ export const invoiceRouter = createRouter({
           applicantId: Number(ctx.user.id),
           applicantName: ctx.user.name || ctx.user.username,
         });
-        wakeInvoiceMatchWorker();
+        wakeInvoiceOrderLookupWorker();
         return created;
       } catch (error) {
         businessError(error);
@@ -243,10 +244,11 @@ export const invoiceRouter = createRouter({
         const method = await getInvoiceRequestMethod(input.requestId);
         if (method === "order") {
           await retryInvoiceOrderMatch(input.requestId, Number(ctx.user.id));
+          wakeInvoiceOrderLookupWorker();
         } else {
           await retryInvoiceMatch(input.requestId, Number(ctx.user.id));
+          wakeInvoiceMatchWorker();
         }
-        wakeInvoiceMatchWorker();
         return { success: true };
       } catch (error) {
         businessError(error);

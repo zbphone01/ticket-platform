@@ -9,7 +9,6 @@ import {
   json,
   mysqlEnum,
   mysqlTable,
-  primaryKey,
   serial,
   timestamp,
   uniqueIndex,
@@ -61,23 +60,6 @@ export const bankFlows = mysqlTable("bank_flows", {
     "large_variance",
   ]).notNull(),
 });
-
-// 票据侧已认账订单窄表：一条原始订单一行，不为三类单号建立二级索引。
-export const recognizedInvoiceOrders = mysqlTable("recognized_invoice_orders", {
-  partitionDate: date("partition_date", { mode: "string" }).notNull(),
-  billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
-  orderFileId: bigint("order_file_id", { mode: "number", unsigned: true }).notNull(),
-  orderNo: varchar("order_no", { length: 100 }),
-  otherOrderNo1: varchar("other_order_no_1", { length: 100 }),
-  otherOrderNo2: varchar("other_order_no_2", { length: 100 }),
-  sourceGeneration: bigint("source_generation", { mode: "number", unsigned: true }).notNull(),
-}, (table) => ({
-  pk: primaryKey({
-    columns: [table.partitionDate, table.billDetailId],
-    name: "rio_pk",
-  }),
-  orderFileIdx: index("rio_order_file_idx").on(table.orderFileId),
-}));
 
 export const invoiceOrderRequestInputs = mysqlTable("invoice_order_request_inputs", {
   id: serial("id").primaryKey(),
@@ -168,6 +150,10 @@ export const invoiceOrderClaims = mysqlTable("invoice_order_claims", {
   billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).primaryKey(),
   requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
   allocationId: bigint("allocation_id", { mode: "number", unsigned: true }).notNull(),
+  partitionDate: date("partition_date", { mode: "string" }).notNull(),
+  orderNo: varchar("order_no", { length: 100 }),
+  otherOrderNo1: varchar("other_order_no_1", { length: 100 }),
+  otherOrderNo2: varchar("other_order_no_2", { length: 100 }),
   status: mysqlEnum("status", ["reserved", "invoiced"]).default("reserved").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
@@ -250,6 +236,28 @@ export const invoiceMatchTasks = mysqlTable("invoice_match_tasks", {
   requestUniqueIdx: uniqueIndex("imt_request_uq").on(table.requestId),
   statusAvailableIdx: index("imt_status_available_idx").on(table.status, table.availableAt, table.id),
   leaseIdx: index("imt_lease_idx").on(table.status, table.leaseExpiresAt),
+}));
+
+// 订单事实扫描使用独立持久化队列，避免与流水查找任务互相阻塞。
+export const invoiceOrderLookupTasks = mysqlTable("invoice_order_lookup_tasks", {
+  id: serial("id").primaryKey(),
+  requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
+  status: mysqlEnum("status", ["queued", "running", "retry_wait", "succeeded", "failed"]).default("queued").notNull(),
+  stage: mysqlEnum("stage", ["claim_lookup", "fact_lookup", "finalize"]).default("claim_lookup").notNull(),
+  attemptCount: int("attempt_count").default(0).notNull(),
+  systemErrorCount: int("system_error_count").default(0).notNull(),
+  availableAt: datetime("available_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  leaseOwner: varchar("lease_owner", { length: 100 }),
+  leaseExpiresAt: datetime("lease_expires_at"),
+  lastError: varchar("last_error", { length: 1000 }),
+  startedAt: datetime("started_at"),
+  finishedAt: datetime("finished_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  requestUniqueIdx: uniqueIndex("iolt_request_uq").on(table.requestId),
+  statusAvailableIdx: index("iolt_status_available_idx").on(table.status, table.availableAt, table.id),
+  leaseIdx: index("iolt_lease_idx").on(table.status, table.leaseExpiresAt),
 }));
 
 export const invoiceFlowCandidates = mysqlTable("invoice_flow_candidates", {

@@ -38,11 +38,17 @@ export function validateInvoiceOrderSelections<T extends InvoiceOrderCandidate>(
     candidateByInputId.set(inputId, candidatesByDetailId);
   }
 
-  if (
-    normalizedSelections.some((selection) => !inputByOrderNo.has(selection.inputOrderNo))
-    || inputs.some((input) => !selectedInputOrderNos.has(input.inputOrderNo))
-  ) {
-    throw new InvoiceOrderSelectionValidationError("每个填写的订单号都必须至少确认一条订单明细");
+  const selectableInputs = inputs.filter((input) => Array.from(
+    candidateByInputId.get(Number(input.id))?.values() ?? [],
+  ).some((candidate) => Boolean(candidate.isEligible)));
+  if (normalizedSelections.some((selection) => !inputByOrderNo.has(selection.inputOrderNo))) {
+    throw new InvoiceOrderSelectionValidationError("选择中包含不属于本申请的订单号");
+  }
+  if (selectableInputs.some((input) => !selectedInputOrderNos.has(input.inputOrderNo))) {
+    throw new InvoiceOrderSelectionValidationError("每个存在可开票明细的订单号都必须至少确认一条明细");
+  }
+  if (normalizedSelections.length === 0) {
+    throw new InvoiceOrderSelectionValidationError("本次没有可提交审核的订单明细");
   }
 
   return normalizedSelections.map((selection) => {

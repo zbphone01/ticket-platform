@@ -7,14 +7,14 @@ import { Hono } from "hono";
 import { createContext } from "./context";
 import { env } from "./lib/env";
 import { startInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
-import { startInvoiceRecognizedProjectionWorker } from "./lib/invoiceRecognizedProjectionQueue";
+import { startInvoiceOrderLookupWorker } from "./lib/invoiceOrderLookupQueue";
 import { appRouter } from "./router";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
 if (env.databaseUrl) {
   startInvoiceMatchWorker();
-  startInvoiceRecognizedProjectionWorker();
+  startInvoiceOrderLookupWorker();
 }
 
 app.use("/api/trpc/*", async (context) => {

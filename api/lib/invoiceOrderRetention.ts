@@ -1,4 +1,4 @@
-const INVOICE_ORDER_RETENTION_YEARS = 2;
+const INVOICE_ORDER_RETENTION_MONTHS = 24;
 const BUSINESS_TIME_ZONE = "Asia/Shanghai";
 
 function businessDateParts(now: Date) {
@@ -16,19 +16,16 @@ function businessDateParts(now: Date) {
   };
 }
 
-function daysInUtcMonth(year: number, month: number) {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
-}
-
 function pad2(value: number) {
   return String(value).padStart(2, "0");
 }
 
 export function getInvoiceOrderRetentionCutoffDate(now = new Date()) {
   const current = businessDateParts(now);
-  const cutoffYear = current.year - INVOICE_ORDER_RETENTION_YEARS;
-  const cutoffDay = Math.min(current.day, daysInUtcMonth(cutoffYear, current.month));
-  return `${cutoffYear}-${pad2(current.month)}-${pad2(cutoffDay)}`;
+  const monthIndex = current.year * 12 + (current.month - 1) - INVOICE_ORDER_RETENTION_MONTHS;
+  const cutoffYear = Math.floor(monthIndex / 12);
+  const cutoffMonth = monthIndex % 12 + 1;
+  return `${cutoffYear}-${pad2(cutoffMonth)}-01`;
 }
 
 export function isInvoiceOrderPartitionRetained(
@@ -40,7 +37,7 @@ export function isInvoiceOrderPartitionRetained(
 }
 
 export function getMonthlyArchiveTableMonth(tableName: string) {
-  const match = /^(?:recognized_invoice_orders|bill_details)_archive_(\d{6})$/.exec(tableName);
+  const match = /^(?:invoice_order_claims|bill_details)_archive_(\d{6})$/.exec(tableName);
   return match?.[1] ?? null;
 }
 
