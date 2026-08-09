@@ -244,8 +244,8 @@ export default function InvoiceOrderConfirmationPage() {
                           <div><dt className="inline text-slate-400">账单日期：</dt><dd className="inline">{candidate.billDate}</dd></div>
                           <div><dt className="inline text-slate-400">明细 ID：</dt><dd className="inline font-mono">{candidate.billDetailId}</dd></div>
                           <div className="sm:col-span-2">
-                            <dt className="inline text-slate-400">{candidate.descriptionFieldName}：</dt>
-                            <dd className="inline">{candidate.description || "-"}</dd>
+                            <dt className="inline text-slate-400">平台项目名称：</dt>
+                            <dd className="inline">{candidate.platformProjectNames.join("、") || "-"}</dd>
                           </div>
                         </dl>
                         {identifiers.length > 0 ? (

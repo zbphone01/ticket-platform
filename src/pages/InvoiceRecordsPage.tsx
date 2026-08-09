@@ -29,15 +29,17 @@ type DisplayRecord = {
   requestTime: string;
   source: string;
   method: "流水开票" | "订单开票";
-  bank: string;
-  referenceNo: string;
+  flowInfo: {
+    bankName: string;
+    referenceNo: string;
+    accountName: string;
+  } | null;
   orderNo: string;
   amount: number;
   title: string;
   taxNo: string;
   status: InvoiceStatus;
   amountMode: "specified" | "full_available" | "unspecified";
-  accountName: string;
   applicantId: number;
   invoiceMethod: "bank_flow" | "order";
 };
@@ -166,7 +168,7 @@ function StatusBadge({
   }
 
   if (record.status === "match_failed") {
-    const RetryIcon = retryPending ? LoaderCircle : RefreshCw;
+    const RetryIcon = retryPending ? LoaderCircle : AlertCircle;
     const failedContent = (
       <>
         <RetryIcon
@@ -180,11 +182,11 @@ function StatusBadge({
       return (
         <button
           type="button"
-          aria-label={retryPending ? "正在重新进入查找队列" : "匹配失败，点击重新进入查找队列"}
+          aria-label={retryPending ? "正在重新进入查找队列" : "匹配失败，点击进行重试"}
           disabled={retryPending}
           onClick={onRetryMatch}
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
-          title={retryPending ? "正在重新进入查找队列" : "点击重新进入查找队列"}
+          title={retryPending ? "正在重新进入查找队列" : "点击进行重试"}
         >
           {failedContent}
         </button>
@@ -263,9 +265,12 @@ export default function InvoiceRecordsPage() {
     requestTime: record.submittedAt,
     source: "人工开票",
     method: record.invoiceMethod === "order" ? "订单开票" : "流水开票",
-    bank: record.invoiceMethod === "order" ? "-" : record.bankName || "-",
-    referenceNo: record.invoiceMethod === "order" ? "-" : record.referenceNo || "-",
-    orderNo: record.invoiceMethod === "order" ? record.orderNos.join("\n") : "-",
+    flowInfo: record.invoiceMethod === "order" ? null : {
+      bankName: record.bankName || "-",
+      referenceNo: record.referenceNo || "-",
+      accountName: record.selectedCounterpartyName || record.accountName || "-",
+    },
+    orderNo: record.invoiceMethod === "order" ? record.orderNos.join("\n") || "-" : "-",
     amount: record.status === "invoice_success" && record.invoiceAmount > 0
       ? record.invoiceAmount
       : record.requestedAmount,
@@ -273,9 +278,6 @@ export default function InvoiceRecordsPage() {
     title: record.title || "-",
     taxNo: record.taxNo || "-",
     status: record.status,
-    accountName: record.invoiceMethod === "order"
-      ? "-"
-      : record.accountName || record.selectedCounterpartyName || "-",
     applicantId: record.applicantId,
     invoiceMethod: record.invoiceMethod,
   }));
@@ -299,16 +301,15 @@ export default function InvoiceRecordsPage() {
 
       <div className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1520px] border-collapse text-left">
+          <table className="w-full min-w-[1380px] border-collapse text-left">
             <thead>
               <tr className="border-b border-sky-100 bg-sky-50/70 text-xs font-semibold text-slate-500">
                 <th className="px-5 py-4">ID</th>
                 <th className="px-5 py-4">请求时间</th>
                 <th className="px-5 py-4">开票来源</th>
                 <th className="px-5 py-4">开票方式</th>
-                <th className="px-5 py-4">银行</th>
                 <th className="px-5 py-4">流水号</th>
-                <th className="px-5 py-4">到账户名/订单号</th>
+                <th className="px-5 py-4">订单号</th>
                 <th className="px-5 py-4 text-right">开票金额</th>
                 <th className="px-5 py-4">开票信息</th>
                 <th className="px-5 py-4">状态</th>
@@ -326,12 +327,17 @@ export default function InvoiceRecordsPage() {
                   </td>
                   <td className="whitespace-nowrap px-5 py-4">{record.source}</td>
                   <td className="whitespace-nowrap px-5 py-4">{record.method}</td>
-                  <td className="whitespace-nowrap px-5 py-4">{record.bank}</td>
-                  <td className="px-5 py-4 font-mono text-xs text-slate-500">{record.referenceNo}</td>
                   <td className="px-5 py-4 text-xs text-slate-500">
-                    <span className="block whitespace-pre-line leading-5">
-                      {record.method === "流水开票" ? record.accountName || "-" : record.orderNo}
-                    </span>
+                    {record.flowInfo ? (
+                      <div className="space-y-1 leading-5">
+                        <p>{record.flowInfo.bankName}</p>
+                        <p className="font-mono">{record.flowInfo.referenceNo}</p>
+                        <p>{record.flowInfo.accountName}</p>
+                      </div>
+                    ) : "-"}
+                  </td>
+                  <td className="px-5 py-4 text-xs text-slate-500">
+                    <span className="block whitespace-pre-line leading-5">{record.orderNo}</span>
                   </td>
                   <td className="whitespace-nowrap px-5 py-4 text-right font-semibold tabular-nums text-slate-800">
                     {record.amountMode === "unspecified"
@@ -383,7 +389,7 @@ export default function InvoiceRecordsPage() {
               ))}
               {!listQuery.isLoading && records.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-5 py-14 text-center text-sm text-slate-400">
+                  <td colSpan={9} className="px-5 py-14 text-center text-sm text-slate-400">
                     暂无开票申请
                   </td>
                 </tr>

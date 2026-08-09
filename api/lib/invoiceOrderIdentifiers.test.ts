@@ -52,6 +52,22 @@ test("候选中已固化的实际名称不随之后的字段配置变化", () =>
   ]);
 });
 
+test("候选单号按值去重，避免同一流水重复展示", () => {
+  assert.deepEqual(labelInvoiceOrderIdentifiers([
+    { type: "order_no", value: "F-001" },
+    { type: "other_order_no_1", value: "F-001" },
+    { type: "other_order_no_2", value: "B-001" },
+  ], {
+    version: 2,
+    orderNo: "账务流水号",
+    otherOrderNo1: "账务流水号",
+    otherOrderNo2: "业务流水号",
+  }), [
+    { type: "order_no", value: "F-001", fieldName: "账务流水号" },
+    { type: "other_order_no_2", value: "B-001", fieldName: "业务流水号" },
+  ]);
+});
+
 test("升级前四类候选只保留迁移后对应的三个单号", () => {
   assert.deepEqual(labelInvoiceOrderIdentifiers([
     { type: "primary_order", value: "P-001" },
@@ -67,5 +83,23 @@ test("升级前四类候选只保留迁移后对应的三个单号", () => {
     { type: "order_no", value: "P-001", fieldName: "订单号" },
     { type: "other_order_no_1", value: "F-001", fieldName: "账务流水号" },
     { type: "other_order_no_2", value: "B-001", fieldName: "业务流水号" },
+  ]);
+});
+
+test("升级前候选存在重复流水时用商户订单号补足第三个单号", () => {
+  assert.deepEqual(labelInvoiceOrderIdentifiers([
+    { type: "primary_order", value: "F-001" },
+    { type: "financial_flow", value: "F-001" },
+    { type: "business_flow", value: "B-001" },
+    { type: "merchant_order", value: "M-001" },
+  ], {
+    version: 2,
+    orderNo: "账务流水号",
+    otherOrderNo1: "账务流水号",
+    otherOrderNo2: "业务流水号",
+  }), [
+    { type: "order_no", value: "F-001", fieldName: "账务流水号" },
+    { type: "other_order_no_1", value: "B-001", fieldName: "业务流水号" },
+    { type: "other_order_no_2", value: "M-001", fieldName: "商户订单号" },
   ]);
 });

@@ -48,7 +48,7 @@ test("部署脚本只通过 EXIT trap 清理暂存目录并只输出一次 PM2 �
 });
 
 test("数据库部署步骤统一调用版本化脚本检查入口", () => {
-  assert.equal((deployDoc.match(/^### [1-6]\. /gm) ?? []).length, 12);
+  assert.equal((deployDoc.match(/^### [1-4]\. /gm) ?? []).length, 8);
   const escapedVersion = version.replaceAll(".", "\\.");
   const checkCommand = new RegExp(
     `^\\./deploy-update-optimized-v${escapedVersion}-local\\.sh --check-database$`,

@@ -68,8 +68,23 @@ test("订单匹配失败由申请人点击状态胶囊重新入队", () => {
   assert.match(orderServiceSource, /"人工重新查找订单"/);
   assert.match(routerSource, /method === "order"/);
   assert.match(routerSource, /retryInvoiceOrderMatch\(input\.requestId/);
-  assert.match(recordsPageSource, /匹配失败，点击重新进入查找队列/);
+  assert.match(recordsPageSource, /const RetryIcon = retryPending \? LoaderCircle : AlertCircle/);
+  assert.match(recordsPageSource, /匹配失败，点击进行重试/);
+  assert.match(recordsPageSource, /title=\{retryPending \? "正在重新进入查找队列" : "点击进行重试"\}/);
   assert.doesNotMatch(recordsPageSource, /record\.failureMessage/);
+});
+
+test("开票记录列表合并展示流水信息并只保留订单号列", () => {
+  const recordsPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceRecordsPage.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(recordsPageSource, />银行<\/th>/);
+  assert.doesNotMatch(recordsPageSource, /到账户名\/订单号/);
+  assert.match(recordsPageSource, />流水号<\/th>/);
+  assert.match(recordsPageSource, />订单号<\/th>/);
+  assert.match(recordsPageSource, /record\.selectedCounterpartyName \|\| record\.accountName \|\| "-"/);
+  assert.match(recordsPageSource, /record\.invoiceMethod === "order" \? null/);
 });
 
 test("精确查找只要匹配到多条原始流水就进入人工确认", () => {

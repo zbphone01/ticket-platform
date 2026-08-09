@@ -23,6 +23,7 @@ import {
   isMonthlyArchiveTableRetained,
 } from "./invoiceOrderRetention";
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
+import { collectInvoiceOrderPlatformProjectNames } from "./invoiceOrderPlatformProjects";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
 
 type Connection = Awaited<ReturnType<typeof createMysqlConnection>>;
@@ -560,6 +561,86 @@ async function loadLegacyDescriptionFieldNames(
   return resolved;
 }
 
+async function loadCandidatePlatformProjectNames(
+  connection: Connection,
+  candidates: CandidateRow[],
+) {
+  const resultIdsByCandidate = new Map<number, number[]>();
+  for (const candidate of candidates) {
+    const resultId = Number(candidate.matchResultId || 0);
+    resultIdsByCandidate.set(Number(candidate.id), resultId ? [resultId] : []);
+  }
+
+  const splitCandidatesBySource = new Map<string, CandidateRow[]>();
+  for (const candidate of candidates) {
+    if (Number(candidate.splitChildCount || 0) <= 0) continue;
+    const sourceTable = String(candidate.sourceTable || "");
+    const sourceCandidates = splitCandidatesBySource.get(sourceTable) ?? [];
+    sourceCandidates.push(candidate);
+    splitCandidatesBySource.set(sourceTable, sourceCandidates);
+  }
+  for (const [sourceTable, sourceCandidates] of splitCandidatesBySource) {
+    assertDetailTable(sourceTable);
+    const detailIds = Array.from(new Set(sourceCandidates.map((candidate) => Number(candidate.billDetailId))));
+    if (detailIds.length === 0) continue;
+    const placeholders = detailIds.map(() => "?").join(", ");
+    const [rows] = await connection.query<Array<RowDataPacket & {
+      sourceDetailId: number;
+      matchResultId: number | null;
+    }>>(
+      `SELECT split_source_detail_id AS sourceDetailId, match_result_id AS matchResultId
+       FROM ${sourceTable}
+       WHERE split_source_detail_id IN (${placeholders})
+         AND match_result_id IS NOT NULL
+       ORDER BY id`,
+      detailIds,
+    );
+    const splitResultIdsByDetail = new Map<number, number[]>();
+    for (const row of rows) {
+      const detailId = Number(row.sourceDetailId);
+      const resultId = Number(row.matchResultId || 0);
+      if (!resultId) continue;
+      const resultIds = splitResultIdsByDetail.get(detailId) ?? [];
+      if (!resultIds.includes(resultId)) resultIds.push(resultId);
+      splitResultIdsByDetail.set(detailId, resultIds);
+    }
+    for (const candidate of sourceCandidates) {
+      const candidateId = Number(candidate.id);
+      const resultIds = resultIdsByCandidate.get(candidateId) ?? [];
+      for (const resultId of splitResultIdsByDetail.get(Number(candidate.billDetailId)) ?? []) {
+        if (!resultIds.includes(resultId)) resultIds.push(resultId);
+      }
+      resultIdsByCandidate.set(candidateId, resultIds);
+    }
+  }
+
+  const resultIds = Array.from(new Set(Array.from(resultIdsByCandidate.values()).flat()));
+  const platformProjectNameByResult = new Map<number, string | null>();
+  if (resultIds.length > 0) {
+    const placeholders = resultIds.map(() => "?").join(", ");
+    const [rows] = await connection.query<Array<RowDataPacket & {
+      id: number;
+      platformProjectName: string | null;
+    }>>(
+      `SELECT id, platform_project_name AS platformProjectName
+       FROM match_results
+       WHERE id IN (${placeholders})`,
+      resultIds,
+    );
+    for (const row of rows) {
+      platformProjectNameByResult.set(Number(row.id), row.platformProjectName);
+    }
+  }
+
+  return new Map(candidates.map((candidate) => {
+    const candidateId = Number(candidate.id);
+    return [candidateId, collectInvoiceOrderPlatformProjectNames(
+      resultIdsByCandidate.get(candidateId) ?? [],
+      platformProjectNameByResult,
+    )] as const;
+  }));
+}
+
 async function loadCurrentOrderRemarkNames(connection: Connection, requestId: number) {
   const [rows] = await connection.query<Array<RowDataPacket & {
     incomeProject: string | null;
@@ -651,11 +732,16 @@ async function reserveSelections(
   }
 
   const existingAllocations = await loadAllocations(connection, requestId, true);
+  const identifierFieldSnapshots = await loadIdentifierFieldSnapshots(connection, uniqueCandidates);
   let totalCents = 0;
   for (const candidate of uniqueCandidates) {
     const detailId = Number(candidate.billDetailId);
     const fact = liveFacts.get(detailId)!;
     const eligibility = evaluateInvoiceOrder(fact);
+    const normalizedIdentifierSnapshot = labelInvoiceOrderIdentifiers(
+      jsonArray(candidate.identifierSnapshot),
+      identifierFieldSnapshots.get(Number(candidate.orderFileId)),
+    );
     totalCents += eligibility.amountCents;
     const existing = existingAllocations.find((allocation) => Number(allocation.billDetailId) === detailId);
     let allocationId: number;
@@ -679,7 +765,7 @@ async function reserveSelections(
           String(fact.description || "").slice(0, 500),
           fact.descriptionFieldName,
           formatCents(eligibility.amountCents),
-          JSON.stringify(jsonArray(candidate.identifierSnapshot)),
+          JSON.stringify(normalizedIdentifierSnapshot),
           JSON.stringify(jsonArray(candidate.recognitionProjectSnapshot)),
           existing.id,
         ],
@@ -703,14 +789,14 @@ async function reserveSelections(
           String(fact.description || "").slice(0, 500),
           fact.descriptionFieldName,
           formatCents(eligibility.amountCents),
-          JSON.stringify(jsonArray(candidate.identifierSnapshot)),
+          JSON.stringify(normalizedIdentifierSnapshot),
           JSON.stringify(jsonArray(candidate.recognitionProjectSnapshot)),
         ],
       );
       allocationId = Number(insertResult.insertId);
     }
     try {
-      const identifierValues = new Map(jsonArray(candidate.identifierSnapshot).flatMap((value) => {
+      const identifierValues = new Map(normalizedIdentifierSnapshot.flatMap((value) => {
         if (!value || typeof value !== "object") return [];
         const item = value as { type?: unknown; value?: unknown };
         const type = String(item.type || "");
@@ -1193,6 +1279,7 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
       connection,
       [...candidates, ...allocations],
     );
+    const candidatePlatformProjectNames = await loadCandidatePlatformProjectNames(connection, candidates);
     const snapshotRemarkNames = Array.from(new Set(
       allocations.flatMap((allocation) => jsonArray(allocation.recognitionProjectSnapshot))
         .map((value) => String(value || "").trim())
@@ -1237,6 +1324,7 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
           jsonArray(candidate.identifierSnapshot),
           identifierFieldSnapshots.get(Number(candidate.orderFileId)),
         ),
+        platformProjectNames: candidatePlatformProjectNames.get(Number(candidate.id)) ?? [],
         recognitionProjectNames: jsonArray(candidate.recognitionProjectSnapshot).map(String),
         splitChildCount: Number(candidate.splitChildCount || 0),
         splitRecognizedChildCount: Number(candidate.splitRecognizedChildCount || 0),

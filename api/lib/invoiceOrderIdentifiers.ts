@@ -56,13 +56,30 @@ function isInvoiceOrderIdentifierType(value: string): value is InvoiceOrderIdent
   return Object.prototype.hasOwnProperty.call(fallbackIdentifierFieldNames, value);
 }
 
-function normalizeInvoiceOrderIdentifierType(value: unknown): InvoiceOrderIdentifierType | null {
-  const type = String(value || "");
-  if (isInvoiceOrderIdentifierType(type)) return type;
-  if (type === "primary_order") return "order_no";
-  if (type === "financial_flow") return "other_order_no_1";
-  if (type === "business_flow") return "other_order_no_2";
-  return null;
+const currentIdentifierTypes: InvoiceOrderIdentifierType[] = [
+  "order_no",
+  "other_order_no_1",
+  "other_order_no_2",
+];
+
+const legacyIdentifierTypes = [
+  "primary_order",
+  "financial_flow",
+  "business_flow",
+  "merchant_order",
+] as const;
+
+type LegacyInvoiceOrderIdentifierType = typeof legacyIdentifierTypes[number];
+
+const fallbackLegacyIdentifierFieldNames: Record<LegacyInvoiceOrderIdentifierType, string> = {
+  primary_order: "主订单号",
+  financial_flow: "财务流水号",
+  business_flow: "业务流水号",
+  merchant_order: "商户订单号",
+};
+
+function isLegacyInvoiceOrderIdentifierType(value: string): value is LegacyInvoiceOrderIdentifierType {
+  return legacyIdentifierTypes.includes(value as LegacyInvoiceOrderIdentifierType);
 }
 
 export function labelInvoiceOrderIdentifiers(
@@ -75,21 +92,48 @@ export function labelInvoiceOrderIdentifiers(
     other_order_no_1: snapshot.otherOrderNo1,
     other_order_no_2: snapshot.otherOrderNo2,
   };
-  const identifiers: InvoiceOrderIdentifierSnapshot[] = [];
-
-  for (const value of values) {
-    if (!value || typeof value !== "object") continue;
+  const configuredLegacyFieldNames: Record<LegacyInvoiceOrderIdentifierType, string> = {
+    primary_order: snapshot.orderNo,
+    financial_flow: snapshot.otherOrderNo1,
+    business_flow: snapshot.otherOrderNo2,
+    merchant_order: "",
+  };
+  const normalizedValues = values.flatMap((value) => {
+    if (!value || typeof value !== "object") return [];
     const item = value as { type?: unknown; value?: unknown; fieldName?: unknown };
-    const type = normalizeInvoiceOrderIdentifierType(item.type);
+    const type = String(item.type || "");
     const identifierValue = normalizeInvoiceOrderIdentifier(item.value);
-    if (!type || !identifierValue) continue;
+    if ((!isInvoiceOrderIdentifierType(type) && !isLegacyInvoiceOrderIdentifierType(type)) || !identifierValue) {
+      return [];
+    }
+    const fieldName = normalizeInvoiceOrderIdentifier(item.fieldName)
+      || (isInvoiceOrderIdentifierType(type)
+        ? configuredFieldNames[type] || fallbackIdentifierFieldNames[type]
+        : configuredLegacyFieldNames[type] || fallbackLegacyIdentifierFieldNames[type]);
+    return [{ type, value: identifierValue, fieldName }];
+  });
+  const hasLegacyValues = normalizedValues.some((item) => isLegacyInvoiceOrderIdentifierType(item.type));
+  const orderedValues = hasLegacyValues
+    ? legacyIdentifierTypes.flatMap((type) => normalizedValues.filter((item) => item.type === type))
+    : normalizedValues;
+  const identifiers: InvoiceOrderIdentifierSnapshot[] = [];
+  const seenValues = new Set<string>();
+  const seenTypes = new Set<InvoiceOrderIdentifierType>();
+
+  for (const item of orderedValues) {
+    if (seenValues.has(item.value)) continue;
+    const type = hasLegacyValues
+      ? currentIdentifierTypes[identifiers.length]
+      : isInvoiceOrderIdentifierType(item.type) ? item.type : null;
+    if (!type || seenTypes.has(type)) continue;
     identifiers.push({
       type,
-      value: identifierValue,
-      fieldName: normalizeInvoiceOrderIdentifier(item.fieldName)
-        || configuredFieldNames[type]
-        || fallbackIdentifierFieldNames[type],
+      value: item.value,
+      fieldName: item.fieldName,
     });
+    seenValues.add(item.value);
+    seenTypes.add(type);
+    if (identifiers.length === currentIdentifierTypes.length) break;
   }
   return identifiers;
 }
