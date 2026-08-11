@@ -4,14 +4,16 @@ import {
   Building2,
   CalendarClock,
   CircleCheckBig,
+  ImagePlus,
   Landmark,
   MapPin,
   MessageSquareText,
   ReceiptText,
   Search,
   Send,
+  X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -25,6 +27,22 @@ type BankFlowLookupMode = "exact" | "fuzzy";
 type BankFlowLookupMethod = "account_name" | "reference_no";
 
 const fieldClassName = "h-10 border-sky-100 bg-white focus-visible:border-sky-400 focus-visible:ring-sky-100";
+const paymentVoucherAccept = "image/jpeg,image/png,image/webp";
+const paymentVoucherMaxInputBytes = 10 * 1024 * 1024;
+
+async function uploadPaymentVoucher(requestId: number, file: File) {
+  const formData = new FormData();
+  formData.set("file", file);
+  const response = await fetch(`/api/invoices/${requestId}/payment-voucher`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "X-Requested-With": "XMLHttpRequest" },
+    body: formData,
+  });
+  const payload = await response.json().catch(() => null) as { error?: string } | null;
+  if (!response.ok) throw new Error(payload?.error || "支付凭证上传失败");
+  return payload;
+}
 
 function RequiredMark() {
   return <span className="text-rose-500" aria-hidden="true">*</span>;
@@ -67,15 +85,53 @@ export default function ManualInvoicePage() {
   const [queuedRequestId, setQueuedRequestId] = useState<number | null>(null);
   const [queuedMethod, setQueuedMethod] = useState<InvoiceMethod | null>(null);
   const [queuedLookupMode, setQueuedLookupMode] = useState<BankFlowLookupMode | null>(null);
+  const [paymentVoucher, setPaymentVoucher] = useState<File | null>(null);
+  const [paymentVoucherSaved, setPaymentVoucherSaved] = useState(false);
+  const [isUploadingPaymentVoucher, setIsUploadingPaymentVoucher] = useState(false);
+  const paymentVoucherInputRef = useRef<HTMLInputElement>(null);
+  const [paymentVoucherPreviewUrl, setPaymentVoucherPreviewUrl] = useState("");
   const [idempotencyKey] = useState(createClientUuid);
   const createInvoice = trpc.invoice.create.useMutation();
   const createOrderInvoice = trpc.invoice.createOrder.useMutation();
   const applicantName = user?.name || user?.username || "";
 
+  useEffect(() => {
+    if (!paymentVoucher) {
+      setPaymentVoucherPreviewUrl("");
+      return;
+    }
+    const previewUrl = URL.createObjectURL(paymentVoucher);
+    setPaymentVoucherPreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [paymentVoucher]);
+
+  function clearPaymentVoucher() {
+    setPaymentVoucher(null);
+    if (paymentVoucherInputRef.current) paymentVoucherInputRef.current.value = "";
+  }
+
+  function handlePaymentVoucherChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setSubmitError("支付凭证仅支持JPG、PNG或WebP图片");
+      event.currentTarget.value = "";
+      return;
+    }
+    if (file.size > paymentVoucherMaxInputBytes) {
+      setSubmitError("支付凭证原图不能超过10MB");
+      event.currentTarget.value = "";
+      return;
+    }
+    setSubmitError("");
+    setPaymentVoucher(file);
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError("");
     const formData = new FormData(event.currentTarget);
+    const selectedPaymentVoucher = paymentVoucher;
     const isFuzzyLookup = method === "bank_flow" && bankFlowLookupMode === "fuzzy";
     const amountInput = String(formData.get("amount") || "").trim();
     const orderNos = method === "order"
@@ -133,7 +189,20 @@ export default function ManualInvoicePage() {
           mailingAddress: isFuzzyLookup ? undefined : String(formData.get("mailingAddress") || ""),
           remarks: isFuzzyLookup ? undefined : String(formData.get("remarks") || ""),
         });
-        if (created.status !== "queued") {
+        if (selectedPaymentVoucher) {
+          setIsUploadingPaymentVoucher(true);
+          try {
+            await uploadPaymentVoucher(created.id, selectedPaymentVoucher);
+          } catch (error) {
+            setSubmitError(
+              `开票申请已创建，但${error instanceof Error ? error.message : "支付凭证上传失败"}。请保留已选图片并再次提交，系统不会重复创建申请。`,
+            );
+            return;
+          } finally {
+            setIsUploadingPaymentVoucher(false);
+          }
+        }
+        if (!selectedPaymentVoucher && created.status !== "queued") {
           setSubmitError("申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
           return;
         }
@@ -145,6 +214,7 @@ export default function ManualInvoicePage() {
         setQueuedRequestId(created.id);
         setQueuedMethod("bank_flow");
         setQueuedLookupMode(bankFlowLookupMode);
+        setPaymentVoucherSaved(Boolean(selectedPaymentVoucher));
       } catch (error) {
         setSubmitError(error instanceof Error ? error.message : "提交开票申请失败");
       }
@@ -162,7 +232,24 @@ export default function ManualInvoicePage() {
         mailingAddress: String(formData.get("mailingAddress") || ""),
         remarks: String(formData.get("remarks") || ""),
       });
-      if (!created || created.status !== "queued") {
+      if (!created) {
+        setSubmitError("提交订单开票申请失败");
+        return;
+      }
+      if (selectedPaymentVoucher) {
+        setIsUploadingPaymentVoucher(true);
+        try {
+          await uploadPaymentVoucher(created.id, selectedPaymentVoucher);
+        } catch (error) {
+          setSubmitError(
+            `订单开票申请已创建，但${error instanceof Error ? error.message : "支付凭证上传失败"}。请保留已选图片并再次提交，系统不会重复创建申请。`,
+          );
+          return;
+        } finally {
+          setIsUploadingPaymentVoucher(false);
+        }
+      }
+      if (!selectedPaymentVoucher && created.status !== "queued") {
         setSubmitError("订单开票申请已创建，但当前状态不是“排队中”，请返回开票记录核对。");
         return;
       }
@@ -174,6 +261,7 @@ export default function ManualInvoicePage() {
       setQueuedRequestId(created.id);
       setQueuedMethod("order");
       setQueuedLookupMode(null);
+      setPaymentVoucherSaved(Boolean(selectedPaymentVoucher));
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "提交订单开票申请失败");
     }
@@ -484,6 +572,56 @@ export default function ManualInvoicePage() {
             </div>
             </div>
           ) : null}
+
+          <div className="grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <FormField id="paymentVoucher" label="支付凭证" required={false}>
+                <input
+                  ref={paymentVoucherInputRef}
+                  id="paymentVoucher"
+                  type="file"
+                  accept={paymentVoucherAccept}
+                  className="sr-only"
+                  onChange={handlePaymentVoucherChange}
+                />
+                {paymentVoucher && paymentVoucherPreviewUrl ? (
+                  <div className="flex flex-col gap-3 rounded-xl border border-sky-100 bg-sky-50/40 p-3 sm:flex-row sm:items-center">
+                    <img
+                      src={paymentVoucherPreviewUrl}
+                      alt="支付凭证预览"
+                      className="h-28 w-full rounded-lg border border-white bg-white object-contain sm:w-44"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-700">{paymentVoucher.name}</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {(paymentVoucher.size / 1024 / 1024).toFixed(2)} MB · 保存时自动压缩
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 shrink-0 border-slate-200 bg-white text-slate-600"
+                      onClick={clearPaymentVoucher}
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                      移除
+                    </Button>
+                  </div>
+                ) : (
+                  <label
+                    htmlFor="paymentVoucher"
+                    className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-sky-200 bg-sky-50/40 px-4 py-7 text-sm font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 focus-within:ring-2 focus-within:ring-sky-400"
+                  >
+                    <ImagePlus className="size-5" aria-hidden="true" />
+                    选择支付凭证图片
+                  </label>
+                )}
+                <p className="text-xs leading-5 text-slate-400">
+                  支持JPG、PNG、WebP，原图不超过10MB；保存时最长边压缩至1200px以内，单张不超过600KB。
+                </p>
+              </FormField>
+            </div>
+          </div>
         </div>
 
         {submitError ? (
@@ -498,11 +636,15 @@ export default function ManualInvoicePage() {
           </Button>
           <Button
             type="submit"
-            disabled={createInvoice.isPending || createOrderInvoice.isPending || queuedRequestId !== null}
+            disabled={createInvoice.isPending || createOrderInvoice.isPending || isUploadingPaymentVoucher || queuedRequestId !== null}
             className="h-10 min-w-24 bg-sky-600 text-white hover:bg-sky-700"
           >
             <Send className="size-4" aria-hidden="true" />
-            {createInvoice.isPending || createOrderInvoice.isPending ? "提交中..." : "提交"}
+            {isUploadingPaymentVoucher
+              ? "上传凭证中..."
+              : createInvoice.isPending || createOrderInvoice.isPending
+                ? "提交中..."
+                : "提交"}
           </Button>
         </div>
       </form>
@@ -526,7 +668,9 @@ export default function ManualInvoicePage() {
                   : "提交成功"}
             </h2>
             <p className="mt-2 text-sm text-slate-500">
-              申请已进入查找队列，请稍后在开票记录中查看结果
+              {paymentVoucherSaved
+                ? "申请和支付凭证已保存，请稍后在开票记录中查看结果"
+                : "申请已进入查找队列，请稍后在开票记录中查看结果"}
             </p>
             <Button
               type="button"
@@ -536,6 +680,7 @@ export default function ManualInvoicePage() {
                 setQueuedRequestId(null);
                 setQueuedMethod(null);
                 setQueuedLookupMode(null);
+                setPaymentVoucherSaved(false);
                 navigate("/invoices", { replace: true });
               }}
             >

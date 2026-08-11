@@ -21,6 +21,11 @@ test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /invoice_refund_requests/);
   assert.match(deployScript, /invoice_refund_lookup_tasks/);
   assert.match(deployScript, /invoice_refund_status_events/);
+  assert.match(deployScript, /invoice_payment_vouchers/);
+  assert.match(deployScript, /voucherColumnCount/);
+  assert.match(deployScript, /voucherBlobColumnCount/);
+  assert.match(deployScript, /ipv_request_uq/);
+  assert.match(deployScript, /ipv_request_fk/);
   assert.match(deployScript, /invoiceNoColumnCount/);
   assert.match(deployScript, /orderClaimColumnCount/);
   assert.match(deployScript, /invoice_other_order_no_1/);

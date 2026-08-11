@@ -1,19 +1,21 @@
 # 票据管理系统
 
-独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及支付宝和指定财付通 T+1 订单开票的申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码及按票据号码或已开票订单定位的整票退款红冲流程。数据面板仍使用演示数据，第三方电子票据开具和真实红冲接口尚未接入。
+独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码及按票据号码或已开票订单定位的整票退款红冲流程。数据面板仍使用演示数据，第三方电子票据开具和真实红冲接口尚未接入。
 
 ## 文档入口
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.18-local.md)：`v0.1.18-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.18-local.md)：`v0.1.18-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.19-local.md)：`v0.1.19-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.19-local.md)：`v0.1.19-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
 票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。订单开票先查本项目的 `invoice_order_claims` 防重窄表，再通过订单专用队列查询最近 24 个月内的 `bill_details` 热表和月归档表；截止日按上海当月月初减 24 个月计算。原 `recognized_invoice_orders` 投影结构和 `TICKET_DATABASE_URL` 配置已取消。启用本链路前，先在认账平台执行 `migrate-v10.71-order-invoice-fields.sql`，再在共享库执行本项目 `migrate-v0.1.16-order-fact-lookup.sql`；若旧 `TICKET_DATABASE_URL` 指向另一数据库，再在旧票据库执行 `migrate-v0.1.16-drop-recognized-invoice-projection.sql` 清理遗留投影表。
 
 启用模拟票据号码和退款红冲前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.18-refund-red-flush.sql`。订单号退款只查询状态为已开票的 `invoice_order_claims` 热表及其月归档表，不查询未开票订单或原始 `bill_details` 事实表。
+
+启用人工开票支付凭证前，必须执行 `migrate-v0.1.19-payment-voucher.sql`。图片会在服务端压缩为最长边不超过 1200px、单张不超过 600KB 的 WebP，默认保存在项目下 `uploads/payment-vouchers/`；生产环境可通过 `INVOICE_PAYMENT_VOUCHER_DIR` 指向独立持久化目录。该目录不进入 Git 或发布包，必须单独备份并保证应用进程可写。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -38,6 +40,8 @@ npm install
 # migrate-v0.1.10-drop-legacy-order-index.sql
 # 认账平台 migrate-v10.71-order-invoice-fields.sql（先执行）
 # migrate-v0.1.16-order-fact-lookup.sql
+# migrate-v0.1.18-refund-red-flush.sql
+# migrate-v0.1.19-payment-voucher.sql
 # 仅旧 TICKET_DATABASE_URL 指向另一数据库时，在旧票据库执行：
 # migrate-v0.1.16-drop-recognized-invoice-projection.sql
 npm run dev

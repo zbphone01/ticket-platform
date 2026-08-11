@@ -87,6 +87,69 @@ test("开票记录列表合并展示流水信息并只保留订单号列", () =>
   assert.match(recordsPageSource, /record\.invoiceMethod === "order" \? null/);
 });
 
+test("开票成功状态进入只包含票据预览和申请人信息的成功页", () => {
+  const recordsPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceRecordsPage.tsx", import.meta.url),
+    "utf8",
+  );
+  const appSource = readFileSync(
+    new URL("../../src/App.tsx", import.meta.url),
+    "utf8",
+  );
+  const successPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceSuccessPage.tsx", import.meta.url),
+    "utf8",
+  );
+  const applicantInformationSource = readFileSync(
+    new URL("../../src/components/InvoiceApplicantInformation.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(recordsPageSource, /record\.status === "invoice_success"/);
+  assert.match(recordsPageSource, /\/invoices\/\$\{record\.id\}\/success/);
+  assert.match(appSource, /path="\/invoices\/:invoiceId\/success" element=\{<InvoiceSuccessPage \/>\}/);
+  assert.match(successPageSource, />\s*票据预览\s*</);
+  assert.match(successPageSource, /<span[^>]*>\s*查看真票\s*<\/span>/);
+  assert.doesNotMatch(successPageSource, />\s*实际开票金额\s*</);
+  assert.match(successPageSource, /<InvoiceApplicantInformation/);
+  assert.match(successPageSource, /maskIdentifiers=\{false\}/);
+  assert.doesNotMatch(successPageSource, /InvoiceRequestMatchResult/);
+  assert.doesNotMatch(successPageSource, /驳回开票|确认开票/);
+  for (const label of ["申请人姓名", "申请人手机号", "申请人邮箱", "邮寄地址", "备注", "支付凭证"]) {
+    assert.match(applicantInformationSource, new RegExp(label));
+  }
+  assert.match(applicantInformationSource, /\/api\/invoices\/\$\{requestId\}\/payment-voucher/);
+  assert.match(successPageSource, /requestId=\{requestId\}/);
+});
+
+test("开票审核的订单明细展示与待确认页一致的平台项目名称", () => {
+  const reviewPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceReviewPage.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(reviewPageSource, />平台项目名称<\/th>/);
+  assert.match(reviewPageSource, /orderCandidateByBillDetailId/);
+  assert.match(reviewPageSource, /platformProjectNames\.join\("、"\)/);
+  assert.doesNotMatch(reviewPageSource, /allocation\.descriptionFieldName/);
+  assert.doesNotMatch(reviewPageSource, /allocation\.description\s*\|\|/);
+});
+
+test("待审核页在票据预览下方展示共用申请人信息", () => {
+  const reviewPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceReviewPage.tsx", import.meta.url),
+    "utf8",
+  );
+
+  const previewPosition = reviewPageSource.indexOf("<InvoiceTicketPreview data={preview} />");
+  const applicantPosition = reviewPageSource.indexOf("<InvoiceApplicantInformation");
+  const actionsPosition = reviewPageSource.indexOf('className="sticky bottom-4');
+  assert.ok(previewPosition >= 0 && applicantPosition > previewPosition && actionsPosition > applicantPosition);
+  assert.match(reviewPageSource, /requestId=\{requestId\}/);
+  assert.match(reviewPageSource, /applicantId=\{review\.applicantId\}/);
+  assert.match(reviewPageSource, /remarks=\{review\.remarks\}/);
+});
+
 test("精确查找只要匹配到多条原始流水就进入人工确认", () => {
   assert.equal(shouldRequireFlowConfirmation("exact", 3, 1, false), true);
   assert.equal(shouldRequireFlowConfirmation("exact", 3, 2, false), true);

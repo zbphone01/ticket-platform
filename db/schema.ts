@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  char,
   date,
   datetime,
   decimal,
@@ -217,6 +218,22 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
   statusSubmittedIdx: index("ir_status_submitted_idx").on(table.status, table.submittedAt, table.id),
   applicantSubmittedIdx: index("ir_applicant_submitted_idx").on(table.applicantId, table.submittedAt, table.id),
   selectedFlowIdx: index("ir_selected_flow_idx").on(table.selectedBankFlowId, table.status),
+}));
+
+export const invoicePaymentVouchers = mysqlTable("invoice_payment_vouchers", {
+  id: serial("id").primaryKey(),
+  requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
+  contentSha256: char("content_sha256", { length: 64 }).notNull(),
+  storageKey: varchar("storage_key", { length: 200 }).notNull(),
+  mimeType: varchar("mime_type", { length: 50 }).default("image/webp").notNull(),
+  sizeBytes: int("size_bytes", { unsigned: true }).notNull(),
+  pixelWidth: int("pixel_width", { unsigned: true }).notNull(),
+  pixelHeight: int("pixel_height", { unsigned: true }).notNull(),
+  uploaderId: bigint("uploader_id", { mode: "number", unsigned: true }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  requestUniqueIdx: uniqueIndex("ipv_request_uq").on(table.requestId),
 }));
 
 export const invoiceRefundRequests = mysqlTable("invoice_refund_requests", {

@@ -216,11 +216,15 @@ function StatusBadge({
       : `/invoices/${record.id}/confirm`
     : record.status === "pending_review"
       ? `/invoices/${record.id}/review`
+      : record.status === "invoice_success"
+        ? `/invoices/${record.id}/success`
       : record.status === "red_flushed" && record.refundRequestId
         ? `/refunds/${record.refundRequestId}/review`
       : undefined;
   const destinationLabel = record.status === "pending_confirmation"
     ? "确认页"
+    : record.status === "invoice_success"
+      ? "开票成功页"
     : record.status === "red_flushed"
       ? "红冲详情页"
       : "审核页";
@@ -380,7 +384,7 @@ export default function InvoiceRecordsPage() {
                         to={`/invoices/${record.id}/request-confirmation`}
                         className="mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
                       >
-                        {record.applicantId === user?.id ? "查看详情/取消" : "查看详情"}
+                        查看详情
                       </Link>
                     ) : null}
                     {record.status === "waiting_recognition"

@@ -9,6 +9,7 @@ import { env } from "./lib/env";
 import { startInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { startInvoiceOrderLookupWorker } from "./lib/invoiceOrderLookupQueue";
 import { startRefundLookupWorker } from "./lib/refundLookupQueue";
+import { registerPaymentVoucherRoutes } from "./paymentVoucherRoutes";
 import { appRouter } from "./router";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
@@ -18,6 +19,8 @@ if (env.databaseUrl) {
   startInvoiceOrderLookupWorker();
   startRefundLookupWorker();
 }
+
+registerPaymentVoucherRoutes(app);
 
 app.use("/api/trpc/*", async (context) => {
   return fetchRequestHandler({

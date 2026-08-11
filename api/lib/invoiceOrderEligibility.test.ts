@@ -18,7 +18,7 @@ const evaluate = (fact: Parameters<typeof evaluateInvoiceOrder>[0]) => (
   evaluateInvoiceOrder(fact, { now: evaluationNow })
 );
 
-test("已认账的支付宝 T+1 正数订单可开票", () => {
+test("已认账的正数订单可开票", () => {
   assert.deepEqual(evaluate(validOrder), {
     isEligible: true,
     amountCents: 10000,
@@ -45,23 +45,26 @@ test("明细分账订单必须所有子明细完成认账", () => {
   assert.equal(evaluate({ ...splitOrder, splitRecognizedChildCount: 2 }).exclusionCode, "ORDER_NOT_RECOGNIZED");
 });
 
-test("指定财付通规则的 T+1 明细可开票", () => {
-  for (const ruleId of [18, 20, 21, 22, 23, 25, 26, 35]) {
-    assert.equal(evaluate({
-      ...validOrder,
-      ruleId,
-      ruleName: `财付通规则${ruleId}`,
-    }).isEligible, true);
-  }
-});
-
-test("其他财付通规则或非 T+1 订单留给后续适配器", () => {
+test("所有规则和明细包类型均使用统一订单开票资格", () => {
   assert.equal(evaluate({
     ...validOrder,
     ruleId: 24,
     ruleName: "财付通其他规则",
-  }).exclusionCode, "ORDER_RULE_UNSUPPORTED");
-  assert.equal(evaluate({ ...validOrder, detailPackageType: "打包明细" }).exclusionCode, "ORDER_PACKAGE_TYPE_UNSUPPORTED");
+  }).isEligible, true);
+  assert.equal(evaluate({
+    ...validOrder,
+    ruleId: 999,
+    ruleName: "其他支付渠道",
+    detailPackageType: "打包明细",
+  }).isEligible, true);
+});
+
+test("尚未确定归属日期的打包明细不可开票", () => {
+  assert.equal(evaluate({
+    ...validOrder,
+    detailPackageType: "打包明细",
+    lifecycleStatus: "unmatched_package",
+  }).exclusionCode, "ORDER_NOT_READY");
 });
 
 test("订单开票只允许归属日期在当月月初回溯 24 个月内", () => {

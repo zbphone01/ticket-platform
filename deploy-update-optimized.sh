@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.18-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.19-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -148,7 +148,7 @@ check_runtime_dependencies() {
   local work_dir="$1"
   (
     cd "$work_dir"
-    node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('superjson'), import('zod')])"
+    node --input-type=module -e "await Promise.all([import('@hono/node-server'), import('@trpc/server'), import('hono'), import('mysql2'), import('drizzle-orm'), import('bcryptjs'), import('dotenv'), import('sharp'), import('superjson'), import('zod')])"
   )
 }
 
@@ -180,6 +180,7 @@ const REQUIRED_TABLES = [
   "invoice_refund_requests",
   "invoice_refund_lookup_tasks",
   "invoice_refund_status_events",
+  "invoice_payment_vouchers",
 ];
 
 function parseDatabaseUrl(rawValue, variableName) {
@@ -237,6 +238,10 @@ async function main() {
   let orderClaimColumnCount = 0;
   let orderFactColumnCount = 0;
   let invoiceNoColumnCount = 0;
+  let voucherColumnCount = 0;
+  let voucherBlobColumnCount = 0;
+  let voucherUniqueIndexCount = 0;
+  let voucherForeignKeyCount = 0;
   let invalidOrderArchiveTables = [];
   let runningTaskCount = 0;
   let waitingTaskCount = 0;
@@ -291,6 +296,37 @@ async function main() {
          AND column_name = 'invoice_no'`,
     );
     invoiceNoColumnCount = Number(invoiceNoColumnRows[0]?.count ?? 0);
+    const [voucherColumnRows] = await connection.query(
+      `SELECT
+         SUM(column_name IN (
+           'id', 'request_id', 'content_sha256', 'storage_key', 'mime_type',
+           'size_bytes', 'pixel_width', 'pixel_height', 'uploader_id', 'created_at', 'updated_at'
+         )) AS requiredColumnCount,
+         SUM(data_type IN ('tinyblob', 'blob', 'mediumblob', 'longblob')) AS blobColumnCount
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_payment_vouchers'`,
+    );
+    voucherColumnCount = Number(voucherColumnRows[0]?.requiredColumnCount ?? 0);
+    voucherBlobColumnCount = Number(voucherColumnRows[0]?.blobColumnCount ?? 0);
+    const [voucherUniqueIndexRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.statistics
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_payment_vouchers'
+         AND index_name = 'ipv_request_uq'
+         AND non_unique = 0`,
+    );
+    voucherUniqueIndexCount = Number(voucherUniqueIndexRows[0]?.count ?? 0);
+    const [voucherForeignKeyRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.key_column_usage
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_payment_vouchers'
+         AND constraint_name = 'ipv_request_fk'
+         AND referenced_table_name = 'invoice_requests'`,
+    );
+    voucherForeignKeyCount = Number(voucherForeignKeyRows[0]?.count ?? 0);
     const [archiveColumnRows] = await connection.query(
       `SELECT archive.table_name AS tableName
        FROM information_schema.tables archive
@@ -335,6 +371,8 @@ async function main() {
     `数据库检查结果：表=${requiredTableCount}/${REQUIRED_TABLES.length}，`
       + `描述字段=${descriptionColumnCount}/2，开票窄表字段=${orderClaimColumnCount}/4，`
       + `订单事实字段=${orderFactColumnCount}/3，模拟票据号码字段=${invoiceNoColumnCount}/1，`
+      + `支付凭证字段=${voucherColumnCount}/11，唯一索引=${voucherUniqueIndexCount}/1，`
+      + `外键=${voucherForeignKeyCount}/1，BLOB字段=${voucherBlobColumnCount}/0，`
       + `异常归档表=${invalidOrderArchiveTables.length}，`
       + `运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
@@ -364,6 +402,20 @@ async function main() {
     hardFailures.push(
       `模拟票据号码字段不完整：invoice_requests.invoice_no 应为 1 列，实际为 ${invoiceNoColumnCount} 列`,
     );
+  }
+  if (voucherColumnCount !== 11) {
+    hardFailures.push(
+      `支付凭证表字段不完整：应为 11 列，实际为 ${voucherColumnCount} 列`,
+    );
+  }
+  if (voucherBlobColumnCount !== 0) {
+    hardFailures.push(`支付凭证表不应保存 BLOB，实际为 ${voucherBlobColumnCount} 列`);
+  }
+  if (voucherUniqueIndexCount !== 1) {
+    hardFailures.push(`支付凭证申请唯一索引不完整：实际为 ${voucherUniqueIndexCount} 条`);
+  }
+  if (voucherForeignKeyCount !== 1) {
+    hardFailures.push(`支付凭证申请外键不完整：实际为 ${voucherForeignKeyCount} 条`);
   }
   if (invalidOrderArchiveTables.length > 0) {
     hardFailures.push(`以下订单月归档表缺少两个其他单号字段：${invalidOrderArchiveTables.join("、")}`);
@@ -511,7 +563,7 @@ if grep -Eq '(^/|(^|/)\.\.(/|$))' <<<"$ARCHIVE_CONTENTS"; then
   err "部署包包含不安全路径"
   false
 fi
-if grep -Eq '(^|/)(\.env([^/]+)?|node_modules|\.git|releases)(/|$)|(^|/)\._[^/]*$' <<<"$ARCHIVE_CONTENTS"; then
+if grep -Eq '(^|/)(\.env([^/]+)?|node_modules|\.git|releases|uploads)(/|$)|(^|/)\._[^/]*$' <<<"$ARCHIVE_CONTENTS"; then
   err "部署包包含禁止文件或目录"
   false
 fi

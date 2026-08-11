@@ -111,6 +111,7 @@ function findForbiddenReason(entryPath) {
     "releases",
     "backups",
     "logs",
+    "uploads",
     "AGENTS.md",
     ".DS_Store",
     "__pycache__",

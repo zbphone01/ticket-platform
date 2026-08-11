@@ -3,6 +3,7 @@ dist/
 logs/
 backups/
 releases/
+uploads/
 .deploy-stage.*
 .DS_Store
 *.log
@@ -10,4 +11,3 @@ releases/
 .env
 .env.*
 !.env.example
-

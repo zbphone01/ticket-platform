@@ -16,6 +16,7 @@ import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
 import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
 import InvoiceRequestConfirmationPage from "./pages/InvoiceRequestConfirmationPage";
 import InvoiceReviewPage from "./pages/InvoiceReviewPage";
+import InvoiceSuccessPage from "./pages/InvoiceSuccessPage";
 import ManualInvoicePage from "./pages/ManualInvoicePage";
 import NewRefundRequestPage from "./pages/NewRefundRequestPage";
 import RefundRecordsPage from "./pages/RefundRecordsPage";
@@ -124,6 +125,7 @@ export default function App() {
         <Route path="/invoices/:invoiceId/confirm" element={<InvoiceFlowConfirmationPage />} />
         <Route path="/invoices/:invoiceId/order-confirm" element={<InvoiceOrderConfirmationPage />} />
         <Route path="/invoices/:invoiceId/review" element={<InvoiceReviewPage />} />
+        <Route path="/invoices/:invoiceId/success" element={<InvoiceSuccessPage />} />
         <Route path="/refunds" element={<RefundRecordsPage />} />
         <Route path="/refunds/new" element={<NewRefundRequestPage />} />
         <Route path="/refunds/:refundId/review" element={<RefundReviewPage />} />

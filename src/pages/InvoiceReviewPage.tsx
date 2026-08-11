@@ -9,6 +9,7 @@ import {
   InvoiceTicketPreview,
   type InvoicePreviewData,
 } from "../components/InvoicePreviewModal";
+import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInformation";
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
@@ -97,6 +98,9 @@ export default function InvoiceReviewPage() {
   const activeOrderAllocations = review.invoiceMethod === "order"
     ? review.orderAllocations.filter((allocation) => allocation.status !== "released")
     : [];
+  const orderCandidateByBillDetailId = review.invoiceMethod === "order"
+    ? new Map(review.candidates.map((candidate) => [candidate.billDetailId, candidate] as const))
+    : new Map();
   const orderBillDates = Array.from(new Set(activeOrderAllocations.map((allocation) => allocation.billDate)));
   const donationDate = review.invoiceMethod === "order"
     ? `${orderBillDates[0] || "-"}${orderBillDates.length > 1 ? " 等" : ""}`
@@ -188,7 +192,7 @@ export default function InvoiceReviewPage() {
                   <th className="px-5 py-3">明细 ID</th>
                   <th className="px-5 py-3">账单日期</th>
                   <th className="px-5 py-3">账单号</th>
-                  <th className="px-5 py-3">认账字段</th>
+                  <th className="px-5 py-3">平台项目名称</th>
                   <th className="px-5 py-3 text-right">开票金额</th>
                 </tr>
               </thead>
@@ -199,8 +203,7 @@ export default function InvoiceReviewPage() {
                     <td className="px-5 py-3 tabular-nums">{allocation.billDate}</td>
                     <td className="px-5 py-3 font-mono text-xs">{allocation.billNo || "-"}</td>
                     <td className="max-w-md px-5 py-3">
-                      <span className="text-slate-400">{allocation.descriptionFieldName}：</span>
-                      {allocation.description || "-"}
+                      {orderCandidateByBillDetailId.get(allocation.billDetailId)?.platformProjectNames.join("、") || "-"}
                     </td>
                     <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-800">
                       {formatAmount(allocation.reservedAmount)}
@@ -235,6 +238,17 @@ export default function InvoiceReviewPage() {
           <InvoiceTicketPreview data={preview} />
         </div>
       </section>
+
+      <InvoiceApplicantInformation
+        requestId={requestId}
+        applicantId={review.applicantId}
+        applicantName={review.applicantName}
+        applicantPhone={review.applicantPhone}
+        applicantEmail={review.applicantEmail}
+        mailingAddress={review.mailingAddress}
+        remarks={review.remarks}
+        className="mt-5"
+      />
 
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6">
         <p className="text-xs text-slate-400">

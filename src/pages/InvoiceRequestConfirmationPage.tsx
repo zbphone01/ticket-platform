@@ -1,15 +1,11 @@
 import {
   ArrowLeft,
   Clock3,
-  Mail,
-  MapPin,
-  MessageSquareText,
-  Phone,
   Trash2,
-  UserRound,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
+import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInformation";
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
@@ -85,14 +81,6 @@ export default function InvoiceRequestConfirmationPage() {
   }
 
   const canManage = Number(user?.id) === request.applicantId;
-  const applicantDetails = [
-    { label: "申请人姓名", value: request.applicantName, icon: UserRound },
-    { label: "申请人手机号", value: request.applicantPhone || "-", icon: Phone },
-    { label: "申请人邮箱", value: request.applicantEmail || "-", icon: Mail },
-    { label: "邮寄地址", value: request.mailingAddress || "-", icon: MapPin },
-    { label: "备注", value: request.remarks || "-", icon: MessageSquareText },
-  ];
-
   return (
     <section className="mx-auto max-w-[1280px]" aria-labelledby="request-confirmation-title">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
@@ -139,40 +127,16 @@ export default function InvoiceRequestConfirmationPage() {
         mode="waiting"
       />
 
-      <section
-        className="mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]"
-        aria-labelledby="applicant-information-heading"
-      >
-        <div className="border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
-          <h2
-            id="applicant-information-heading"
-            className="flex items-center gap-2 text-base font-semibold text-slate-800"
-          >
-            <UserRound className="size-4 text-sky-600" aria-hidden="true" />
-            申请人信息
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">以下为提交开票请求时填写的联系人信息。</p>
-        </div>
-        <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3">
-          {applicantDetails.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div
-                className={item.label === "邮寄地址" || item.label === "备注" ? "sm:col-span-2 lg:col-span-3" : ""}
-                key={item.label}
-              >
-                <dt className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <Icon className="size-3.5" aria-hidden="true" />
-                  {item.label}
-                </dt>
-                <dd className="mt-1.5 whitespace-pre-wrap break-words text-sm text-slate-700">
-                  {item.value}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
-      </section>
+      <InvoiceApplicantInformation
+        requestId={requestId}
+        applicantId={request.applicantId}
+        applicantName={request.applicantName}
+        applicantPhone={request.applicantPhone}
+        applicantEmail={request.applicantEmail}
+        mailingAddress={request.mailingAddress}
+        remarks={request.remarks}
+        className="mt-5"
+      />
 
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6">
         <div>
