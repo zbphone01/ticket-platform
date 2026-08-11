@@ -12,6 +12,7 @@ import {
 import { getMonthDateRange, toLiteralLikePattern } from "./invoiceFlowLookup";
 import { resolveInvoiceFlowRecognitionSource } from "./invoiceFlowRecognition";
 import { shouldRequireFlowConfirmation, shouldWaitForRecognition } from "./invoiceMatchDecision";
+import { formatSimulatedInvoiceNo } from "./invoiceNumber";
 
 export type InvoiceRequestStatus =
   | "queued"
@@ -81,6 +82,7 @@ type InvoiceRequestRow = RowDataPacket & {
   amountMode: StoredInvoiceAmountMode;
   requestedAmount: string;
   invoiceAmount: string;
+  invoiceNo: string | null;
   title: string | null;
   taxNo: string | null;
   applicantId: number;
@@ -250,6 +252,8 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
   pendingAmount: string | null;
   invoicedFlowAmount: string | null;
   availableAmount: string | null;
+  refundRequestId: number | null;
+  redFlushedAt: string | null;
 }>) {
   return {
     id: Number(row.id),
@@ -265,6 +269,7 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
     amountMode: row.amountMode,
     requestedAmount: Number(row.requestedAmount || 0),
     invoiceAmount: Number(row.invoiceAmount || 0),
+    invoiceNo: row.invoiceNo,
     title: row.title,
     taxNo: row.taxNo,
     applicantId: Number(row.applicantId),
@@ -286,6 +291,8 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
     submittedAt: row.submittedAt,
     matchedAt: row.matchedAt,
     invoicedAt: row.invoicedAt,
+    refundRequestId: row.refundRequestId ? Number(row.refundRequestId) : null,
+    redFlushedAt: row.redFlushedAt || null,
   };
 }
 
@@ -305,6 +312,7 @@ async function selectRequestById(connection: Awaited<ReturnType<typeof createMys
        amount_mode AS amountMode,
        requested_amount AS requestedAmount,
        invoice_amount AS invoiceAmount,
+       invoice_no AS invoiceNo,
        title,
        tax_no AS taxNo,
        applicant_id AS applicantId,
@@ -347,6 +355,7 @@ async function selectRequestByIdForUpdate(
        amount_mode AS amountMode,
        requested_amount AS requestedAmount,
        invoice_amount AS invoiceAmount,
+       invoice_no AS invoiceNo,
        title,
        tax_no AS taxNo,
        applicant_id AS applicantId,
@@ -429,6 +438,7 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
          amount_mode AS amountMode,
          requested_amount AS requestedAmount,
          invoice_amount AS invoiceAmount,
+         invoice_no AS invoiceNo,
          title,
          tax_no AS taxNo,
          applicant_id AS applicantId,
@@ -540,6 +550,8 @@ export async function listInvoiceRequests() {
       selectedReferenceNo: string | null;
       selectedTransactionTime: string | null;
       selectedCounterpartyName: string | null;
+      refundRequestId: number | null;
+      redFlushedAt: string | null;
     }>>(
       `SELECT
          ir.id,
@@ -556,6 +568,7 @@ export async function listInvoiceRequests() {
          ir.amount_mode AS amountMode,
          ir.requested_amount AS requestedAmount,
          ir.invoice_amount AS invoiceAmount,
+         ir.invoice_no AS invoiceNo,
          ir.title,
          ir.tax_no AS taxNo,
          ir.applicant_id AS applicantId,
@@ -574,11 +587,16 @@ export async function listInvoiceRequests() {
          selected_candidate.bank_name AS selectedBankName,
          selected_candidate.reference_no AS selectedReferenceNo,
          selected_candidate.transaction_time AS selectedTransactionTime,
-         selected_candidate.counterparty_name AS selectedCounterpartyName
+         selected_candidate.counterparty_name AS selectedCounterpartyName,
+         refund.id AS refundRequestId,
+         refund.red_flushed_at AS redFlushedAt
        FROM invoice_requests ir
        LEFT JOIN invoice_flow_candidates selected_candidate
          ON selected_candidate.request_id = ir.id
         AND selected_candidate.is_selected = 1
+       LEFT JOIN invoice_refund_requests refund
+         ON refund.invoice_request_id = ir.id
+        AND refund.status = 'red_flushed'
        ORDER BY ir.id DESC
        LIMIT 500`,
     );
@@ -645,6 +663,7 @@ export async function getInvoiceRequestDetail(requestId: number) {
          ir.amount_mode AS amountMode,
          ir.requested_amount AS requestedAmount,
          ir.invoice_amount AS invoiceAmount,
+         ir.invoice_no AS invoiceNo,
          ir.title,
          ir.tax_no AS taxNo,
          ir.applicant_id AS applicantId,
@@ -1024,6 +1043,7 @@ export async function reserveFlowForRequest(
          amount_mode AS amountMode,
          requested_amount AS requestedAmount,
          invoice_amount AS invoiceAmount,
+         invoice_no AS invoiceNo,
          title,
          tax_no AS taxNo,
          applicant_id AS applicantId,
@@ -1621,6 +1641,7 @@ export async function markInvoiceIssued(
          amount_mode AS amountMode,
          requested_amount AS requestedAmount,
          invoice_amount AS invoiceAmount,
+         invoice_no AS invoiceNo,
          title,
          tax_no AS taxNo,
          applicant_id AS applicantId,
@@ -1786,16 +1807,18 @@ export async function markInvoiceIssued(
         request.selectedBankFlowId,
       ],
     );
+    const invoiceNo = request.invoiceNo || formatSimulatedInvoiceNo();
     await connection.execute(
       `UPDATE invoice_requests
        SET status = 'invoice_success',
            invoice_amount = ?,
+           invoice_no = ?,
            reviewed_at = COALESCE(reviewed_at, NOW()),
            invoiced_at = NOW(),
            failure_code = NULL,
            failure_message = NULL
        WHERE id = ?`,
-      [formatCents(invoiceCents), requestId],
+      [formatCents(invoiceCents), invoiceNo, requestId],
     );
     await addStatusEvent(
       connection,

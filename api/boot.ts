@@ -8,6 +8,7 @@ import { createContext } from "./context";
 import { env } from "./lib/env";
 import { startInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { startInvoiceOrderLookupWorker } from "./lib/invoiceOrderLookupQueue";
+import { startRefundLookupWorker } from "./lib/refundLookupQueue";
 import { appRouter } from "./router";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
@@ -15,6 +16,7 @@ const app = new Hono<{ Bindings: HttpBindings }>();
 if (env.databaseUrl) {
   startInvoiceMatchWorker();
   startInvoiceOrderLookupWorker();
+  startRefundLookupWorker();
 }
 
 app.use("/api/trpc/*", async (context) => {

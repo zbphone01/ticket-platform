@@ -15,3 +15,10 @@ export function getInvoiceOrderLookupConsumerLockName(sharedHeavyLockName: strin
   }
   return sharedHeavyLockName.replace(/:heavy:v1$/, ":invoice-order-lookup:v1");
 }
+
+export function getInvoiceRefundLookupConsumerLockName(sharedHeavyLockName: string) {
+  if (!/:heavy:v1$/.test(sharedHeavyLockName)) {
+    throw new Error("数据库重任务锁名称无效，无法生成退款查找消费者锁");
+  }
+  return sharedHeavyLockName.replace(/:heavy:v1$/, ":invoice-refund-lookup:v1");
+}

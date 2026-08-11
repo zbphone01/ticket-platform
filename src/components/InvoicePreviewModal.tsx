@@ -53,14 +53,21 @@ function maskInvoiceIdentifier(value: string) {
   return value.replace(/[a-zA-Z0-9]/g, "x");
 }
 
-export function InvoiceTicketPreview({ data }: { data: InvoicePreviewData }) {
+export function InvoiceTicketPreview({
+  data,
+  maskIdentifiers = true,
+}: {
+  data: InvoicePreviewData;
+  maskIdentifiers?: boolean;
+}) {
+  const displayIdentifier = (value: string) => maskIdentifiers ? maskInvoiceIdentifier(value) : value;
   return (
     <div className="min-w-[920px] font-serif text-[13px] text-[#2f2722]">
       <div className="grid grid-cols-2 gap-10 px-1 pb-2 leading-5">
         <dl>
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">票据代码：</dt>
-            <dd className="tabular-nums">{maskInvoiceIdentifier(data.ticketCode)}</dd>
+            <dd className="tabular-nums">{displayIdentifier(data.ticketCode)}</dd>
           </div>
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">交款人统一社会信用代码：</dt>
@@ -74,15 +81,15 @@ export function InvoiceTicketPreview({ data }: { data: InvoicePreviewData }) {
         <dl className="min-w-[280px] justify-self-end">
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">票据号码：</dt>
-            <dd className="tabular-nums">{maskInvoiceIdentifier(data.ticketNo)}</dd>
+            <dd className="tabular-nums">{displayIdentifier(data.ticketNo)}</dd>
           </div>
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">校验码：</dt>
-            <dd>{maskInvoiceIdentifier(data.verificationCode)}</dd>
+            <dd>{displayIdentifier(data.verificationCode)}</dd>
           </div>
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">开票日期：</dt>
-            <dd className="tabular-nums">{maskInvoiceIdentifier(data.invoiceDate)}</dd>
+            <dd className="tabular-nums">{displayIdentifier(data.invoiceDate)}</dd>
           </div>
         </dl>
       </div>

@@ -17,6 +17,9 @@ import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
 import InvoiceRequestConfirmationPage from "./pages/InvoiceRequestConfirmationPage";
 import InvoiceReviewPage from "./pages/InvoiceReviewPage";
 import ManualInvoicePage from "./pages/ManualInvoicePage";
+import NewRefundRequestPage from "./pages/NewRefundRequestPage";
+import RefundRecordsPage from "./pages/RefundRecordsPage";
+import RefundReviewPage from "./pages/RefundReviewPage";
 
 const navigation = [
   { path: "/dashboard", label: "数据面板", icon: BarChart3 },
@@ -108,31 +111,6 @@ function TicketLayout() {
   );
 }
 
-function PlaceholderPage({ title, description, icon: Icon }: {
-  title: string;
-  description: string;
-  icon: typeof BarChart3;
-}) {
-  return (
-    <section aria-labelledby="page-title">
-      <div className="mb-6">
-        <p className="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-sky-600">票据管理</p>
-        <h1 id="page-title" className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
-        <p className="mt-2 text-sm text-slate-500">{description}</p>
-      </div>
-      <div className="flex min-h-[420px] items-center justify-center rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
-        <div className="max-w-sm px-6 text-center">
-          <span className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-sky-50 text-sky-500 ring-1 ring-inset ring-sky-100">
-            <Icon className="size-6" aria-hidden="true" />
-          </span>
-          <h2 className="text-base font-medium text-slate-700">功能页面待建设</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-400">当前页面作为票据系统首版占位，后续可在此接入具体业务功能。</p>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 export default function App() {
   return (
     <Routes>
@@ -146,7 +124,9 @@ export default function App() {
         <Route path="/invoices/:invoiceId/confirm" element={<InvoiceFlowConfirmationPage />} />
         <Route path="/invoices/:invoiceId/order-confirm" element={<InvoiceOrderConfirmationPage />} />
         <Route path="/invoices/:invoiceId/review" element={<InvoiceReviewPage />} />
-        <Route path="/refunds" element={<PlaceholderPage title="退款红冲" description="管理退款票据与红字冲销业务。" icon={RotateCcw} />} />
+        <Route path="/refunds" element={<RefundRecordsPage />} />
+        <Route path="/refunds/new" element={<NewRefundRequestPage />} />
+        <Route path="/refunds/:refundId/review" element={<RefundReviewPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

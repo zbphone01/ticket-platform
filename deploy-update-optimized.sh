@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.17-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.18-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -177,6 +177,9 @@ const REQUIRED_TABLES = [
   "invoice_order_claims",
   "invoice_order_candidates",
   "invoice_order_allocations",
+  "invoice_refund_requests",
+  "invoice_refund_lookup_tasks",
+  "invoice_refund_status_events",
 ];
 
 function parseDatabaseUrl(rawValue, variableName) {
@@ -233,6 +236,7 @@ async function main() {
   let descriptionColumnCount = 0;
   let orderClaimColumnCount = 0;
   let orderFactColumnCount = 0;
+  let invoiceNoColumnCount = 0;
   let invalidOrderArchiveTables = [];
   let runningTaskCount = 0;
   let waitingTaskCount = 0;
@@ -278,6 +282,15 @@ async function main() {
        ) AS count`,
     );
     orderFactColumnCount = Number(factColumnRows[0]?.count ?? 0);
+
+    const [invoiceNoColumnRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_requests'
+         AND column_name = 'invoice_no'`,
+    );
+    invoiceNoColumnCount = Number(invoiceNoColumnRows[0]?.count ?? 0);
     const [archiveColumnRows] = await connection.query(
       `SELECT archive.table_name AS tableName
        FROM information_schema.tables archive
@@ -306,6 +319,8 @@ async function main() {
            SELECT status FROM invoice_match_tasks
            UNION ALL
            SELECT status FROM invoice_order_lookup_tasks
+           UNION ALL
+           SELECT status FROM invoice_refund_lookup_tasks
          ) all_tasks`,
       );
       runningTaskCount = Number(taskRows[0]?.runningTaskCount ?? 0);
@@ -319,7 +334,8 @@ async function main() {
   console.log(
     `数据库检查结果：表=${requiredTableCount}/${REQUIRED_TABLES.length}，`
       + `描述字段=${descriptionColumnCount}/2，开票窄表字段=${orderClaimColumnCount}/4，`
-      + `订单事实字段=${orderFactColumnCount}/3，异常归档表=${invalidOrderArchiveTables.length}，`
+      + `订单事实字段=${orderFactColumnCount}/3，模拟票据号码字段=${invoiceNoColumnCount}/1，`
+      + `异常归档表=${invalidOrderArchiveTables.length}，`
       + `运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
   );
@@ -342,6 +358,11 @@ async function main() {
   if (orderFactColumnCount !== 3) {
     hardFailures.push(
       `认账订单事实字段不完整：bill_details 两个其他单号和 order_files 字段快照应为 3 列，实际为 ${orderFactColumnCount} 列`,
+    );
+  }
+  if (invoiceNoColumnCount !== 1) {
+    hardFailures.push(
+      `模拟票据号码字段不完整：invoice_requests.invoice_no 应为 1 列，实际为 ${invoiceNoColumnCount} 列`,
     );
   }
   if (invalidOrderArchiveTables.length > 0) {

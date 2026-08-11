@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   getInvoiceLookupConsumerLockName,
   getInvoiceOrderLookupConsumerLockName,
+  getInvoiceRefundLookupConsumerLockName,
   getInvoiceLookupExecutionMode,
 } from "./invoiceLookupQueuePolicy.ts";
 
@@ -21,6 +22,10 @@ test("开票查找消费者锁沿用数据库隔离范围且满足 MySQL 名称�
   assert.match(
     getInvoiceOrderLookupConsumerLockName("finance-db:0123456789abcdef:heavy:v1"),
     /^finance-db:[0-9a-f]{16}:invoice-order-lookup:v1$/,
+  );
+  assert.match(
+    getInvoiceRefundLookupConsumerLockName("finance-db:0123456789abcdef:heavy:v1"),
+    /^finance-db:[0-9a-f]{16}:invoice-refund-lookup:v1$/,
   );
 });
 

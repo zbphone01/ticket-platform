@@ -5,6 +5,7 @@ import {
   LoaderCircle,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
@@ -22,7 +23,8 @@ type InvoiceStatus =
   | "invoicing"
   | "invoice_success"
   | "match_failed"
-  | "cancelled";
+  | "cancelled"
+  | "red_flushed";
 
 type DisplayRecord = {
   id: number;
@@ -42,6 +44,7 @@ type DisplayRecord = {
   amountMode: "specified" | "full_available" | "unspecified";
   applicantId: number;
   invoiceMethod: "bank_flow" | "order";
+  refundRequestId: number | null;
 };
 
 const statusStyles: Record<InvoiceStatus, {
@@ -93,6 +96,11 @@ const statusStyles: Record<InvoiceStatus, {
     label: "已取消",
     icon: AlertCircle,
     className: "bg-slate-100 text-slate-500 ring-slate-200",
+  },
+  red_flushed: {
+    label: "已红冲",
+    icon: RotateCcw,
+    className: "bg-rose-50 text-rose-700 ring-rose-200",
   },
 };
 
@@ -208,10 +216,14 @@ function StatusBadge({
       : `/invoices/${record.id}/confirm`
     : record.status === "pending_review"
       ? `/invoices/${record.id}/review`
+      : record.status === "red_flushed" && record.refundRequestId
+        ? `/refunds/${record.refundRequestId}/review`
       : undefined;
   const destinationLabel = record.status === "pending_confirmation"
     ? "确认页"
-    : "审核页";
+    : record.status === "red_flushed"
+      ? "红冲详情页"
+      : "审核页";
 
   if (to) {
     return (
@@ -277,9 +289,10 @@ export default function InvoiceRecordsPage() {
     amountMode: record.amountMode,
     title: record.title || "-",
     taxNo: record.taxNo || "-",
-    status: record.status,
+    status: record.refundRequestId ? "red_flushed" : record.status,
     applicantId: record.applicantId,
     invoiceMethod: record.invoiceMethod,
+    refundRequestId: record.refundRequestId,
   }));
 
   return (

@@ -18,6 +18,10 @@ test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /TARGET_APP_VERSION/);
   assert.match(deployScript, /invoice_order_lookup_tasks/);
   assert.match(deployScript, /invoice_order_claims/);
+  assert.match(deployScript, /invoice_refund_requests/);
+  assert.match(deployScript, /invoice_refund_lookup_tasks/);
+  assert.match(deployScript, /invoice_refund_status_events/);
+  assert.match(deployScript, /invoiceNoColumnCount/);
   assert.match(deployScript, /orderClaimColumnCount/);
   assert.match(deployScript, /invoice_other_order_no_1/);
   assert.match(deployScript, /invoice_order_no_field_snapshot/);

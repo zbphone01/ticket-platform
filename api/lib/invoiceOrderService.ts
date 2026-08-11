@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
 import { formatCents, toCents } from "./invoiceAmounts";
+import { formatSimulatedInvoiceNo } from "./invoiceNumber";
 import {
   displayInvoiceOrderDescriptionFieldName,
   resolveInvoiceOrderDescriptionFieldName,
@@ -47,6 +48,7 @@ type OrderRequestRow = RowDataPacket & {
   amountMode: "specified";
   requestedAmount: string;
   invoiceAmount: string;
+  invoiceNo: string | null;
   title: string;
   taxNo: string;
   applicantId: number;
@@ -323,6 +325,7 @@ async function selectOrderRequest(connection: Connection, requestId: number, for
        amount_mode AS amountMode,
        requested_amount AS requestedAmount,
        invoice_amount AS invoiceAmount,
+       invoice_no AS invoiceNo,
        title,
        tax_no AS taxNo,
        applicant_id AS applicantId,
@@ -355,6 +358,7 @@ function publicRequest(row: OrderRequestRow) {
     amountMode: row.amountMode,
     requestedAmount: Number(row.requestedAmount || 0),
     invoiceAmount: Number(row.invoiceAmount || 0),
+    invoiceNo: row.invoiceNo,
     title: row.title,
     taxNo: row.taxNo,
     applicantId: Number(row.applicantId),
@@ -369,6 +373,8 @@ function publicRequest(row: OrderRequestRow) {
     submittedAt: row.submittedAt,
     matchedAt: row.matchedAt,
     invoicedAt: row.invoicedAt,
+    refundRequestId: null,
+    redFlushedAt: null,
     arrivalDate: null,
     arrivalMonth: null,
     accountName: null,
@@ -1642,12 +1648,13 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
       `UPDATE invoice_order_claims SET status = 'invoiced' WHERE request_id = ? AND status = 'reserved'`,
       [requestId],
     );
+    const invoiceNo = request.invoiceNo || formatSimulatedInvoiceNo();
     await connection.execute(
       `UPDATE invoice_requests
-       SET status = 'invoice_success', invoice_amount = ?, reviewed_at = COALESCE(reviewed_at, NOW()),
+       SET status = 'invoice_success', invoice_amount = ?, invoice_no = ?, reviewed_at = COALESCE(reviewed_at, NOW()),
            invoiced_at = NOW(), failure_code = NULL, failure_message = NULL
        WHERE id = ?`,
-      [formatCents(totalCents), requestId],
+      [formatCents(totalCents), invoiceNo, requestId],
     );
     await addStatusEvent(
       connection,
