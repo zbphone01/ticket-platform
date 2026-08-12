@@ -20,3 +20,10 @@ export function getShanghaiYearBounds(year: number) {
     end: `${year + 1}-01-01 00:00:00`,
   };
 }
+
+export function getShanghaiYearDateBounds(year: number) {
+  return {
+    start: `${year}-01-01`,
+    end: `${year + 1}-01-01`,
+  };
+}

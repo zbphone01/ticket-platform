@@ -46,10 +46,24 @@ export const sessions = mysqlTable("sessions", {
 
 export type User = typeof users.$inferSelect;
 
+export const bankAccounts = mysqlTable("bank_accounts", {
+  id: serial("id").primaryKey(),
+  bankName: varchar("bank_name", { length: 50 }).notNull(),
+  accountNo: varchar("account_no", { length: 100 }).notNull(),
+  accountAlias: varchar("account_alias", { length: 200 }).default("").notNull(),
+  sourceType: mysqlEnum("source_type", ["upload", "manual"]).default("manual").notNull(),
+  isDefault: boolean("is_default").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  bankAccountUniqueIdx: uniqueIndex("ba_bank_account_uq").on(table.bankName, table.accountNo),
+}));
+
 export const bankFlows = mysqlTable("bank_flows", {
   id: serial("id").primaryKey(),
   taskId: bigint("task_id", { mode: "number", unsigned: true }).notNull(),
   bankName: varchar("bank_name", { length: 50 }).notNull(),
+  bankAccountId: bigint("bank_account_id", { mode: "number", unsigned: true }),
   referenceNo: varchar("reference_no", { length: 100 }).notNull(),
   transactionTime: varchar("transaction_time", { length: 30 }).notNull(),
   income: decimal("income", { precision: 18, scale: 2 }).notNull(),

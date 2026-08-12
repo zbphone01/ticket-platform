@@ -31,30 +31,6 @@ const currentYear = Number(new Intl.DateTimeFormat("en-US", {
 }).format(new Date()));
 const availableYears = Array.from({ length: 5 }, (_, index) => currentYear - index);
 
-const bankDonationData: InvoiceSummary[] = [
-  {
-    name: "工商银行公益捐赠账户",
-    incomeAmount: 1684520,
-    invoicedAmount: 1246800,
-    invoicedCount: 238,
-    availableAmount: 437720,
-  },
-  {
-    name: "招商银行公益捐赠账户",
-    incomeAmount: 932680,
-    invoicedAmount: 718500,
-    invoicedCount: 157,
-    availableAmount: 214180,
-  },
-  {
-    name: "建设银行项目捐赠账户",
-    incomeAmount: 526300,
-    invoicedAmount: 392600,
-    invoicedCount: 89,
-    availableAmount: 133700,
-  },
-];
-
 const metricAccentStyles = {
   sky: {
     icon: "bg-sky-100 text-sky-700 ring-sky-200",
@@ -200,6 +176,9 @@ export default function DashboardPage() {
   const publicPlatformSummaryQuery = trpc.dashboard.publicPlatformSummary.useQuery({
     year: selectedYear,
   });
+  const bankDonationSummaryQuery = trpc.dashboard.bankDonationSummary.useQuery({
+    year: selectedYear,
+  });
   const publicPlatformData: InvoiceSummary[] = (publicPlatformSummaryQuery.data?.items || []).map((item) => ({
     id: item.platformId,
     name: item.name,
@@ -214,6 +193,30 @@ export default function DashboardPage() {
     : unmappedIncome && unmappedIncome.resultCount > 0
       ? `按认账设置汇总 ${selectedYear} 年度收入与开票情况；另有 ${formatCount(unmappedIncome.resultCount)} 条入账结果未归属公益平台`
       : `按认账设置汇总 ${selectedYear} 年度收入与开票情况`;
+  const bankDonationData: InvoiceSummary[] = (bankDonationSummaryQuery.data?.items || []).map((item) => ({
+    id: item.bankName,
+    name: item.bankName,
+    incomeAmount: item.incomeAmount,
+    invoicedAmount: item.invoicedAmount,
+    invoicedCount: item.invoicedCount,
+    availableAmount: item.availableAmount,
+  }));
+  const unmappedBankDonation = bankDonationSummaryQuery.data?.unmapped;
+  const unmappedBankDonationParts = [
+    unmappedBankDonation && unmappedBankDonation.incomeResultCount > 0
+      ? `${formatCount(unmappedBankDonation.incomeResultCount)} 条直捐入账结果`
+      : null,
+    unmappedBankDonation && unmappedBankDonation.invoicedCount > 0
+      ? `${formatCount(unmappedBankDonation.invoicedCount)} 张流水开票`
+      : null,
+  ].filter((item): item is string => Boolean(item));
+  const bankDonationDescription = bankDonationSummaryQuery.error
+    ? "银行直捐统计加载失败"
+    : `按认账平台银行/到账账号设置汇总 ${selectedYear} 年度直捐收入与流水开票${
+      unmappedBankDonationParts.length > 0
+        ? `；另有 ${unmappedBankDonationParts.join("、")} 未归属配置银行`
+        : ""
+    }`;
   const ticketMetrics = [
     {
       label: "今年已开票数",
@@ -333,9 +336,12 @@ export default function DashboardPage() {
         />
         <SummaryTable
           title="银行直捐开票数据"
-          description={`按银行到账户汇总 ${selectedYear} 年度直捐开票情况`}
-          firstColumnLabel="到账户名"
+          description={bankDonationDescription}
+          firstColumnLabel="银行"
+          finalColumnLabel="年度未开票差额"
           data={bankDonationData}
+          totals={bankDonationSummaryQuery.data?.totals}
+          emptyMessage={bankDonationSummaryQuery.isLoading ? "正在加载银行直捐统计..." : "暂无银行配置"}
           icon={Landmark}
           iconClassName="bg-emerald-50 text-emerald-600 ring-emerald-100"
         />

@@ -2,8 +2,13 @@ import type { RowDataPacket } from "mysql2";
 import { createMysqlConnection } from "../queries/connection";
 import {
   getShanghaiYearBounds,
+  getShanghaiYearDateBounds,
   DASHBOARD_METRICS_SQL,
 } from "./dashboardMetrics.ts";
+import {
+  BANK_DONATION_SUMMARY_SQL,
+  BANK_DONATION_UNMAPPED_SQL,
+} from "./dashboardBankDonations.ts";
 import {
   PUBLIC_PLATFORM_SUMMARY_SQL,
   PUBLIC_PLATFORM_TOTAL_INVOICE_COUNT_SQL,
@@ -32,6 +37,21 @@ type PublicPlatformUnmappedRow = RowDataPacket & {
 };
 
 type PublicPlatformInvoiceCountRow = RowDataPacket & {
+  invoicedCount: number | string;
+};
+
+type BankDonationSummaryRow = RowDataPacket & {
+  bankName: string;
+  incomeAmount: number | string;
+  resultCount: number | string;
+  invoicedAmount: number | string;
+  invoicedCount: number | string;
+};
+
+type BankDonationUnmappedRow = RowDataPacket & {
+  incomeResultCount: number | string;
+  incomeAmount: number | string;
+  invoicedAmount: number | string;
   invoicedCount: number | string;
 };
 
@@ -104,6 +124,68 @@ export async function getPublicPlatformSummary(year: number) {
       unmappedIncome: {
         resultCount: Number(unmappedRows[0]?.resultCount || 0),
         incomeAmount: Number(unmappedRows[0]?.incomeAmount || 0),
+      },
+    };
+  } finally {
+    await connection.end();
+  }
+}
+
+export async function getBankDonationSummary(year: number) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.query("SET time_zone = '+08:00'");
+    const incomeBounds = getShanghaiYearDateBounds(year);
+    const invoiceBounds = getShanghaiYearBounds(year);
+    const parameters = [
+      incomeBounds.start,
+      incomeBounds.end,
+      invoiceBounds.start,
+      invoiceBounds.end,
+    ];
+    const [rows, unmappedRows] = await Promise.all([
+      connection.query<BankDonationSummaryRow[]>(
+        BANK_DONATION_SUMMARY_SQL,
+        parameters,
+      ).then(([result]) => result),
+      connection.query<BankDonationUnmappedRow[]>(
+        BANK_DONATION_UNMAPPED_SQL,
+        parameters,
+      ).then(([result]) => result),
+    ]);
+    const items = rows.map((row) => {
+      const incomeCents = toCents(row.incomeAmount || 0);
+      const invoicedCents = toCents(row.invoicedAmount || 0);
+      return {
+        bankName: row.bankName,
+        incomeAmount: incomeCents / 100,
+        invoicedAmount: invoicedCents / 100,
+        invoicedCount: Number(row.invoicedCount || 0),
+        availableAmount: (incomeCents - invoicedCents) / 100,
+        resultCount: Number(row.resultCount || 0),
+      };
+    });
+    const totalCents = items.reduce((result, item) => ({
+      income: result.income + toCents(item.incomeAmount),
+      invoiced: result.invoiced + toCents(item.invoicedAmount),
+      available: result.available + toCents(item.availableAmount),
+      invoicedCount: result.invoicedCount + item.invoicedCount,
+    }), { income: 0, invoiced: 0, available: 0, invoicedCount: 0 });
+    const unmapped = unmappedRows[0];
+    return {
+      year,
+      items,
+      totals: {
+        incomeAmount: totalCents.income / 100,
+        invoicedAmount: totalCents.invoiced / 100,
+        availableAmount: totalCents.available / 100,
+        invoicedCount: totalCents.invoicedCount,
+      },
+      unmapped: {
+        incomeResultCount: Number(unmapped?.incomeResultCount || 0),
+        incomeAmount: toCents(unmapped?.incomeAmount || 0) / 100,
+        invoicedCount: Number(unmapped?.invoicedCount || 0),
+        invoicedAmount: toCents(unmapped?.invoicedAmount || 0) / 100,
       },
     };
   } finally {
