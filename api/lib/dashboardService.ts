@@ -4,11 +4,35 @@ import {
   getShanghaiYearBounds,
   DASHBOARD_METRICS_SQL,
 } from "./dashboardMetrics.ts";
+import {
+  PUBLIC_PLATFORM_SUMMARY_SQL,
+  PUBLIC_PLATFORM_TOTAL_INVOICE_COUNT_SQL,
+  PUBLIC_PLATFORM_UNMAPPED_INCOME_SQL,
+} from "./dashboardPublicPlatforms.ts";
+import { toCents } from "./invoiceAmounts.ts";
 
 type InvoiceCountRow = RowDataPacket & {
   issuedCount: number | string;
   redFlushedCount: number | string;
   pendingReviewCount: number | string;
+};
+
+type PublicPlatformSummaryRow = RowDataPacket & {
+  platformId: string;
+  name: string;
+  incomeAmount: number | string;
+  resultCount: number | string;
+  invoicedAmount: number | string;
+  invoicedCount: number | string;
+};
+
+type PublicPlatformUnmappedRow = RowDataPacket & {
+  resultCount: number | string;
+  incomeAmount: number | string;
+};
+
+type PublicPlatformInvoiceCountRow = RowDataPacket & {
+  invoicedCount: number | string;
 };
 
 export async function getDashboardMetrics(year: number) {
@@ -25,6 +49,62 @@ export async function getDashboardMetrics(year: number) {
       issuedCount: Number(rows[0]?.issuedCount ?? 0),
       redFlushedCount: Number(rows[0]?.redFlushedCount ?? 0),
       pendingReviewCount: Number(rows[0]?.pendingReviewCount ?? 0),
+    };
+  } finally {
+    await connection.end();
+  }
+}
+
+export async function getPublicPlatformSummary(year: number) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.query("SET time_zone = '+08:00'");
+    const { start, end } = getShanghaiYearBounds(year);
+    const [rows, unmappedRows, totalInvoiceCountRows] = await Promise.all([
+      connection.query<PublicPlatformSummaryRow[]>(
+        PUBLIC_PLATFORM_SUMMARY_SQL,
+        [start, end, start, end],
+      ).then(([result]) => result),
+      connection.query<PublicPlatformUnmappedRow[]>(
+        PUBLIC_PLATFORM_UNMAPPED_INCOME_SQL,
+        [start, end],
+      ).then(([result]) => result),
+      connection.query<PublicPlatformInvoiceCountRow[]>(
+        PUBLIC_PLATFORM_TOTAL_INVOICE_COUNT_SQL,
+        [start, end],
+      ).then(([result]) => result),
+    ]);
+    const items = rows.map((row) => {
+      const incomeCents = toCents(row.incomeAmount || 0);
+      const invoicedCents = toCents(row.invoicedAmount || 0);
+      return {
+        platformId: row.platformId,
+        name: row.name,
+        incomeAmount: incomeCents / 100,
+        invoicedAmount: invoicedCents / 100,
+        invoicedCount: Number(row.invoicedCount || 0),
+        availableAmount: (incomeCents - invoicedCents) / 100,
+        resultCount: Number(row.resultCount || 0),
+      };
+    });
+    const totalCents = items.reduce((result, item) => ({
+      income: result.income + toCents(item.incomeAmount),
+      invoiced: result.invoiced + toCents(item.invoicedAmount),
+      available: result.available + toCents(item.availableAmount),
+    }), { income: 0, invoiced: 0, available: 0 });
+    return {
+      year,
+      items,
+      totals: {
+        incomeAmount: totalCents.income / 100,
+        invoicedAmount: totalCents.invoiced / 100,
+        availableAmount: totalCents.available / 100,
+        invoicedCount: Number(totalInvoiceCountRows[0]?.invoicedCount || 0),
+      },
+      unmappedIncome: {
+        resultCount: Number(unmappedRows[0]?.resultCount || 0),
+        incomeAmount: Number(unmappedRows[0]?.incomeAmount || 0),
+      },
     };
   } finally {
     await connection.end();

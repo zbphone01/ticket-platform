@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.20-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.21-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -181,6 +181,7 @@ const REQUIRED_TABLES = [
   "invoice_refund_lookup_tasks",
   "invoice_refund_status_events",
   "invoice_payment_vouchers",
+  "invoice_platform_allocations",
 ];
 
 function parseDatabaseUrl(rawValue, variableName) {
@@ -242,6 +243,10 @@ async function main() {
   let voucherBlobColumnCount = 0;
   let voucherUniqueIndexCount = 0;
   let voucherForeignKeyCount = 0;
+  let platformAllocationColumnCount = 0;
+  let platformAllocationUniqueIndexCount = 0;
+  let platformAllocationIndexCount = 0;
+  let platformAllocationForeignKeyCount = 0;
   let invalidOrderArchiveTables = [];
   let runningTaskCount = 0;
   let waitingTaskCount = 0;
@@ -327,6 +332,40 @@ async function main() {
          AND referenced_table_name = 'invoice_requests'`,
     );
     voucherForeignKeyCount = Number(voucherForeignKeyRows[0]?.count ?? 0);
+    const [platformAllocationColumnRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_platform_allocations'
+         AND column_name IN (
+           'id', 'request_id', 'platform_id', 'platform_name_snapshot',
+           'invoiced_amount', 'created_at', 'updated_at'
+         )`,
+    );
+    platformAllocationColumnCount = Number(platformAllocationColumnRows[0]?.count ?? 0);
+    const [platformAllocationIndexRows] = await connection.query(
+      `SELECT
+         COUNT(DISTINCT CASE
+           WHEN index_name = 'ipa_request_platform_uq' AND non_unique = 0 THEN index_name
+         END) AS uniqueIndexCount,
+         COUNT(DISTINCT CASE
+           WHEN index_name = 'ipa_platform_request_idx' THEN index_name
+         END) AS platformIndexCount
+       FROM information_schema.statistics
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_platform_allocations'`,
+    );
+    platformAllocationUniqueIndexCount = Number(platformAllocationIndexRows[0]?.uniqueIndexCount ?? 0);
+    platformAllocationIndexCount = Number(platformAllocationIndexRows[0]?.platformIndexCount ?? 0);
+    const [platformAllocationForeignKeyRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.key_column_usage
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_platform_allocations'
+         AND constraint_name = 'ipa_request_fk'
+         AND referenced_table_name = 'invoice_requests'`,
+    );
+    platformAllocationForeignKeyCount = Number(platformAllocationForeignKeyRows[0]?.count ?? 0);
     const [archiveColumnRows] = await connection.query(
       `SELECT archive.table_name AS tableName
        FROM information_schema.tables archive
@@ -373,6 +412,8 @@ async function main() {
       + `订单事实字段=${orderFactColumnCount}/3，模拟票据号码字段=${invoiceNoColumnCount}/1，`
       + `支付凭证字段=${voucherColumnCount}/11，唯一索引=${voucherUniqueIndexCount}/1，`
       + `外键=${voucherForeignKeyCount}/1，BLOB字段=${voucherBlobColumnCount}/0，`
+      + `公益平台分配字段=${platformAllocationColumnCount}/7，唯一索引=${platformAllocationUniqueIndexCount}/1，`
+      + `平台索引=${platformAllocationIndexCount}/1，外键=${platformAllocationForeignKeyCount}/1，`
       + `异常归档表=${invalidOrderArchiveTables.length}，`
       + `运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
@@ -416,6 +457,18 @@ async function main() {
   }
   if (voucherForeignKeyCount !== 1) {
     hardFailures.push(`支付凭证申请外键不完整：实际为 ${voucherForeignKeyCount} 条`);
+  }
+  if (platformAllocationColumnCount !== 7) {
+    hardFailures.push(`公益平台开票分配表字段不完整：应为 7 列，实际为 ${platformAllocationColumnCount} 列`);
+  }
+  if (platformAllocationUniqueIndexCount !== 1) {
+    hardFailures.push(`公益平台开票分配唯一索引不完整：实际为 ${platformAllocationUniqueIndexCount} 条`);
+  }
+  if (platformAllocationIndexCount !== 1) {
+    hardFailures.push(`公益平台开票分配平台索引不完整：实际为 ${platformAllocationIndexCount} 条`);
+  }
+  if (platformAllocationForeignKeyCount !== 1) {
+    hardFailures.push(`公益平台开票分配申请外键不完整：实际为 ${platformAllocationForeignKeyCount} 条`);
   }
   if (invalidOrderArchiveTables.length > 0) {
     hardFailures.push(`以下订单月归档表缺少两个其他单号字段：${invalidOrderArchiveTables.join("、")}`);

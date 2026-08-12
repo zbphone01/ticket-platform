@@ -298,15 +298,21 @@ export const invoiceRouter = createRouter({
     }),
 
   markIssued: authedQuery
-    .input(z.object({ requestId: z.number().int().positive() }))
+    .input(z.object({
+      requestId: z.number().int().positive(),
+      platformAllocations: z.array(z.object({
+        platformId: z.string().trim().min(1).max(20),
+        amount: z.number().positive().max(9999999999999999),
+      })).max(100).default([]),
+    }))
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.role !== "finance" && ctx.user.role !== "admin") {
         throw new TRPCError({ code: "FORBIDDEN", message: "只有财务人员或管理员可以确认开票" });
       }
       try {
         return await getInvoiceRequestMethod(input.requestId) === "order"
-          ? await markInvoiceOrderIssued(input.requestId, Number(ctx.user.id))
-          : await markInvoiceIssued(input.requestId, Number(ctx.user.id));
+          ? await markInvoiceOrderIssued(input.requestId, Number(ctx.user.id), input.platformAllocations)
+          : await markInvoiceIssued(input.requestId, Number(ctx.user.id), input.platformAllocations);
       } catch (error) {
         businessError(error);
       }

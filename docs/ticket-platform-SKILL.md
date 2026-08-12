@@ -3,7 +3,7 @@ name: ticket-platform
 description: 票据管理系统的项目知识与维护指南，记录当前已实现功能、共享认证、双因素验证、会话管理、前后端路由、数据库边界、构建和部署关键逻辑。处理本项目的功能开发、认证调整、数据库映射、界面修改、构建打包、部署或排错时使用。
 ---
 
-# 票据管理系统 v0.1.20-local
+# 票据管理系统 v0.1.21-local
 
 ## 使用原则
 
@@ -16,16 +16,16 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 ## 项目状态
 
 - 本地项目：`/Users/zhangbin/Documents/票据系统`
-- 当前版本：`v0.1.20-local`，版本号来源于 `package.json` 和 `package-lock.json`。
+- 当前版本：`v0.1.21-local`，版本号来源于 `package.json` 和 `package-lock.json`。
 - Skill 文件：`docs/ticket-platform-SKILL.md`
-- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.20-local.md`
-- 当前部署说明：`docs/DEPLOY_v0.1.20-local.md`
+- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.21-local.md`
+- 当前部署说明：`docs/DEPLOY_v0.1.21-local.md`
 - 默认开发与服务端口：`3002`
 - PM2 应用名：`ticket-platform`
 - 服务端构建入口：`dist/ticketBoot.js`
 - 前端构建目录：`dist/public/`
-- 当前发布包：`releases/ticket-platform-v0.1.20-local.tar.gz`
-- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.20-local.sh`
+- 当前发布包：`releases/ticket-platform-v0.1.21-local.tar.gz`
+- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.21-local.sh`
 - 基础业务表迁移脚本：`migrate-v0.1.2-invoice-flow-queue.sql`
 - 全额开票模式增量迁移脚本：`migrate-v0.1.4-invoice-amount-mode.sql`
 - 流水模糊查找增量迁移脚本：`migrate-v0.1.5-invoice-fuzzy-lookup.sql`
@@ -38,6 +38,7 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - 通用订单单号字段迁移脚本：`migrate-v0.1.13-generic-order-no-fields.sql`
 - 退款红冲增量迁移脚本：`migrate-v0.1.18-refund-red-flush.sql`
 - 支付凭证增量迁移脚本：`migrate-v0.1.19-payment-voucher.sql`
+- 公益平台汇总增量迁移脚本：`migrate-v0.1.21-public-platform-summary.sql`
 - 推荐部署脚本：`deploy-update-optimized.sh`
 
 ## 当前功能范围
@@ -49,7 +50,9 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - 支持验证器动态码二次登录，以及二次登录票据过期和错误次数限制。
 - 支持服务端会话创建、浏览器会话恢复、受保护路由和退出登录。
 - 登录后显示票据系统顶部导航、当前用户名称或用户名、角色名称和退出入口。
-- 数据面板的“今年已开票数”、“今年退款红冲票据数”和“待审开票数”已接入真实统计。已开票数按所选上海自然年统计 `invoice_requests.status = 'invoice_success'` 且 `invoiced_at` 位于年度范围内的审核通过开票请求，红冲不从原开票数中扣减；退款红冲数按 `invoice_refund_requests.status = 'red_flushed'` 及 `red_flushed_at` 年度范围统计关联开票记录；待审数直接统计当前 `invoice_requests.status = 'pending_review'` 的开票请求，不受年度选择影响。公益平台和银行到账户汇总数据尚未接入真实业务数据。
+- 数据面板的“今年已开票数”、“今年退款红冲票据数”和“待审开票数”已接入真实统计。已开票数按所选上海自然年统计 `invoice_requests.status = 'invoice_success'` 且 `invoiced_at` 位于年度范围内的审核通过开票请求，红冲不从原开票数中扣减；退款红冲数按 `invoice_refund_requests.status = 'red_flushed'` 及 `red_flushed_at` 年度范围统计关联开票记录；待审数直接统计当前 `invoice_requests.status = 'pending_review'` 的开票请求，不受年度选择影响。
+- 数据面板“公益平台开票数据”第一列完整读取认账平台 `fundraising_platforms` 当前设置并按 `platform_id` 排序，无年度数据的平台仍显示为 0。年度收入以 `match_results.entry_time` 的上海自然年为边界，只汇总“捐赠收入 + 互联网募捐平台”和“订单退款”，金额固定使用 `split_amount`，订单退款保留负数；平台归属从认账结果保存的平台项目编号关联 `projects.platform_id`，不能按展示名称猜测。无法唯一关联的平台收入不计入正常平台行，并由接口返回未归属笔数和金额。
+- 公益平台年度开票金额读取确认开票事务保存的 `invoice_platform_allocations`。单一公益平台自动归属全部票面金额；识别到多个公益平台时，财务必须在审核页逐平台填写金额，服务端按整数分校验合计等于实际开票金额后才允许确认。没有公益平台的银行直捐不写平台分配；无法唯一归属的历史成功开票迁移时不猜测。平台“已开票数量”按平台统计去重票据数，合计行重新按申请去重；“年度未开票差额”只是同年度收入减已开票金额，不等同于跨年度真实可开票余额。红冲继续不冲减原开票统计。
 - 已接入真实的人工流水开票申请、数据库记录、匹配队列、候选确认、待审和确认开票状态流转。流水和订单提交均只在事务内创建“排队中”申请及持久化查找任务，前端提示已经进入查找队列；用户关闭弹窗后统一返回开票记录列表。后台任务执行期间申请对用户继续显示“排队中”，查找完成后直接进入“等待认账”“待确认”“待审核”或“匹配失败”等业务状态；旧数据中的“匹配中”只作兼容并按“排队中”展示。开票记录页在有运行中任务时每 3 秒刷新。
 - 开票记录表格的状态列随表格正常滚动，各状态沿用带颜色区分的“图标 + 状态文字”胶囊样式，不额外展示后台状态提示文案；列表不设置独立“银行”列，“流水号”列对流水开票依次展示银行名称、流水号和到账户名，对订单开票显示“-”；“订单号”列只展示订单申请输入的订单号，流水开票显示“-”。申请人点击“等待认账”胶囊会启动一次人工认账复查，详情与取消入口单独保留，待确认和待审核状态仍点击胶囊进入对应页面。流水或订单匹配失败时，列表不展示持久化失败详情，“匹配失败”胶囊使用失败提示图标，申请人悬浮时提示“点击进行重试”并可点击重新进入查找队列；其他用户只读查看状态。
 - 流水查找分为精确查找和模糊查找。精确查找保留“到账日期 + 到账户名”和“银行 + 流水号”：前者以自然日为范围并与 `bank_flows.counterparty_name` 精确匹配，后者按银行名称和 `reference_no` 精确匹配。模糊查找只提交到账月份和到账户名关键字，以自然月为时间范围并按户名包含关键字查询；关键字中的 `%`、`_` 和转义字符按原字符匹配。只允许收入金额大于 0 的流水进入候选，候选同时保留未认账、金额不足或已占用原因供状态判断。
@@ -84,7 +87,7 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 
 ### 尚未实现
 
-- `/dashboard` 的渠道汇总表尚未接入真实指标或业务数据。
+- `/dashboard` 的银行到账户汇总表尚未接入真实指标或业务数据。
 - 流水或订单待审页的“确认开票”目前只记录本系统中的实际开票金额、成功状态和模拟票据号码，退款审核通过也只记录本系统红冲状态；尚未对接外部电子票据开具、红字冲销、票据文件下载或真实票据信息回写。
 - 待开发的第三方开票链路应把服务端统一生成的票据预览字段传给第三方平台，并以对方返回的票据代码、票据号码、校验信息、开票日期和票据文件等结果替换本地模拟号码逻辑；不得把前端显示值直接当作可信请求数据。
 - 当前未实现开票记录导入导出。
@@ -235,7 +238,7 @@ refund.approve             管理员或财务变更，审核通过并将整张�
 - `sessions` 通过唯一令牌定位会话，并为令牌和用户 ID 建立索引。
 - `bank_flows`、`match_results`、`recognition_tasks`、`recognition_rules`、`counterparty_records` 和 `multi_day_match_group_flows` 是认账平台共享表。票据系统读取银行流水匹配字段、认账状态、认账来源证据和审核页票据预览所需的 NC 项目名称，用于排除明细认账银行到账；不修改认账结果及认账平台配置。
 - `order_files` 是认账平台的订单上传文件元数据表，不是开票记录表。票据系统只读取规则、明细包类型和上传时固化的 `invoice_order_no_field_snapshot`，用于解释历史订单的三个单号字段名。
-- 票据业务表包括 `invoice_requests`、`invoice_payment_vouchers`、`invoice_match_tasks`、`invoice_order_lookup_tasks`、`invoice_flow_candidates`、`invoice_flow_allocations`、`invoice_order_request_inputs`、`invoice_order_candidates`、`invoice_order_allocations`、`invoice_order_claims`、`invoice_status_events`、`invoice_refund_requests`、`invoice_refund_lookup_tasks` 和 `invoice_refund_status_events`；订单事实直查增量脚本为 `migrate-v0.1.16-order-fact-lookup.sql`，退款红冲增量脚本为 `migrate-v0.1.18-refund-red-flush.sql`，支付凭证增量脚本为 `migrate-v0.1.19-payment-voucher.sql`。
+- 票据业务表包括 `invoice_requests`、`invoice_payment_vouchers`、`invoice_match_tasks`、`invoice_order_lookup_tasks`、`invoice_flow_candidates`、`invoice_flow_allocations`、`invoice_platform_allocations`、`invoice_order_request_inputs`、`invoice_order_candidates`、`invoice_order_allocations`、`invoice_order_claims`、`invoice_status_events`、`invoice_refund_requests`、`invoice_refund_lookup_tasks` 和 `invoice_refund_status_events`；订单事实直查增量脚本为 `migrate-v0.1.16-order-fact-lookup.sql`，退款红冲增量脚本为 `migrate-v0.1.18-refund-red-flush.sql`，支付凭证增量脚本为 `migrate-v0.1.19-payment-voucher.sql`，公益平台汇总增量脚本为 `migrate-v0.1.21-public-platform-summary.sql`。
 - `invoice_requests.lookup_mode` 使用 `exact` 或 `fuzzy` 区分查找模式；模糊查找使用 `account_name_month_keyword` 查找方式和 `arrival_month` 保存自然月。`amount_mode` 使用 `specified`、`full_available` 或 `unspecified`，其中 `unspecified` 只允许用于模糊申请完成信息补录前。票据抬头、税号和手机号在数据库中允许暂时为空，但进入待审核前必须在确认事务中补齐。
 - `invoice_match_tasks` 只保存流水查找任务；`invoice_order_lookup_tasks` 只保存订单查找任务；`invoice_refund_lookup_tasks` 只保存退款票据定位任务。三张队列表分别保留申请唯一索引、`status + available_at + id` 调度索引和租约索引。申请、输入数据和对应任务必须在同一事务内创建。
 - `invoice_requests` 是开票请求主表，集中保存 ID、请求时间、开票来源、开票方式、查找流水信息、申请金额和抬头至备注等开票资料；一对多的候选流水、选中流水分配、申请订单号、订单候选和订单分配仍保存在子表，通过详情接口聚合返回。`invoice_no` 是新增在主表上的可空票据号码字段，不建索引。
@@ -259,6 +262,7 @@ refund.approve             管理员或财务变更，审核通过并将整张�
 - 升级到 `v0.1.13-local` 前，必须在窄表目标库执行 `migrate-v0.1.13-generic-order-no-fields.sql`；配置 `TICKET_DATABASE_URL` 时使用该库，否则使用 `DATABASE_URL`。迁移把热窄表和全部现存月归档窄表的四类旧字段收敛为订单号、其他单号1、其他单号2，删除旧商户订单号列；脚本可重复执行，但应用回退到 v0.1.12 前必须先恢复迁移前数据库备份。
 - 启用退款红冲前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.18-refund-red-flush.sql`。该迁移给 `invoice_requests` 增加可空且无索引的 `invoice_no`，并创建退款请求、查找任务和状态事件表；不回填历史票据号码，不修改认账事实。回退应用时可保留新增字段和表，避免丢失已产生的退款审计记录。
 - 启用支付凭证前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.19-payment-voucher.sql`，并为应用进程准备持久化且可写的凭证目录。回退应用时可保留表和文件；删除表、目录或孤立文件属于独立数据清理，必须先备份并确认引用关系。
+- 启用公益平台年度收入与开票汇总前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.21-public-platform-summary.sql`。迁移新增 `invoice_platform_allocations` 并仅回填能够唯一解析一个公益平台的历史成功开票；无法唯一解析的历史数据保持未归属。回退应用时保留该表不影响旧代码；删除表会永久丢失已确认的平台归属审计记录。
 - `migrate-v0.1.10-drop-legacy-order-index.sql` 会直接删除 `invoice_order_identifiers` 和 `invoice_order_index_jobs` 及其全部数据、索引和外键，属于不可逆的第二阶段清理。只有认账平台 v10.68 或更高版本、票据平台 v0.1.10 或更高版本均已部署、两端源码不再引用旧表、新投影任务无失败或活动任务并完成旧表备份时才能执行；执行后回退票据 v0.1.9 前必须先从备份恢复两张旧表。
 - 不要直接使用 `drizzle schema push` 代替可审查、可回滚的迁移脚本。
 
@@ -303,6 +307,7 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 - `v0.1.18-local` 新增测试阶段的 14 位模拟票据号码、退款红冲持久化队列、淡红色列表、按票据号码或已开票订单号定位、整票审核红冲和开票记录联动。部署前必须执行 `migrate-v0.1.18-refund-red-flush.sql`；本版本不新增 npm 依赖、环境变量、端口或 PM2 配置。
 - `v0.1.19-local` 取消订单开票对支付渠道、规则 ID 和明细包类型的限制；新增支付凭证上传、服务端 WebP 压缩、受保护预览、开票成功页及待审页申请人信息，并统一订单待审页的平台项目名称口径。部署前必须执行 `migrate-v0.1.19-payment-voucher.sql`，新增生产依赖 `sharp` 和可选持久化目录变量 `INVOICE_PAYMENT_VOUCHER_DIR`；不修改端口或 PM2 应用名。
 - `v0.1.20-local` 将数据面板的年度已开票数、年度退款红冲票据数和当前待审开票数接入真实统计，年度边界按上海自然年计算，红冲不扣减原已开票数；订单开票在待审、成功和红冲详情票据预览中按订单分配日期显示单日或“最早日期至最晚日期”。本版本不新增数据库迁移、npm 依赖、环境变量、端口或 PM2 配置。
+- `v0.1.21-local` 将数据面板“公益平台开票数据”接入认账平台公益平台设置和入账结果，按上海自然年实时汇总 `split_amount`、开票金额、去重票据数及年度未开票差额；确认开票时固化单平台或多平台金额归属。部署前必须执行 `migrate-v0.1.21-public-platform-summary.sql`；本版本不新增 npm 依赖、环境变量、端口或 PM2 配置。
 - `deploy-update-optimized.sh` 默认部署到 `/home/ubuntu/ticket-platform`，允许通过 `APP_DIR`、`PM2_NAME`、`APP_PORT` 和 `ACCESS_HOST` 覆盖。
 - 部署前检查压缩包路径安全、禁止目录、预构建入口、前端资源和锁文件。
 - 发布包文件名必须符合 `ticket-platform-vX.Y.Z-local.tar.gz`，其中版本必须与暂存 `package.json`、`package-lock.json` 根版本、切换后的正式目录版本一致。健康检查除 HTML、认证接口和入口资源可访问外，还必须逐字节比较线上入口脚本与本次发布产物，任一不一致都触发自动回滚。
@@ -322,7 +327,7 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 | 文件 | 职责 |
 | --- | --- |
 | `src/App.tsx` | 路由保护、导航框架和业务页面入口 |
-| `src/pages/DashboardPage.tsx` | 数据面板已开票数、红冲票据数、待审数真实统计和渠道汇总示例 |
+| `src/pages/DashboardPage.tsx` | 数据面板票据数量、公益平台真实年度汇总和银行到账户汇总示例 |
 | `src/pages/InvoiceRecordsPage.tsx` | 真实流水开票记录、状态轮询和后续操作入口 |
 | `src/pages/InvoiceRequestConfirmationPage.tsx` | 等待认账请求详情和取消请求 |
 | `src/pages/InvoiceFlowConfirmationPage.tsx` | 银行流水候选确认和模糊申请信息补录 |
@@ -341,7 +346,8 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 | `src/providers/trpc.tsx` | tRPC 与 TanStack Query 客户端配置 |
 | `api/authRouter.ts` | 登录、动态码验证、会话创建和退出接口 |
 | `api/dashboardRouter.ts` | 数据面板受保护统计接口 |
-| `api/lib/dashboardService.ts` | 统计已开票数、红冲票据数和当前待审核开票请求 |
+| `api/lib/dashboardService.ts` | 统计票据数量及公益平台年度收入、开票金额和未开票差额 |
+| `api/lib/dashboardPublicPlatforms.ts` | 公益平台收入、开票分配和未归属收入的年度统计 SQL |
 | `api/lib/loginSecurity.ts` | 进程内 IP 登录限速和账号锁定阈值 |
 | `api/lib/twoFactor.ts` | 双因素密钥解密与动态码验证 |
 | `api/lib/twoFactorLoginTickets.ts` | 进程内二次登录票据生命周期 |
@@ -366,6 +372,7 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 | `api/lib/invoicePaymentVoucherImage.ts` | 支付凭证真实格式校验、旋转、元数据剔除与 WebP 压缩 |
 | `api/lib/invoicePaymentVoucherService.ts` | 支付凭证内容寻址存储、不可变关联与读取权限 |
 | `api/lib/invoiceAmounts.ts` | 按分计算待审、已开票和可开票金额 |
+| `api/lib/invoicePlatformAllocations.ts` | 解析稳定公益平台、按分校验多平台归属并保存开票分配 |
 | `api/context.ts` | 从 Cookie 构造 tRPC 用户上下文 |
 | `api/boot.ts` | API、静态资源、SPA 回退和生产服务启动 |
 | `db/schema.ts` | 共享认证、银行流水和票据业务表映射 |
@@ -380,7 +387,9 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 | `migrate-v0.1.18-refund-red-flush.sql` | 模拟票据号码字段及退款请求、任务、事件表迁移 |
 | `scripts/migrate-v0.1.18.mjs` | v0.1.18 生产库迁移前检查、SQL 执行和结构回读 |
 | `migrate-v0.1.19-payment-voucher.sql` | 支付凭证元数据表、申请唯一索引和外键迁移 |
+| `migrate-v0.1.21-public-platform-summary.sql` | 公益平台开票分配表及唯一可归属历史成功开票回填 |
 | `scripts/migrate-v0.1.19.mjs` | v0.1.19 生产库迁移前队列检查、SQL 执行和结构回读 |
+| `scripts/migrate-v0.1.21.mjs` | v0.1.21 生产库迁移前队列检查、幂等迁移和结构回读 |
 | `deploy-update-optimized.sh` | 发布包校验、依赖切换、健康检查和回滚 |
 | `scripts/package-release.sh` | 当前版本检查、构建、打包和独立部署脚本生成入口 |
 | `scripts/validate-release-archive.mjs` | 原始 tar 成员、禁止内容、必要文件和版本号校验 |
@@ -394,6 +403,7 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 - 修改模糊查找时，至少覆盖自然月边界、户名关键字特殊字符、单条候选仍进入待确认、未认账候选仍可选择、选择后等待认账及只跟踪所选流水、补录前空值展示、指定金额补录、留空后全额预占和补录事务失败回滚。
 - 修改认账来源限制时，至少覆盖到账认账优先、普通明细认账、同日汇总明细认账、多日汇总明细认账、手动认账、来源未确定、候选禁用、等待认账后退回待确认、预占事务拦截和确认开票释放预占。
 - 修改开票金额逻辑时，至少覆盖指定金额、留空后按实时剩余余额全额预占、待审预占、同一流水多次开票、余额不足和并发复算。
+- 修改公益平台汇总或归属逻辑时，至少覆盖当前设置平台补零、上海年度边界、分账金额防重复、退款负数、平台项目编号映射、未归属收入、单平台自动归属、多平台按分合计、银行直捐无平台分配、历史唯一回填和平台票据数合计去重。
 - 修改开票驳回逻辑时，至少覆盖预占释放、选中流水清除、退回待确认、非财务角色操作，以及与确认开票并发时只能有一个事务成功。
 - 修改等待认账操作时，至少覆盖静止等待、手动启动、重复点击、仍未认账、单条已认账、多条已认账、余额不足、无候选、非申请人操作、升级前 `queued/retry_wait` 任务收敛、任务执行中和取消状态竞争。
 - 修改订单开票时，至少覆盖三类单号任意输入、不同支付渠道和规则 ID、`T+1` 与打包明细、尚未确定归属日期的打包明细、同一输入多明细、多号指向同一明细去重、已开票候选置灰、歧义候选逐项确认、未认账、退款或负数、拆分子明细未全部认账、24 个月月初边界、查询月表限定、开票窄表月归档、匹配失败后申请人重新入队、并发唯一占用、驳回释放和最终开票实时复核。

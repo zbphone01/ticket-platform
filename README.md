@@ -1,13 +1,13 @@
 # 票据管理系统
 
-独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码及按票据号码或已开票订单定位的整票退款红冲流程。数据面板三项票据数量已接入真实统计，渠道汇总仍为演示数据；第三方电子票据开具和真实红冲接口尚未接入。
+独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码及按票据号码或已开票订单定位的整票退款红冲流程。数据面板三项票据数量及公益平台年度收入、开票汇总已接入真实统计，银行到账户汇总仍为演示数据；第三方电子票据开具和真实红冲接口尚未接入。
 
 ## 文档入口
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.20-local.md)：`v0.1.20-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.20-local.md)：`v0.1.20-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.21-local.md)：`v0.1.21-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.21-local.md)：`v0.1.21-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
@@ -16,6 +16,8 @@
 启用模拟票据号码和退款红冲前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.18-refund-red-flush.sql`。订单号退款只查询状态为已开票的 `invoice_order_claims` 热表及其月归档表，不查询未开票订单或原始 `bill_details` 事实表。
 
 启用人工开票支付凭证前，必须执行 `migrate-v0.1.19-payment-voucher.sql`。图片会在服务端压缩为最长边不超过 1200px、单张不超过 600KB 的 WebP，默认保存在项目下 `uploads/payment-vouchers/`；生产环境可通过 `INVOICE_PAYMENT_VOUCHER_DIR` 指向独立持久化目录。该目录不进入 Git 或发布包，必须单独备份并保证应用进程可写。
+
+启用公益平台年度收入和开票汇总前，必须执行 `migrate-v0.1.21-public-platform-summary.sql`。迁移只新增票据侧 `invoice_platform_allocations`，并回填能够唯一定位公益平台的历史成功开票；不会修改认账平台的公益平台、平台项目或入账结果。无法唯一归属的历史票据不作猜测。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -42,6 +44,7 @@ npm install
 # migrate-v0.1.16-order-fact-lookup.sql
 # migrate-v0.1.18-refund-red-flush.sql
 # migrate-v0.1.19-payment-voucher.sql
+# migrate-v0.1.21-public-platform-summary.sql
 # 仅旧 TICKET_DATABASE_URL 指向另一数据库时，在旧票据库执行：
 # migrate-v0.1.16-drop-recognized-invoice-projection.sql
 npm run dev

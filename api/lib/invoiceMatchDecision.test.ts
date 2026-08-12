@@ -150,6 +150,23 @@ test("待审核页在票据预览下方展示共用申请人信息", () => {
   assert.match(reviewPageSource, /remarks=\{review\.remarks\}/);
 });
 
+test("确认开票保存公益平台归属且多平台金额合计必须一致", () => {
+  const reviewPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceReviewPage.tsx", import.meta.url),
+    "utf8",
+  );
+  const invoiceRouterSource = readFileSync(new URL("../invoiceRouter.ts", import.meta.url), "utf8");
+  const flowServiceSource = readFileSync(new URL("./invoiceFlowService.ts", import.meta.url), "utf8");
+  const orderServiceSource = readFileSync(new URL("./invoiceOrderService.ts", import.meta.url), "utf8");
+
+  assert.match(reviewPageSource, />公益平台归属</);
+  assert.match(reviewPageSource, /platformAllocationTotalCents === expectedPlatformAllocationCents/);
+  assert.match(reviewPageSource, /platformAllocations: buildPlatformAllocations\(\)/);
+  assert.match(invoiceRouterSource, /platformAllocations: z\.array/);
+  assert.match(flowServiceSource, /saveInvoicePlatformAllocations\(connection, requestId/);
+  assert.match(orderServiceSource, /saveInvoicePlatformAllocations\(connection, requestId/);
+});
+
 test("精确查找只要匹配到多条原始流水就进入人工确认", () => {
   assert.equal(shouldRequireFlowConfirmation("exact", 3, 1, false), true);
   assert.equal(shouldRequireFlowConfirmation("exact", 3, 2, false), true);

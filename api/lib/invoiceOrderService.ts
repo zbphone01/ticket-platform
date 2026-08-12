@@ -26,6 +26,13 @@ import {
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
 import { collectInvoiceOrderPlatformProjectNames } from "./invoiceOrderPlatformProjects";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
+import {
+  InvoicePlatformAllocationValidationError,
+  normalizeInvoicePlatformAllocations,
+  resolveFundraisingPlatformOptions,
+  saveInvoicePlatformAllocations,
+  type InvoicePlatformAllocationInput,
+} from "./invoicePlatformAllocations";
 
 type Connection = Awaited<ReturnType<typeof createMysqlConnection>>;
 type RequestStatus =
@@ -174,7 +181,8 @@ export class InvoiceOrderConflictError extends Error {
       | "ORDER_NOT_FOUND"
       | "ORDER_NOT_ELIGIBLE"
       | "ORDER_ALREADY_CLAIMED"
-      | "ORDER_SELECTION_INVALID",
+      | "ORDER_SELECTION_INVALID"
+      | "PLATFORM_ALLOCATION_INVALID",
     message: string,
   ) {
     super(message);
@@ -645,6 +653,19 @@ async function loadCandidatePlatformProjectNames(
       platformProjectNameByResult,
     )] as const;
   }));
+}
+
+async function loadOrderFundraisingPlatformOptions(
+  connection: Connection,
+  candidates: CandidateRow[],
+) {
+  const platformProjectNames = await loadCandidatePlatformProjectNames(connection, candidates);
+  return resolveFundraisingPlatformOptions(
+    connection,
+    candidates
+      .filter((candidate) => Boolean(candidate.isSelected))
+      .flatMap((candidate) => platformProjectNames.get(Number(candidate.id)) || []),
+  );
 }
 
 async function loadCurrentOrderRemarkNames(connection: Connection, requestId: number) {
@@ -1286,6 +1307,12 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
       [...candidates, ...allocations],
     );
     const candidatePlatformProjectNames = await loadCandidatePlatformProjectNames(connection, candidates);
+    const fundraisingPlatformOptions = await resolveFundraisingPlatformOptions(
+      connection,
+      candidates
+        .filter((candidate) => Boolean(candidate.isSelected))
+        .flatMap((candidate) => candidatePlatformProjectNames.get(Number(candidate.id)) || []),
+    );
     const snapshotRemarkNames = Array.from(new Set(
       allocations.flatMap((allocation) => jsonArray(allocation.recognitionProjectSnapshot))
         .map((value) => String(value || "").trim())
@@ -1300,6 +1327,7 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
     return {
       ...publicRequest(request),
       orderNos: inputs.map((input) => input.inputOrderNo),
+      fundraisingPlatformOptions,
       orderInputs: inputs.map((input) => ({
         id: Number(input.id),
         inputOrderNo: input.inputOrderNo,
@@ -1566,7 +1594,11 @@ export async function rejectInvoiceOrderReview(requestId: number, actorId: numbe
   return getInvoiceOrderRequestDetail(requestId);
 }
 
-export async function markInvoiceOrderIssued(requestId: number, actorId: number) {
+export async function markInvoiceOrderIssued(
+  requestId: number,
+  actorId: number,
+  platformAllocations: InvoicePlatformAllocationInput[] = [],
+) {
   const connection = await createMysqlConnection();
   try {
     await connection.beginTransaction();
@@ -1638,6 +1670,22 @@ export async function markInvoiceOrderIssued(requestId: number, actorId: number)
         [JSON.stringify(invoiceRemarkNames), requestId],
       );
     }
+    const candidates = await loadCandidates(connection, requestId);
+    const fundraisingPlatformOptions = await loadOrderFundraisingPlatformOptions(connection, candidates);
+    let normalizedPlatformAllocations;
+    try {
+      normalizedPlatformAllocations = normalizeInvoicePlatformAllocations(
+        fundraisingPlatformOptions,
+        platformAllocations,
+        formatCents(totalCents),
+      );
+    } catch (error) {
+      if (error instanceof InvoicePlatformAllocationValidationError) {
+        throw new InvoiceOrderConflictError("PLATFORM_ALLOCATION_INVALID", error.message);
+      }
+      throw error;
+    }
+    await saveInvoicePlatformAllocations(connection, requestId, normalizedPlatformAllocations);
     await connection.execute(
       `UPDATE invoice_order_allocations
        SET status = 'invoiced', invoiced_amount = reserved_amount, invoiced_at = NOW()

@@ -13,6 +13,13 @@ import { getMonthDateRange, toLiteralLikePattern } from "./invoiceFlowLookup";
 import { resolveInvoiceFlowRecognitionSource } from "./invoiceFlowRecognition";
 import { shouldRequireFlowConfirmation, shouldWaitForRecognition } from "./invoiceMatchDecision";
 import { formatSimulatedInvoiceNo } from "./invoiceNumber";
+import {
+  InvoicePlatformAllocationValidationError,
+  normalizeInvoicePlatformAllocations,
+  resolveFundraisingPlatformOptions,
+  saveInvoicePlatformAllocations,
+  type InvoicePlatformAllocationInput,
+} from "./invoicePlatformAllocations";
 
 export type InvoiceRequestStatus =
   | "queued"
@@ -147,6 +154,11 @@ type RecognitionProjectRow = RowDataPacket & {
   incomeProject: string | null;
 };
 
+type RecognitionPlatformProjectRow = RowDataPacket & {
+  platformProjectName: string | null;
+  platformProjectDisplayName: string | null;
+};
+
 type AllocationDbRow = RowDataPacket & {
   id: number;
   requestId: number;
@@ -212,11 +224,35 @@ export class InvoiceFlowConflictError extends Error {
       | "FLOW_NOT_RECOGNIZED"
       | "FLOW_DETAIL_RECOGNITION"
       | "FLOW_AMOUNT_INSUFFICIENT"
-      | "CANDIDATE_NOT_AVAILABLE",
+      | "CANDIDATE_NOT_AVAILABLE"
+      | "PLATFORM_ALLOCATION_INVALID",
     message: string,
   ) {
     super(message);
   }
+}
+
+async function loadFlowFundraisingPlatformOptions(
+  connection: Awaited<ReturnType<typeof createMysqlConnection>>,
+  bankFlowId: number,
+) {
+  const [rows] = await connection.query<RecognitionPlatformProjectRow[]>(
+    `SELECT
+       platform_project_name AS platformProjectName,
+       platform_project_display_name AS platformProjectDisplayName
+     FROM match_results
+     WHERE bank_flow_id = ?
+       AND COALESCE(
+         NULLIF(TRIM(platform_project_display_name), ''),
+         NULLIF(TRIM(platform_project_name), '')
+       ) IS NOT NULL
+     ORDER BY id`,
+    [bankFlowId],
+  );
+  return resolveFundraisingPlatformOptions(
+    connection,
+    rows.map((row) => row.platformProjectDisplayName || row.platformProjectName),
+  );
 }
 
 function cleanOptional(value: string | null | undefined) {
@@ -723,6 +759,7 @@ export async function getInvoiceRequestDetail(requestId: number) {
     );
 
     let recognitionProjectNames: string[] = [];
+    let fundraisingPlatformOptions: Awaited<ReturnType<typeof loadFlowFundraisingPlatformOptions>> = [];
     if (row.selectedBankFlowId) {
       const [recognitionProjectRows] = await connection.query<RecognitionProjectRow[]>(
         `SELECT income_project AS incomeProject
@@ -739,11 +776,16 @@ export async function getInvoiceRequestDetail(requestId: number) {
           .map((project) => project.incomeProject?.trim())
           .filter((project): project is string => Boolean(project)),
       ));
+      fundraisingPlatformOptions = await loadFlowFundraisingPlatformOptions(
+        connection,
+        Number(row.selectedBankFlowId),
+      );
     }
 
     return {
       ...publicRequest(row),
       recognitionProjectNames,
+      fundraisingPlatformOptions,
       candidates: candidateRows.map((candidate) => ({
         id: Number(candidate.id),
         bankFlowId: Number(candidate.bankFlowId),
@@ -1622,6 +1664,7 @@ export async function confirmInvoiceCandidate(
 export async function markInvoiceIssued(
   requestId: number,
   actorId: number,
+  platformAllocations: InvoicePlatformAllocationInput[] = [],
 ) {
   const connection = await createMysqlConnection();
   try {
@@ -1783,6 +1826,25 @@ export async function markInvoiceIssued(
         `流水剩余可开票金额为 ¥${formatCents(otherSummary.availableCents)}`,
       );
     }
+
+    const fundraisingPlatformOptions = await loadFlowFundraisingPlatformOptions(
+      connection,
+      Number(request.selectedBankFlowId),
+    );
+    let normalizedPlatformAllocations;
+    try {
+      normalizedPlatformAllocations = normalizeInvoicePlatformAllocations(
+        fundraisingPlatformOptions,
+        platformAllocations,
+        formatCents(invoiceCents),
+      );
+    } catch (error) {
+      if (error instanceof InvoicePlatformAllocationValidationError) {
+        throw new InvoiceFlowConflictError("PLATFORM_ALLOCATION_INVALID", error.message);
+      }
+      throw error;
+    }
+    await saveInvoicePlatformAllocations(connection, requestId, normalizedPlatformAllocations);
 
     await connection.execute(
       `UPDATE invoice_flow_allocations

@@ -12,6 +12,7 @@ import {
 import { trpc } from "../providers/trpc";
 
 type InvoiceSummary = {
+  id?: string;
   name: string;
   incomeAmount: number;
   invoicedAmount: number;
@@ -19,35 +20,16 @@ type InvoiceSummary = {
   availableAmount: number;
 };
 
+type InvoiceSummaryTotals = Pick<
+  InvoiceSummary,
+  "incomeAmount" | "invoicedAmount" | "invoicedCount" | "availableAmount"
+>;
+
 const currentYear = Number(new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Shanghai",
   year: "numeric",
 }).format(new Date()));
 const availableYears = Array.from({ length: 5 }, (_, index) => currentYear - index);
-
-const publicPlatformData: InvoiceSummary[] = [
-  {
-    name: "腾讯公益",
-    incomeAmount: 1286540,
-    invoicedAmount: 982600,
-    invoicedCount: 412,
-    availableAmount: 303940,
-  },
-  {
-    name: "支付宝公益",
-    incomeAmount: 856320.5,
-    invoicedAmount: 641800.5,
-    invoicedCount: 286,
-    availableAmount: 214520,
-  },
-  {
-    name: "新浪微公益",
-    incomeAmount: 246800,
-    invoicedAmount: 178400,
-    invoicedCount: 96,
-    availableAmount: 68400,
-  },
-];
 
 const bankDonationData: InvoiceSummary[] = [
   {
@@ -112,18 +94,24 @@ function SummaryTable({
   title,
   description,
   firstColumnLabel,
+  finalColumnLabel = "可开票金额",
   data,
+  totals: providedTotals,
+  emptyMessage = "暂无数据",
   icon: Icon,
   iconClassName,
 }: {
   title: string;
   description: string;
   firstColumnLabel: string;
+  finalColumnLabel?: string;
   data: InvoiceSummary[];
+  totals?: InvoiceSummaryTotals;
+  emptyMessage?: string;
   icon: typeof HandHeart;
   iconClassName: string;
 }) {
-  const totals = data.reduce(
+  const totals = providedTotals || data.reduce(
     (result, item) => ({
       incomeAmount: result.incomeAmount + item.incomeAmount,
       invoicedAmount: result.invoicedAmount + item.invoicedAmount,
@@ -153,12 +141,18 @@ function SummaryTable({
               <th className="px-5 py-3.5 text-right font-medium">收入金额</th>
               <th className="px-5 py-3.5 text-right font-medium">开票金额</th>
               <th className="px-5 py-3.5 text-right font-medium">已开票数量</th>
-              <th className="px-6 py-3.5 text-right font-medium">可开票金额</th>
+              <th className="px-6 py-3.5 text-right font-medium">{finalColumnLabel}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {data.map((item) => (
-              <tr key={item.name} className="transition-colors hover:bg-sky-50/40">
+            {data.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-6 py-8 text-center text-sm text-slate-400">
+                  {emptyMessage}
+                </td>
+              </tr>
+            ) : data.map((item) => (
+              <tr key={item.id || item.name} className="transition-colors hover:bg-sky-50/40">
                 <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-slate-700">{item.name}</td>
                 <td className="whitespace-nowrap px-5 py-4 text-right text-sm tabular-nums text-slate-600">
                   {formatAmount(item.incomeAmount)}
@@ -203,6 +197,23 @@ export default function DashboardPage() {
   const summaryMetricsQuery = trpc.dashboard.summaryMetrics.useQuery({
     year: selectedYear,
   });
+  const publicPlatformSummaryQuery = trpc.dashboard.publicPlatformSummary.useQuery({
+    year: selectedYear,
+  });
+  const publicPlatformData: InvoiceSummary[] = (publicPlatformSummaryQuery.data?.items || []).map((item) => ({
+    id: item.platformId,
+    name: item.name,
+    incomeAmount: item.incomeAmount,
+    invoicedAmount: item.invoicedAmount,
+    invoicedCount: item.invoicedCount,
+    availableAmount: item.availableAmount,
+  }));
+  const unmappedIncome = publicPlatformSummaryQuery.data?.unmappedIncome;
+  const publicPlatformDescription = publicPlatformSummaryQuery.error
+    ? "公益平台统计加载失败"
+    : unmappedIncome && unmappedIncome.resultCount > 0
+      ? `按认账设置汇总 ${selectedYear} 年度收入与开票情况；另有 ${formatCount(unmappedIncome.resultCount)} 条入账结果未归属公益平台`
+      : `按认账设置汇总 ${selectedYear} 年度收入与开票情况`;
   const ticketMetrics = [
     {
       label: "今年已开票数",
@@ -311,9 +322,12 @@ export default function DashboardPage() {
       <div className="mt-6 space-y-6">
         <SummaryTable
           title="公益平台开票数据"
-          description={`按公益平台汇总 ${selectedYear} 年度收入与开票情况`}
+          description={publicPlatformDescription}
           firstColumnLabel="公益平台"
+          finalColumnLabel="年度未开票差额"
           data={publicPlatformData}
+          totals={publicPlatformSummaryQuery.data?.totals}
+          emptyMessage={publicPlatformSummaryQuery.isLoading ? "正在加载公益平台统计..." : "暂无公益平台数据"}
           icon={HandHeart}
           iconClassName="bg-violet-50 text-violet-600 ring-violet-100"
         />

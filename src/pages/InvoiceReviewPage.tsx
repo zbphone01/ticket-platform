@@ -4,6 +4,7 @@ import {
   ShieldCheck,
   Undo2,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import {
   InvoiceTicketPreview,
@@ -12,6 +13,7 @@ import {
 import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInformation";
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { useAuth } from "../hooks/useAuth";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
 import { formatRmbUppercase } from "../lib/rmbUppercase";
@@ -34,11 +36,15 @@ export default function InvoiceReviewPage() {
   const { invoiceId } = useParams();
   const requestId = Number(invoiceId);
   const { user } = useAuth();
+  const [platformAmounts, setPlatformAmounts] = useState<Record<string, string>>({});
   const utils = trpc.useUtils();
   const detailQuery = trpc.invoice.detail.useQuery(
     { id: requestId },
     { enabled: Number.isInteger(requestId) && requestId > 0 },
   );
+  useEffect(() => {
+    setPlatformAmounts({});
+  }, [requestId]);
   const review = detailQuery.data;
   const selectedCandidate = review?.invoiceMethod === "bank_flow"
     ? review.candidates.find((candidate) => candidate.isSelected)
@@ -92,6 +98,31 @@ export default function InvoiceReviewPage() {
   const canIssue = user?.role === "finance" || user?.role === "admin";
   const mutationIsPending = markIssuedMutation.isPending || rejectReviewMutation.isPending;
   const previewAmount = review.requestedAmount;
+  const fundraisingPlatformOptions = review.fundraisingPlatformOptions || [];
+  const platformAllocationTotalCents = fundraisingPlatformOptions.length > 1
+    ? fundraisingPlatformOptions.reduce(
+      (total, platform) => total + Math.round(Number(platformAmounts[platform.platformId] || 0) * 100),
+      0,
+    )
+    : Math.round(previewAmount * 100);
+  const expectedPlatformAllocationCents = Math.round(previewAmount * 100);
+  const platformAllocationReady = fundraisingPlatformOptions.length <= 1
+    || platformAllocationTotalCents === expectedPlatformAllocationCents;
+  const buildPlatformAllocations = () => {
+    if (fundraisingPlatformOptions.length === 0) return [];
+    if (fundraisingPlatformOptions.length === 1) {
+      return [{
+        platformId: fundraisingPlatformOptions[0].platformId,
+        amount: previewAmount,
+      }];
+    }
+    return fundraisingPlatformOptions
+      .map((platform) => ({
+        platformId: platform.platformId,
+        amount: Number(platformAmounts[platform.platformId] || 0),
+      }))
+      .filter((allocation) => allocation.amount > 0);
+  };
   const firstRecognitionProjectName = review.recognitionProjectNames[0];
   const recognitionProjectSummary = firstRecognitionProjectName
     ? `${firstRecognitionProjectName}${review.recognitionProjectNames.length > 1 ? " 等" : ""}`
@@ -216,6 +247,65 @@ export default function InvoiceReviewPage() {
         </section>
       )}
 
+      <section className="mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
+        <div className="border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
+          <h2 className="text-base font-semibold text-slate-800">公益平台归属</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            用于数据面板按公益平台汇总已开票金额；未识别到公益平台的银行直捐不会计入公益平台统计。
+          </p>
+        </div>
+        <div className="px-5 py-4 sm:px-6">
+          {fundraisingPlatformOptions.length === 0 ? (
+            <p className="text-sm text-slate-500">本次开票没有可归属的公益平台。</p>
+          ) : fundraisingPlatformOptions.length === 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50/50 px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-slate-700">{fundraisingPlatformOptions[0].name}</p>
+                <p className="mt-0.5 font-mono text-xs text-slate-400">{fundraisingPlatformOptions[0].platformId}</p>
+              </div>
+              <span className="font-semibold tabular-nums text-emerald-700">{formatAmount(previewAmount)}</span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {fundraisingPlatformOptions.map((platform) => (
+                <label
+                  key={platform.platformId}
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-100 px-4 py-3 sm:flex-nowrap"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-slate-700">{platform.name}</span>
+                    <span className="mt-0.5 block font-mono text-xs text-slate-400">{platform.platformId}</span>
+                  </span>
+                  <span className="text-sm text-slate-400">¥</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    className="w-40 text-right tabular-nums"
+                    value={platformAmounts[platform.platformId] || ""}
+                    onChange={(event) => setPlatformAmounts((current) => ({
+                      ...current,
+                      [platform.platformId]: event.target.value,
+                    }))}
+                    placeholder="0.00"
+                  />
+                </label>
+              ))}
+              <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
+                <span className="text-slate-500">归属合计</span>
+                <span className={platformAllocationReady ? "font-semibold text-emerald-700" : "font-semibold text-rose-600"}>
+                  {formatAmount(platformAllocationTotalCents / 100)} / {formatAmount(previewAmount)}
+                </span>
+              </div>
+              {!platformAllocationReady ? (
+                <p className="text-right text-xs text-rose-600">各公益平台归属金额合计必须等于本次实际开票金额。</p>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </section>
+
       <section
         className="mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]"
         aria-labelledby="ticket-preview-heading"
@@ -268,9 +358,16 @@ export default function InvoiceReviewPage() {
           </Button>
           <Button
             type="button"
-            disabled={!canIssue || mutationIsPending}
-            title={canIssue ? undefined : "只有财务人员或管理员可以确认开票"}
-            onClick={() => markIssuedMutation.mutate({ requestId })}
+            disabled={!canIssue || mutationIsPending || !platformAllocationReady}
+            title={!canIssue
+              ? "只有财务人员或管理员可以确认开票"
+              : !platformAllocationReady
+                ? "公益平台归属金额合计必须等于本次开票金额"
+                : undefined}
+            onClick={() => markIssuedMutation.mutate({
+              requestId,
+              platformAllocations: buildPlatformAllocations(),
+            })}
             className="h-10 min-w-28 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
           >
             <CheckCircle2 className="size-4" aria-hidden="true" />

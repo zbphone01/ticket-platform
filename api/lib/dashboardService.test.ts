@@ -5,6 +5,10 @@ import {
   getShanghaiYearBounds,
   DASHBOARD_METRICS_SQL,
 } from "./dashboardMetrics.ts";
+import {
+  PUBLIC_PLATFORM_SUMMARY_SQL,
+  PUBLIC_PLATFORM_UNMAPPED_INCOME_SQL,
+} from "./dashboardPublicPlatforms.ts";
 
 test("年度已开票统计使用上海自然年边界", () => {
   assert.deepEqual(getShanghaiYearBounds(2026), {
@@ -55,5 +59,31 @@ test("数据面板接入三项真实统计", () => {
   assert.doesNotMatch(dashboardSource, /等待财务人员审核/);
   assert.doesNotMatch(dashboardSource, /本年度累计完成开票/);
   assert.doesNotMatch(dashboardSource, /部分为演示数据/);
+  assert.match(dashboardSource, /trpc\.dashboard\.publicPlatformSummary\.useQuery/);
+  assert.doesNotMatch(dashboardSource, /const publicPlatformData: InvoiceSummary\[] = \[/);
+  assert.match(dashboardSource, /finalColumnLabel="年度未开票差额"/);
   assert.match(appRouterSource, /dashboard: dashboardRouter/);
+});
+
+test("公益平台收入按认账结果分账金额和上海年度范围汇总", () => {
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /SUM\(CAST\(result\.split_amount AS DECIMAL\(18,2\)\)\)/);
+  assert.doesNotMatch(PUBLIC_PLATFORM_SUMMARY_SQL, /SUM\([^)]*total_amount/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /result\.entry_time >= \?/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /result\.entry_time < \?/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /result\.income_type = '捐赠收入'/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /result\.donation_source = '互联网募捐平台'/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /result\.income_type = '订单退款'/);
+});
+
+test("公益平台按稳定平台项目编号关联并单列未归属收入", () => {
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /project\.code AS projectCode/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /platform\.platform_id AS platformId/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /FROM fundraising_platforms platform/);
+  assert.match(PUBLIC_PLATFORM_UNMAPPED_INCOME_SQL, /project_map\.platformId IS NULL/);
+});
+
+test("公益平台开票统计读取确认开票时保存的平台分配", () => {
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /FROM invoice_platform_allocations allocation/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /request\.status = 'invoice_success'/);
+  assert.match(PUBLIC_PLATFORM_SUMMARY_SQL, /COUNT\(DISTINCT allocation\.request_id\)/);
 });

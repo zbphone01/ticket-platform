@@ -385,6 +385,19 @@ export const invoiceFlowAllocations = mysqlTable("invoice_flow_allocations", {
   flowStatusIdx: index("ifa_flow_status_idx").on(table.bankFlowId, table.status, table.id),
 }));
 
+export const invoicePlatformAllocations = mysqlTable("invoice_platform_allocations", {
+  id: serial("id").primaryKey(),
+  requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
+  platformId: varchar("platform_id", { length: 20 }).notNull(),
+  platformNameSnapshot: varchar("platform_name_snapshot", { length: 200 }).notNull(),
+  invoicedAmount: decimal("invoiced_amount", { precision: 18, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  requestPlatformUniqueIdx: uniqueIndex("ipa_request_platform_uq").on(table.requestId, table.platformId),
+  platformRequestIdx: index("ipa_platform_request_idx").on(table.platformId, table.requestId),
+}));
+
 export const invoiceStatusEvents = mysqlTable("invoice_status_events", {
   id: serial("id").primaryKey(),
   requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
