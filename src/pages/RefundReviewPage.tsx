@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams } from "react-router";
 import { InvoiceTicketPreview, type InvoicePreviewData } from "../components/InvoicePreviewModal";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
+import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
 import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
@@ -71,7 +72,7 @@ export default function RefundReviewPage() {
     : "-";
   const invoiceAmount = invoice.invoiceAmount > 0 ? invoice.invoiceAmount : invoice.requestedAmount;
   const donationDate = invoice.invoiceMethod === "order"
-    ? `${activeOrderAllocations[0]?.billDate || "-"}${new Set(activeOrderAllocations.map((item) => item.billDate)).size > 1 ? " 等" : ""}`
+    ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
     : selectedFlow?.transactionTime.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || "-";
   const preview: InvoicePreviewData = {
     ticketCode: "xxxxxxxx",

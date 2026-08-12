@@ -6,6 +6,7 @@ import {
   type InvoicePreviewData,
 } from "../components/InvoicePreviewModal";
 import { Button } from "../components/ui/button";
+import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
 import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
@@ -54,9 +55,6 @@ export default function InvoiceSuccessPage() {
   const invoicedOrderAllocations = invoice.invoiceMethod === "order"
     ? invoice.orderAllocations.filter((allocation) => allocation.status === "invoiced")
     : [];
-  const orderBillDates = Array.from(new Set(
-    invoicedOrderAllocations.map((allocation) => allocation.billDate),
-  ));
   const invoiceAmount = invoice.invoiceAmount > 0
     ? invoice.invoiceAmount
     : invoice.requestedAmount;
@@ -65,7 +63,7 @@ export default function InvoiceSuccessPage() {
     ? `${firstRecognitionProjectName}${invoice.recognitionProjectNames.length > 1 ? " 等" : ""}`
     : "-";
   const donationDate = invoice.invoiceMethod === "order"
-    ? `${orderBillDates[0] || "-"}${orderBillDates.length > 1 ? " 等" : ""}`
+    ? formatOrderDonationDateRange(invoicedOrderAllocations.map((allocation) => allocation.billDate))
     : formatDonationDate(selectedFlow?.transactionTime || invoice.selectedTransactionTime);
   const preview: InvoicePreviewData = {
     ticketCode: "xxxxxxxx",

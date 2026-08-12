@@ -1,0 +1,11 @@
+import { z } from "zod";
+import { getDashboardMetrics } from "./lib/dashboardService";
+import { authedQuery, createRouter } from "./middleware";
+
+export const dashboardRouter = createRouter({
+  summaryMetrics: authedQuery
+    .input(z.object({
+      year: z.number().int().min(2000).max(2100),
+    }))
+    .query(({ input }) => getDashboardMetrics(input.year)),
+});

@@ -4,12 +4,12 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronDown,
-  CircleDollarSign,
   Clock3,
+  FileX2,
   HandHeart,
   Landmark,
-  ReceiptText,
 } from "lucide-react";
+import { trpc } from "../providers/trpc";
 
 type InvoiceSummary = {
   name: string;
@@ -19,32 +19,11 @@ type InvoiceSummary = {
   availableAmount: number;
 };
 
-const currentYear = new Date().getFullYear();
+const currentYear = Number(new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+}).format(new Date()));
 const availableYears = Array.from({ length: 5 }, (_, index) => currentYear - index);
-
-const ticketMetrics = [
-  {
-    label: "今年已开票数",
-    value: 1382,
-    description: "本年度累计完成开票",
-    icon: CheckCircle2,
-    accent: "sky",
-  },
-  {
-    label: "当前可开票数",
-    value: 286,
-    description: "票务平台可用票据数",
-    icon: ReceiptText,
-    accent: "emerald",
-  },
-  {
-    label: "待审开票数",
-    value: 17,
-    description: "等待财务人员审核",
-    icon: Clock3,
-    accent: "amber",
-  },
-] as const;
 
 const publicPlatformData: InvoiceSummary[] = [
   {
@@ -109,6 +88,11 @@ const metricAccentStyles = {
     icon: "bg-amber-100 text-amber-700 ring-amber-200",
     glow: "bg-amber-100",
     value: "text-amber-950",
+  },
+  rose: {
+    icon: "bg-rose-100 text-rose-700 ring-rose-200",
+    glow: "bg-rose-100",
+    value: "text-rose-950",
   },
 } as const;
 
@@ -216,6 +200,38 @@ function SummaryTable({
 
 export default function DashboardPage() {
   const [selectedYear, setSelectedYear] = useState(currentYear);
+  const summaryMetricsQuery = trpc.dashboard.summaryMetrics.useQuery({
+    year: selectedYear,
+  });
+  const ticketMetrics = [
+    {
+      label: "今年已开票数",
+      value: summaryMetricsQuery.data?.issuedCount,
+      description: summaryMetricsQuery.error ? "统计加载失败" : null,
+      suffix: null,
+      isReal: true,
+      icon: CheckCircle2,
+      accent: "sky",
+    },
+    {
+      label: "今年退款红冲票据数",
+      value: summaryMetricsQuery.data?.redFlushedCount,
+      description: summaryMetricsQuery.error ? "统计加载失败" : null,
+      suffix: null,
+      isReal: true,
+      icon: FileX2,
+      accent: "rose",
+    },
+    {
+      label: "待审开票数",
+      value: summaryMetricsQuery.data?.pendingReviewCount,
+      description: summaryMetricsQuery.error ? "统计加载失败" : null,
+      suffix: null,
+      isReal: true,
+      icon: Clock3,
+      accent: "amber",
+    },
+  ] as const;
 
   return (
     <section aria-labelledby="dashboard-title">
@@ -242,10 +258,6 @@ export default function DashboardPage() {
               <ChevronDown className="pointer-events-none absolute right-0 top-1/2 size-3 -translate-y-1/2 text-sky-500" aria-hidden="true" />
             </span>
           </label>
-          <div className="flex h-8 items-center gap-2 rounded-full bg-amber-50 px-3 text-xs text-amber-700 ring-1 ring-inset ring-amber-200">
-            <CircleDollarSign className="size-3.5" aria-hidden="true" />
-            当前为演示数据
-          </div>
         </div>
       </div>
 
@@ -259,8 +271,8 @@ export default function DashboardPage() {
           {ticketMetrics.map((metric) => {
             const Icon = metric.icon;
             const styles = metricAccentStyles[metric.accent];
-            const metricLabel = metric.label === "今年已开票数" && selectedYear !== currentYear
-              ? `${selectedYear}年已开票数`
+            const metricLabel = selectedYear !== currentYear
+              ? metric.label.replace("今年", `${selectedYear}年`)
               : metric.label;
             return (
               <article
@@ -275,10 +287,16 @@ export default function DashboardPage() {
                   <div>
                     <p className="text-sm font-medium text-slate-500">{metricLabel}</p>
                     <p className={`mt-3 text-3xl font-semibold tracking-tight tabular-nums ${styles.value}`}>
-                      {formatCount(metric.value)}
-                      <span className="ml-1.5 text-sm font-medium text-slate-400">笔</span>
+                      {metric.value === undefined ? "—" : formatCount(metric.value)}
+                      {metric.suffix ? (
+                        <span className="ml-1.5 text-sm font-medium text-slate-400">{metric.suffix}</span>
+                      ) : null}
                     </p>
-                    <p className="mt-3 text-xs text-slate-400">{metric.description}</p>
+                    {metric.description ? (
+                      <p className={`mt-3 text-xs ${summaryMetricsQuery.error && metric.isReal ? "text-rose-500" : "text-slate-400"}`}>
+                        {metric.description}
+                      </p>
+                    ) : null}
                   </div>
                   <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${styles.icon}`}>
                     <Icon className="size-5" aria-hidden="true" />

@@ -13,6 +13,7 @@ import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInfor
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
+import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
 import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
@@ -101,9 +102,8 @@ export default function InvoiceReviewPage() {
   const orderCandidateByBillDetailId = review.invoiceMethod === "order"
     ? new Map(review.candidates.map((candidate) => [candidate.billDetailId, candidate] as const))
     : new Map();
-  const orderBillDates = Array.from(new Set(activeOrderAllocations.map((allocation) => allocation.billDate)));
   const donationDate = review.invoiceMethod === "order"
-    ? `${orderBillDates[0] || "-"}${orderBillDates.length > 1 ? " 等" : ""}`
+    ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
     : formatDonationDate(selectedCandidate!.transactionTime);
   const preview: InvoicePreviewData = {
     ticketCode: "xxxxxxxx",
