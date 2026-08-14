@@ -6,8 +6,8 @@
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.22-local.md)：`v0.1.22-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.22-local.md)：`v0.1.22-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.24-local.md)：`v0.1.24-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.24-local.md)：`v0.1.24-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
@@ -19,7 +19,9 @@
 
 启用公益平台年度收入和开票汇总前，必须执行 `migrate-v0.1.21-public-platform-summary.sql`。迁移只新增票据侧 `invoice_platform_allocations`，并回填能够唯一定位公益平台的历史成功开票；不会修改认账平台的公益平台、平台项目或入账结果。无法唯一归属的历史票据不作猜测。
 
-银行直捐年度汇总依赖认账平台已有的 `bank_accounts` 和 `bank_flows.bank_account_id`。`v0.1.22-local` 不新增票据侧 SQL 迁移，部署前由独立部署脚本统一只读检查这些共享结构。
+`v0.1.23-local` 新增不认账订单开票来源，依赖认账平台 v10.72 的三张独立不认账表，并通过票据侧迁移把候选、分配和全局占用的唯一身份扩展为“来源类型 + 明细 ID”。
+
+`v0.1.24-local` 新增仅管理员可用的系统设置页，将票据代码、复核人、收款人、自动填写项目信息和自动填写捐赠日期在申请提交时固化到申请快照。启用前必须执行 `migrate-v0.1.24-ticket-information-settings.sql`；历史申请保持兼容，不会被后续设置修改反向改写。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -47,6 +49,9 @@ npm install
 # migrate-v0.1.18-refund-red-flush.sql
 # migrate-v0.1.19-payment-voucher.sql
 # migrate-v0.1.21-public-platform-summary.sql
+# 认账平台 migrate-v10.72-invoice-only-orders.sql（先执行）
+# migrate-v0.1.23-invoice-only-order-source.sql
+# migrate-v0.1.24-ticket-information-settings.sql
 # 仅旧 TICKET_DATABASE_URL 指向另一数据库时，在旧票据库执行：
 # migrate-v0.1.16-drop-recognized-invoice-projection.sql
 npm run dev
@@ -91,6 +96,6 @@ chmod +x deploy-update-optimized-vX-local.sh
 ./deploy-update-optimized-vX-local.sh /应用目录/ticket-platform-vX-local.tar.gz
 ```
 
-测试服务器1和测试服务器2的环境准备、上传、部署、验证及回退命令分别维护在当前版本部署说明中，不在 README 重复。共享表或票据业务表结构发生变化时，必须同步更新显式 SQL 迁移、`db/schema.ts` 和项目 Skill。
+测试服务器1和测试服务器2的环境准备、上传、部署、验证及回退命令分别维护在当前版本部署说明中，不在 README 重复。测试服务器1固定使用本机 `/Users/zhangbin/Documents/测试服务器1密钥/codex.pem`：部署说明中的上传命令使用 `scp -i`，登录命令使用 `ssh -i`；私钥只留在本机，不进入仓库、发布包或上传清单。共享表或票据业务表结构发生变化时，必须同步更新显式 SQL 迁移、`db/schema.ts` 和项目 Skill。
 
 目标 Ubuntu 服务器除 Node.js、npm 和 PM2 外，还需提供 `timeout`、`nice` 和 `ionice`。数据库检查从 `.env` 读取连接信息，不要求在命令行输入或显示密码；正式部署会在切换代码前复查数据库，并核对发布包文件名、包清单版本和线上入口资源一致。部署脚本只在生产依赖实际变化、服务器缺少 `node_modules` 或显式设置 `FORCE_NPM_INSTALL=1` 时执行 `npm ci`；安装前默认要求至少 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode，并通过低优先级、Node 堆上限和总超时保护同机服务。完整阈值和临时覆盖方式见当前部署说明。

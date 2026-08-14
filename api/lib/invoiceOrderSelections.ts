@@ -1,5 +1,11 @@
+import {
+  invoiceOrderDetailKey,
+  type InvoiceOrderSourceType,
+} from "./invoiceOrderSource.ts";
+
 export type InvoiceOrderSelection = {
   inputOrderNo: string;
+  sourceType: InvoiceOrderSourceType;
   billDetailId: number;
 };
 
@@ -10,6 +16,7 @@ type InvoiceOrderInput = {
 
 type InvoiceOrderCandidate = {
   requestInputId: string | number;
+  sourceType: InvoiceOrderSourceType;
   billDetailId: string | number;
   isEligible: boolean | number;
 };
@@ -24,17 +31,22 @@ export function validateInvoiceOrderSelections<T extends InvoiceOrderCandidate>(
   const normalizedSelections = Array.from(new Map(selections.map((selection) => {
     const normalized = {
       inputOrderNo: String(selection.inputOrderNo || "").trim(),
+      sourceType: selection.sourceType,
       billDetailId: Number(selection.billDetailId),
     };
-    return [JSON.stringify([normalized.inputOrderNo, normalized.billDetailId]), normalized];
+    return [JSON.stringify([
+      normalized.inputOrderNo,
+      normalized.sourceType,
+      normalized.billDetailId,
+    ]), normalized];
   })).values());
   const inputByOrderNo = new Map(inputs.map((input) => [input.inputOrderNo, input]));
   const selectedInputOrderNos = new Set(normalizedSelections.map((selection) => selection.inputOrderNo));
-  const candidateByInputId = new Map<number, Map<number, T>>();
+  const candidateByInputId = new Map<number, Map<string, T>>();
   for (const candidate of candidates) {
     const inputId = Number(candidate.requestInputId);
-    const candidatesByDetailId = candidateByInputId.get(inputId) ?? new Map<number, T>();
-    candidatesByDetailId.set(Number(candidate.billDetailId), candidate);
+    const candidatesByDetailId = candidateByInputId.get(inputId) ?? new Map<string, T>();
+    candidatesByDetailId.set(invoiceOrderDetailKey(candidate.sourceType, candidate.billDetailId), candidate);
     candidateByInputId.set(inputId, candidatesByDetailId);
   }
 
@@ -53,7 +65,9 @@ export function validateInvoiceOrderSelections<T extends InvoiceOrderCandidate>(
 
   return normalizedSelections.map((selection) => {
     const input = inputByOrderNo.get(selection.inputOrderNo)!;
-    const candidate = candidateByInputId.get(Number(input.id))?.get(selection.billDetailId);
+    const candidate = candidateByInputId.get(Number(input.id))?.get(
+      invoiceOrderDetailKey(selection.sourceType, selection.billDetailId),
+    );
     if (!candidate || !Boolean(candidate.isEligible)) {
       throw new InvoiceOrderSelectionValidationError(
         `订单号 ${selection.inputOrderNo} 的候选明细不可用`,

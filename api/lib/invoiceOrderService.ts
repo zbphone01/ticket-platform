@@ -25,6 +25,12 @@ import {
 } from "./invoiceOrderRetention";
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
 import { collectInvoiceOrderPlatformProjectNames } from "./invoiceOrderPlatformProjects";
+import {
+  INVOICE_ONLY_ORDER_SOURCE,
+  RECOGNITION_ORDER_SOURCE,
+  invoiceOrderDetailKey,
+  type InvoiceOrderSourceType,
+} from "./invoiceOrderSource";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
 import {
   InvoicePlatformAllocationValidationError,
@@ -33,6 +39,7 @@ import {
   saveInvoicePlatformAllocations,
   type InvoicePlatformAllocationInput,
 } from "./invoicePlatformAllocations";
+import { loadTicketInformationSettingsSnapshot } from "./ticketSettings";
 
 type Connection = Awaited<ReturnType<typeof createMysqlConnection>>;
 type RequestStatus =
@@ -64,6 +71,14 @@ type OrderRequestRow = RowDataPacket & {
   applicantEmail: string | null;
   mailingAddress: string | null;
   remarks: string | null;
+  autoFillProjectInfoSnapshot: number;
+  autoFillDonationDateSnapshot: number;
+  ticketCodeSnapshot: string | null;
+  reviewerModeSnapshot: "review_account" | "custom" | null;
+  customReviewerSnapshot: string | null;
+  payeeSnapshot: string | null;
+  reviewerId: number | null;
+  reviewerAccount: string | null;
   status: RequestStatus;
   failureCode: string | null;
   failureMessage: string | null;
@@ -87,6 +102,7 @@ type CandidateRow = RowDataPacket & {
   billDetailId: number;
   orderFileId: number;
   sourceTable: string;
+  sourceType: InvoiceOrderSourceType;
   partitionDate: string;
   ruleId: number | null;
   ruleName: string;
@@ -117,6 +133,7 @@ type AllocationRow = RowDataPacket & {
   billDetailId: number;
   orderFileId: number;
   sourceTable: string;
+  sourceType: InvoiceOrderSourceType;
   partitionDate: string;
   billNo: string | null;
   billDate: string;
@@ -131,6 +148,7 @@ type AllocationRow = RowDataPacket & {
 };
 
 type ClaimRow = {
+  sourceType: InvoiceOrderSourceType;
   billDetailId: number;
   requestId: number;
   allocationId: number;
@@ -141,6 +159,7 @@ type LiveOrderFact = {
   id: number;
   orderFileId: number;
   sourceTable: string;
+  sourceType: InvoiceOrderSourceType;
   partitionDate: string;
   ruleId: number | null;
   ruleName: string | null;
@@ -192,6 +211,27 @@ export class InvoiceOrderConflictError extends Error {
 function cleanOptional(value: string | null | undefined) {
   const cleaned = String(value ?? "").trim();
   return cleaned || null;
+}
+
+function sourceDetailCondition(
+  rows: Array<{ sourceType: InvoiceOrderSourceType; billDetailId: string | number }>,
+  tableAlias = "",
+) {
+  if (rows.length === 0) throw new Error("订单明细来源条件不能为空");
+  const prefix = tableAlias ? `${tableAlias}.` : "";
+  const idsBySource = new Map<InvoiceOrderSourceType, number[]>();
+  for (const row of rows) {
+    const ids = idsBySource.get(row.sourceType) ?? [];
+    const detailId = Number(row.billDetailId);
+    if (!ids.includes(detailId)) ids.push(detailId);
+    idsBySource.set(row.sourceType, ids);
+  }
+  return {
+    sql: Array.from(idsBySource.entries()).map(([, ids]) => (
+      `(${prefix}source_type = ? AND ${prefix}bill_detail_id IN (${ids.map(() => "?").join(", ")}))`
+    )).join(" OR "),
+    params: Array.from(idsBySource.entries()).flatMap(([sourceType, ids]) => [sourceType, ...ids]),
+  };
 }
 
 function jsonArray(value: unknown): unknown[] {
@@ -247,11 +287,45 @@ async function loadLiveOrderFact(
   connection: Connection,
   billDetailId: number,
   preferredTable: string,
+  sourceType: InvoiceOrderSourceType,
 ) {
+  if (sourceType === INVOICE_ONLY_ORDER_SOURCE) {
+    const [rows] = await connection.query<Array<RowDataPacket & LiveOrderFact>>(
+      `SELECT
+         detail.id,
+         detail.order_file_id AS orderFileId,
+         'invoice_only_order_details' AS sourceTable,
+         'invoice_only' AS sourceType,
+         DATE(detail.order_datetime) AS partitionDate,
+         file.rule_id AS ruleId,
+         rule.rule_name AS ruleName,
+         '不认账' AS detailPackageType,
+         detail.bill_no AS billNo,
+         DATE(detail.order_datetime) AS billDate,
+         detail.description,
+         rule.description_field AS descriptionFieldName,
+         detail.total_amount AS totalAmount,
+         0.00 AS refundAmount,
+         NULL AS matchResultId,
+         NULL AS ruleItemId,
+         'active' AS operationStatus,
+         'normal' AS lifecycleStatus,
+         0 AS splitChildCount,
+         0 AS splitRecognizedChildCount
+       FROM invoice_only_order_details detail
+       INNER JOIN invoice_only_order_files file ON file.id = detail.order_file_id
+       INNER JOIN invoice_only_rules rule ON rule.id = file.rule_id
+       WHERE detail.id = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [billDetailId],
+    );
+    return rows[0] ?? null;
+  }
   for (const tableName of await listDetailTables(connection, preferredTable)) {
     const [rows] = await connection.query<Array<RowDataPacket & Omit<
       LiveOrderFact,
-      "sourceTable" | "descriptionFieldName" | "splitChildCount" | "splitRecognizedChildCount"
+      "sourceTable" | "sourceType" | "descriptionFieldName" | "splitChildCount" | "splitRecognizedChildCount"
     > & { rawData: unknown; keywordField: string | null }>>(
       `SELECT
          bd.id,
@@ -293,6 +367,7 @@ async function loadLiveOrderFact(
     return {
       ...fact,
       sourceTable: tableName,
+      sourceType: RECOGNITION_ORDER_SOURCE,
       descriptionFieldName: resolveInvoiceOrderDescriptionFieldName({
         description: row.description,
         keywordField,
@@ -342,6 +417,14 @@ async function selectOrderRequest(connection: Connection, requestId: number, for
        applicant_email AS applicantEmail,
        mailing_address AS mailingAddress,
        remarks,
+       auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+       auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+       ticket_code_snapshot AS ticketCodeSnapshot,
+       reviewer_mode_snapshot AS reviewerModeSnapshot,
+       custom_reviewer_snapshot AS customReviewerSnapshot,
+       payee_snapshot AS payeeSnapshot,
+       reviewer_id AS reviewerId,
+       reviewer_account AS reviewerAccount,
        status,
        failure_code AS failureCode,
        failure_message AS failureMessage,
@@ -375,6 +458,14 @@ function publicRequest(row: OrderRequestRow) {
     applicantEmail: row.applicantEmail,
     mailingAddress: row.mailingAddress,
     remarks: row.remarks,
+    autoFillProjectInfoSnapshot: Boolean(row.autoFillProjectInfoSnapshot),
+    autoFillDonationDateSnapshot: Boolean(row.autoFillDonationDateSnapshot),
+    ticketCodeSnapshot: row.ticketCodeSnapshot,
+    reviewerModeSnapshot: row.reviewerModeSnapshot,
+    customReviewerSnapshot: row.customReviewerSnapshot,
+    payeeSnapshot: row.payeeSnapshot,
+    reviewerId: row.reviewerId ? Number(row.reviewerId) : null,
+    reviewerAccount: row.reviewerAccount,
     status: row.status,
     failureCode: row.failureCode,
     failureMessage: row.failureMessage,
@@ -423,6 +514,7 @@ async function loadCandidates(connection: Connection, requestId: number, forUpda
        candidate.bill_detail_id AS billDetailId,
        candidate.order_file_id AS orderFileId,
        candidate.source_table AS sourceTable,
+       candidate.source_type AS sourceType,
        candidate.partition_date AS partitionDate,
        candidate.rule_id AS ruleId,
        candidate.rule_name AS ruleName,
@@ -462,6 +554,7 @@ async function loadAllocations(connection: Connection, requestId: number, forUpd
        bill_detail_id AS billDetailId,
        order_file_id AS orderFileId,
        source_table AS sourceTable,
+       source_type AS sourceType,
        partition_date AS partitionDate,
        bill_no AS billNo,
        bill_date AS billDate,
@@ -483,27 +576,33 @@ async function loadAllocations(connection: Connection, requestId: number, forUpd
 
 async function loadIdentifierFieldSnapshots(
   connection: Connection,
-  rows: Array<{ orderFileId: number }>,
+  rows: Array<{ orderFileId: number; sourceType: InvoiceOrderSourceType }>,
 ) {
-  const orderFileIds = Array.from(new Set(rows
-    .map((row) => Number(row.orderFileId))
-    .filter((id) => Number.isInteger(id) && id > 0)));
-  const snapshots = new Map<number, unknown>();
-  if (orderFileIds.length === 0) return snapshots;
-  const placeholders = orderFileIds.map(() => "?").join(", ");
-  const [snapshotRows] = await connection.query<Array<RowDataPacket & {
-    orderFileId: number;
-    fieldSnapshot: unknown;
-  }>>(
-    `SELECT
-       id AS orderFileId,
-       invoice_order_no_field_snapshot AS fieldSnapshot
-     FROM order_files
-     WHERE id IN (${placeholders})`,
-    orderFileIds,
-  );
-  for (const row of snapshotRows) {
-    snapshots.set(Number(row.orderFileId), row.fieldSnapshot);
+  const snapshots = new Map<string, unknown>();
+  for (const sourceType of [RECOGNITION_ORDER_SOURCE, INVOICE_ONLY_ORDER_SOURCE] as const) {
+    const orderFileIds = Array.from(new Set(rows
+      .filter((row) => row.sourceType === sourceType)
+      .map((row) => Number(row.orderFileId))
+      .filter((id) => Number.isInteger(id) && id > 0)));
+    if (orderFileIds.length === 0) continue;
+    const placeholders = orderFileIds.map(() => "?").join(", ");
+    const tableName = sourceType === INVOICE_ONLY_ORDER_SOURCE
+      ? "invoice_only_order_files"
+      : "order_files";
+    const [snapshotRows] = await connection.query<Array<RowDataPacket & {
+      orderFileId: number;
+      fieldSnapshot: unknown;
+    }>>(
+      `SELECT
+         id AS orderFileId,
+         invoice_order_no_field_snapshot AS fieldSnapshot
+       FROM ${tableName}
+       WHERE id IN (${placeholders})`,
+      orderFileIds,
+    );
+    for (const row of snapshotRows) {
+      snapshots.set(invoiceOrderDetailKey(sourceType, row.orderFileId), row.fieldSnapshot);
+    }
   }
   return snapshots;
 }
@@ -513,14 +612,18 @@ async function loadLegacyDescriptionFieldNames(
   rows: Array<{
     billDetailId: number;
     sourceTable: string;
+    sourceType: InvoiceOrderSourceType;
     descriptionFieldName: string | null;
   }>,
 ) {
   const unresolvedIds = new Set(rows
-    .filter((row) => !String(row.descriptionFieldName || "").trim())
+    .filter((row) => (
+      row.sourceType === RECOGNITION_ORDER_SOURCE
+      && !String(row.descriptionFieldName || "").trim()
+    ))
     .map((row) => Number(row.billDetailId))
     .filter((id) => Number.isInteger(id) && id > 0));
-  const resolved = new Map<number, string>();
+  const resolved = new Map<string, string>();
   if (unresolvedIds.size === 0) return resolved;
 
   const [tableRows] = await connection.query<Array<RowDataPacket & { tableName: string }>>(
@@ -564,7 +667,7 @@ async function loadLegacyDescriptionFieldNames(
     );
     for (const fact of facts) {
       const detailId = Number(fact.id);
-      resolved.set(detailId, resolveInvoiceOrderDescriptionFieldName({
+      resolved.set(invoiceOrderDetailKey(RECOGNITION_ORDER_SOURCE, detailId), resolveInvoiceOrderDescriptionFieldName({
         description: fact.description,
         keywordField: fact.keywordField,
         rawData: fact.rawData,
@@ -715,15 +818,23 @@ async function reserveSelections(
   }
 
   const uniqueCandidates = Array.from(new Map(
-    selectedCandidates.map((candidate) => [Number(candidate.billDetailId), candidate]),
+    selectedCandidates.map((candidate) => [
+      invoiceOrderDetailKey(candidate.sourceType, candidate.billDetailId),
+      candidate,
+    ]),
   ).values());
-  const liveFacts = new Map<number, LiveOrderFact>();
+  const liveFacts = new Map<string, LiveOrderFact>();
   const retentionCutoffDate = getInvoiceOrderRetentionCutoffDate();
   for (const candidate of uniqueCandidates) {
     if (!isInvoiceOrderPartitionRetained(candidate.partitionDate, retentionCutoffDate)) {
       throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单归属日期已超过最近 24 个月开票范围");
     }
-    const fact = await loadLiveOrderFact(connection, Number(candidate.billDetailId), candidate.sourceTable);
+    const fact = await loadLiveOrderFact(
+      connection,
+      Number(candidate.billDetailId),
+      candidate.sourceTable,
+      candidate.sourceType,
+    );
     if (!fact) {
       throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${candidate.billDetailId} 已不存在`);
     }
@@ -734,21 +845,21 @@ async function reserveSelections(
         eligibility.exclusionMessage || `订单明细 ${candidate.billDetailId} 当前不可开票`,
       );
     }
-    liveFacts.set(Number(candidate.billDetailId), fact);
+    liveFacts.set(invoiceOrderDetailKey(candidate.sourceType, candidate.billDetailId), fact);
   }
 
-  const detailIds = uniqueCandidates.map((candidate) => Number(candidate.billDetailId));
-  const placeholders = detailIds.map(() => "?").join(", ");
+  const claimCondition = sourceDetailCondition(uniqueCandidates);
   const [claimRows] = await connection.query<Array<RowDataPacket & ClaimRow>>(
     `SELECT
+       source_type AS sourceType,
        bill_detail_id AS billDetailId,
        request_id AS requestId,
        allocation_id AS allocationId,
        status
      FROM invoice_order_claims
-     WHERE bill_detail_id IN (${placeholders})
+     WHERE ${claimCondition.sql}
      FOR UPDATE`,
-    detailIds,
+    claimCondition.params,
   );
   const conflictingClaim = claimRows.find((claim) => Number(claim.requestId) !== requestId);
   if (conflictingClaim) {
@@ -763,14 +874,18 @@ async function reserveSelections(
   let totalCents = 0;
   for (const candidate of uniqueCandidates) {
     const detailId = Number(candidate.billDetailId);
-    const fact = liveFacts.get(detailId)!;
+    const detailKey = invoiceOrderDetailKey(candidate.sourceType, detailId);
+    const fact = liveFacts.get(detailKey)!;
     const eligibility = evaluateInvoiceOrder(fact);
     const normalizedIdentifierSnapshot = labelInvoiceOrderIdentifiers(
       jsonArray(candidate.identifierSnapshot),
-      identifierFieldSnapshots.get(Number(candidate.orderFileId)),
+      identifierFieldSnapshots.get(invoiceOrderDetailKey(candidate.sourceType, candidate.orderFileId)),
     );
     totalCents += eligibility.amountCents;
-    const existing = existingAllocations.find((allocation) => Number(allocation.billDetailId) === detailId);
+    const existing = existingAllocations.find((allocation) => (
+      allocation.sourceType === candidate.sourceType
+      && Number(allocation.billDetailId) === detailId
+    ));
     let allocationId: number;
     if (existing) {
       if (existing.status !== "released") {
@@ -778,7 +893,7 @@ async function reserveSelections(
       }
       await connection.execute(
         `UPDATE invoice_order_allocations
-         SET order_file_id = ?, source_table = ?, partition_date = ?, bill_no = ?, bill_date = ?,
+         SET order_file_id = ?, source_table = ?, source_type = ?, partition_date = ?, bill_no = ?, bill_date = ?,
              description = ?, description_field_name = ?, status = 'reserved', reserved_amount = ?, invoiced_amount = 0.00,
              identifier_snapshot = ?, recognition_project_snapshot = ?, release_reason = NULL,
              reserved_at = NOW(), invoiced_at = NULL, released_at = NULL
@@ -786,6 +901,7 @@ async function reserveSelections(
         [
           fact.orderFileId,
           fact.sourceTable,
+          fact.sourceType,
           fact.partitionDate,
           fact.billNo,
           fact.billDate,
@@ -801,15 +917,16 @@ async function reserveSelections(
     } else {
       const [insertResult] = await connection.execute<ResultSetHeader>(
         `INSERT INTO invoice_order_allocations (
-           request_id, bill_detail_id, order_file_id, source_table, partition_date,
+           request_id, bill_detail_id, order_file_id, source_table, source_type, partition_date,
            bill_no, bill_date, description, description_field_name, status, reserved_amount, invoiced_amount,
            identifier_snapshot, recognition_project_snapshot
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, 0.00, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, 0.00, ?, ?)`,
         [
           requestId,
           detailId,
           fact.orderFileId,
           fact.sourceTable,
+          fact.sourceType,
           fact.partitionDate,
           fact.billNo,
           fact.billDate,
@@ -832,10 +949,11 @@ async function reserveSelections(
       }));
       await connection.execute(
         `INSERT INTO invoice_order_claims
-           (bill_detail_id, request_id, allocation_id, partition_date,
+           (source_type, bill_detail_id, request_id, allocation_id, partition_date,
             order_no, other_order_no_1, other_order_no_2, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved')`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved')`,
         [
+          fact.sourceType,
           detailId,
           requestId,
           allocationId,
@@ -864,8 +982,8 @@ async function reserveSelections(
     await connection.execute(
       `UPDATE invoice_order_candidates
        SET is_selected = 1
-       WHERE request_id = ? AND request_input_id = ? AND bill_detail_id = ?`,
-      [requestId, candidate.requestInputId, candidate.billDetailId],
+       WHERE request_id = ? AND request_input_id = ? AND source_type = ? AND bill_detail_id = ?`,
+      [requestId, candidate.requestInputId, candidate.sourceType, candidate.billDetailId],
     );
   }
   const [requestUpdate] = await connection.execute<ResultSetHeader>(
@@ -911,13 +1029,18 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
       return getInvoiceOrderRequestDetail(Number(existingRows[0].id));
     }
 
+    const settingsSnapshot = await loadTicketInformationSettingsSnapshot(connection);
+
     const [insertResult] = await connection.execute<ResultSetHeader>(
       `INSERT INTO invoice_requests (
          request_no, idempotency_key, source, invoice_method, lookup_mode, lookup_method,
          amount_mode, requested_amount, title, tax_no, applicant_id, applicant_name,
-         applicant_phone, applicant_email, mailing_address, remarks, status
+         applicant_phone, applicant_email, mailing_address, remarks,
+         auto_fill_project_info_snapshot, auto_fill_donation_date_snapshot,
+         ticket_code_snapshot, reviewer_mode_snapshot, custom_reviewer_snapshot,
+         payee_snapshot, status
        ) VALUES (?, ?, 'manual', 'order', 'exact', 'order_numbers', 'specified', 0.00,
-         ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
       [
         formatRequestNo(),
         input.idempotencyKey,
@@ -929,6 +1052,12 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
         cleanOptional(input.applicantEmail),
         cleanOptional(input.mailingAddress),
         cleanOptional(input.remarks),
+        settingsSnapshot.autoFillProjectInfo,
+        settingsSnapshot.autoFillDonationDate,
+        settingsSnapshot.ticketCode,
+        settingsSnapshot.reviewerMode,
+        settingsSnapshot.customReviewer,
+        settingsSnapshot.payee,
       ],
     );
     const requestId = Number(insertResult.insertId);
@@ -1117,41 +1246,54 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         return;
       }
 
-      const allDetailIds = Array.from(new Set(
-        lookup.matches.flatMap((match) => match.orders.map((order) => Number(order.id))),
-      ));
-      const claimsByDetail = new Map<number, ClaimRow>(Array.from(claimHints)
-        .filter(([detailId]) => allDetailIds.includes(detailId))
-        .map(([detailId, hint]) => [detailId, {
-          billDetailId: detailId,
+      const allDetailRefs = Array.from(new Map(
+        lookup.matches.flatMap((match) => match.orders.map((order) => {
+          const ref = { sourceType: order.sourceType, billDetailId: Number(order.id) };
+          return [invoiceOrderDetailKey(ref.sourceType, ref.billDetailId), ref] as const;
+        })),
+      ).values());
+      const allDetailKeys = new Set(allDetailRefs.map((ref) => (
+        invoiceOrderDetailKey(ref.sourceType, ref.billDetailId)
+      )));
+      const claimsByDetail = new Map<string, ClaimRow>(Array.from(claimHints)
+        .filter(([detailKey]) => allDetailKeys.has(detailKey))
+        .map(([detailKey, hint]) => [detailKey, {
+          sourceType: hint.sourceType,
+          billDetailId: hint.billDetailId,
           requestId: hint.requestId,
           allocationId: 0,
           status: hint.status,
         }]));
-      if (allDetailIds.length > 0) {
-        const placeholders = allDetailIds.map(() => "?").join(", ");
+      if (allDetailRefs.length > 0) {
+        const claimCondition = sourceDetailCondition(allDetailRefs);
         const [claimRows] = await connection.query<Array<RowDataPacket & ClaimRow>>(
           `SELECT
+             source_type AS sourceType,
              bill_detail_id AS billDetailId,
              request_id AS requestId,
              allocation_id AS allocationId,
              status
            FROM invoice_order_claims
-           WHERE bill_detail_id IN (${placeholders})
+           WHERE ${claimCondition.sql}
            FOR UPDATE`,
-          allDetailIds,
+          claimCondition.params,
         );
-        const currentClaimIds = new Set(claimRows.map((claim) => Number(claim.billDetailId)));
-        for (const detailId of claimsByDetail.keys()) {
-          if (!currentClaimIds.has(detailId)) claimsByDetail.delete(detailId);
+        const currentClaimIds = new Set(claimRows.map((claim) => (
+          invoiceOrderDetailKey(claim.sourceType, claim.billDetailId)
+        )));
+        for (const detailKey of claimsByDetail.keys()) {
+          if (!currentClaimIds.has(detailKey)) claimsByDetail.delete(detailKey);
         }
-        for (const claim of claimRows) claimsByDetail.set(Number(claim.billDetailId), claim);
+        for (const claim of claimRows) {
+          claimsByDetail.set(invoiceOrderDetailKey(claim.sourceType, claim.billDetailId), claim);
+        }
       }
 
       const evaluatedMatches = lookup.matches.map((match) => ({
         input: match.input,
         orders: match.orders.map((order) => {
           const eligibility = evaluateInvoiceOrder({
+            sourceType: order.sourceType,
             partitionDate: String(order.partitionDate).slice(0, 10),
             ruleId: order.ruleId as string | number | null,
             ruleName: String(order.ruleName || ""),
@@ -1164,7 +1306,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             splitChildCount: order.splitChildCount as string | number | null,
             splitRecognizedChildCount: order.splitRecognizedChildCount as string | number | null,
           });
-          const claim = claimsByDetail.get(Number(order.id));
+          const claim = claimsByDetail.get(invoiceOrderDetailKey(order.sourceType, order.id));
           return claim
             ? {
               order,
@@ -1191,19 +1333,20 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         for (const { order, eligibility } of match.orders) {
           await connection.execute(
             `INSERT INTO invoice_order_candidates (
-               request_id, request_input_id, bill_detail_id, order_file_id, source_table,
+               request_id, request_input_id, bill_detail_id, order_file_id, source_table, source_type,
                partition_date, rule_id, rule_name, detail_package_type, bill_no, bill_date,
                description, description_field_name, order_amount, refund_amount, match_result_id, rule_item_id,
                operation_status, lifecycle_status, split_child_count, split_recognized_child_count,
                identifier_snapshot, recognition_project_snapshot, is_eligible,
                exclusion_code, exclusion_message, is_selected
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
             [
               requestId,
               requestInputId,
               Number(order.id),
               Number(order.orderFileId),
               String(order.sourceTable),
+              order.sourceType,
               String(order.partitionDate).slice(0, 10),
               Number(order.ruleId || 0) || null,
               String(order.ruleName || ""),
@@ -1239,7 +1382,11 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       const automaticSelections = evaluatedMatches.map((match) => {
         const eligible = match.orders.filter((item) => item.eligibility.isEligible);
         return eligible.length === 1
-          ? { inputOrderNo: match.input, billDetailId: Number(eligible[0].order.id) }
+          ? {
+            inputOrderNo: match.input,
+            sourceType: eligible[0].order.sourceType,
+            billDetailId: Number(eligible[0].order.id),
+          }
           : null;
       });
       const canAutomaticallyConfirm = evaluatedMatches.every((match) => (
@@ -1259,7 +1406,9 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
           lockedRequest.status,
           "pending_review",
           null,
-          `订单查找完成，自动确认 ${new Set(automaticSelections.map((item) => item.billDetailId)).size} 条明细，合计 ¥${formatCents(totalCents)}`,
+          `订单查找完成，自动确认 ${new Set(automaticSelections.map((item) => (
+            invoiceOrderDetailKey(item.sourceType, item.billDetailId)
+          ))).size} 条明细，合计 ¥${formatCents(totalCents)}`,
         );
       } else {
         await addStatusEvent(
@@ -1341,6 +1490,7 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         billDetailId: Number(candidate.billDetailId),
         orderFileId: Number(candidate.orderFileId),
         sourceTable: candidate.sourceTable,
+        sourceType: candidate.sourceType,
         partitionDate: String(candidate.partitionDate).slice(0, 10),
         ruleId: candidate.ruleId ? Number(candidate.ruleId) : null,
         ruleName: candidate.ruleName,
@@ -1350,13 +1500,16 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         description: candidate.description,
         descriptionFieldName: displayInvoiceOrderDescriptionFieldName(
           candidate.descriptionFieldName
-            || legacyDescriptionFieldNames.get(Number(candidate.billDetailId)),
+            || legacyDescriptionFieldNames.get(invoiceOrderDetailKey(
+              candidate.sourceType,
+              candidate.billDetailId,
+            )),
         ),
         orderAmount: Number(candidate.orderAmount || 0),
         refundAmount: Number(candidate.refundAmount || 0),
         identifiers: labelInvoiceOrderIdentifiers(
           jsonArray(candidate.identifierSnapshot),
-          identifierFieldSnapshots.get(Number(candidate.orderFileId)),
+          identifierFieldSnapshots.get(invoiceOrderDetailKey(candidate.sourceType, candidate.orderFileId)),
         ),
         platformProjectNames: candidatePlatformProjectNames.get(Number(candidate.id)) ?? [],
         recognitionProjectNames: jsonArray(candidate.recognitionProjectSnapshot).map(String),
@@ -1372,20 +1525,24 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         billDetailId: Number(allocation.billDetailId),
         orderFileId: Number(allocation.orderFileId),
         sourceTable: allocation.sourceTable,
+        sourceType: allocation.sourceType,
         partitionDate: String(allocation.partitionDate).slice(0, 10),
         billNo: allocation.billNo,
         billDate: String(allocation.billDate).slice(0, 10),
         description: allocation.description,
         descriptionFieldName: displayInvoiceOrderDescriptionFieldName(
           allocation.descriptionFieldName
-            || legacyDescriptionFieldNames.get(Number(allocation.billDetailId)),
+            || legacyDescriptionFieldNames.get(invoiceOrderDetailKey(
+              allocation.sourceType,
+              allocation.billDetailId,
+            )),
         ),
         status: allocation.status,
         reservedAmount: Number(allocation.reservedAmount || 0),
         invoicedAmount: Number(allocation.invoicedAmount || 0),
         identifiers: labelInvoiceOrderIdentifiers(
           jsonArray(allocation.identifierSnapshot),
-          identifierFieldSnapshots.get(Number(allocation.orderFileId)),
+          identifierFieldSnapshots.get(invoiceOrderDetailKey(allocation.sourceType, allocation.orderFileId)),
         ),
         recognitionProjectNames: jsonArray(allocation.recognitionProjectSnapshot).map(String),
         releaseReason: allocation.releaseReason,
@@ -1597,6 +1754,7 @@ export async function rejectInvoiceOrderReview(requestId: number, actorId: numbe
 export async function markInvoiceOrderIssued(
   requestId: number,
   actorId: number,
+  actorAccount: string,
   platformAllocations: InvoicePlatformAllocationInput[] = [],
 ) {
   const connection = await createMysqlConnection();
@@ -1616,18 +1774,18 @@ export async function markInvoiceOrderIssued(
     if (reserved.length === 0) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单明细预占已失效");
     }
-    const detailIds = reserved.map((allocation) => Number(allocation.billDetailId));
-    const placeholders = detailIds.map(() => "?").join(", ");
+    const claimCondition = sourceDetailCondition(reserved);
     const [claims] = await connection.query<Array<RowDataPacket & ClaimRow>>(
       `SELECT
+         source_type AS sourceType,
          bill_detail_id AS billDetailId,
          request_id AS requestId,
          allocation_id AS allocationId,
          status
        FROM invoice_order_claims
-       WHERE bill_detail_id IN (${placeholders})
+       WHERE ${claimCondition.sql}
        FOR UPDATE`,
-      detailIds,
+      claimCondition.params,
     );
     if (
       claims.length !== reserved.length
@@ -1645,6 +1803,7 @@ export async function markInvoiceOrderIssued(
         connection,
         Number(allocation.billDetailId),
         allocation.sourceTable,
+        allocation.sourceType,
       );
       if (!fact) {
         throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${allocation.billDetailId} 已不存在`);
@@ -1699,10 +1858,11 @@ export async function markInvoiceOrderIssued(
     const invoiceNo = request.invoiceNo || formatSimulatedInvoiceNo();
     await connection.execute(
       `UPDATE invoice_requests
-       SET status = 'invoice_success', invoice_amount = ?, invoice_no = ?, reviewed_at = COALESCE(reviewed_at, NOW()),
+       SET status = 'invoice_success', invoice_amount = ?, invoice_no = ?,
+           reviewer_id = ?, reviewer_account = ?, reviewed_at = COALESCE(reviewed_at, NOW()),
            invoiced_at = NOW(), failure_code = NULL, failure_message = NULL
        WHERE id = ?`,
-      [formatCents(totalCents), invoiceNo, requestId],
+      [formatCents(totalCents), invoiceNo, actorId, actorAccount, requestId],
     );
     await addStatusEvent(
       connection,

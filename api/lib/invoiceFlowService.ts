@@ -20,6 +20,7 @@ import {
   saveInvoicePlatformAllocations,
   type InvoicePlatformAllocationInput,
 } from "./invoicePlatformAllocations";
+import { loadTicketInformationSettingsSnapshot } from "./ticketSettings";
 
 export type InvoiceRequestStatus =
   | "queued"
@@ -98,6 +99,14 @@ type InvoiceRequestRow = RowDataPacket & {
   applicantEmail: string | null;
   mailingAddress: string | null;
   remarks: string | null;
+  autoFillProjectInfoSnapshot: number;
+  autoFillDonationDateSnapshot: number;
+  ticketCodeSnapshot: string | null;
+  reviewerModeSnapshot: "review_account" | "custom" | null;
+  customReviewerSnapshot: string | null;
+  payeeSnapshot: string | null;
+  reviewerId: number | null;
+  reviewerAccount: string | null;
   selectedBankFlowId: number | null;
   status: InvoiceRequestStatus;
   failureCode: string | null;
@@ -314,6 +323,14 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
     applicantEmail: row.applicantEmail,
     mailingAddress: row.mailingAddress,
     remarks: row.remarks,
+    autoFillProjectInfoSnapshot: Boolean(row.autoFillProjectInfoSnapshot),
+    autoFillDonationDateSnapshot: Boolean(row.autoFillDonationDateSnapshot),
+    ticketCodeSnapshot: row.ticketCodeSnapshot,
+    reviewerModeSnapshot: row.reviewerModeSnapshot,
+    customReviewerSnapshot: row.customReviewerSnapshot,
+    payeeSnapshot: row.payeeSnapshot,
+    reviewerId: row.reviewerId ? Number(row.reviewerId) : null,
+    reviewerAccount: row.reviewerAccount,
     selectedBankFlowId: row.selectedBankFlowId ? Number(row.selectedBankFlowId) : null,
     selectedTransactionTime: row.selectedTransactionTime || null,
     selectedCounterpartyName: row.selectedCounterpartyName || null,
@@ -357,6 +374,14 @@ async function selectRequestById(connection: Awaited<ReturnType<typeof createMys
        applicant_email AS applicantEmail,
        mailing_address AS mailingAddress,
        remarks,
+       auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+       auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+       ticket_code_snapshot AS ticketCodeSnapshot,
+       reviewer_mode_snapshot AS reviewerModeSnapshot,
+       custom_reviewer_snapshot AS customReviewerSnapshot,
+       payee_snapshot AS payeeSnapshot,
+       reviewer_id AS reviewerId,
+       reviewer_account AS reviewerAccount,
        selected_bank_flow_id AS selectedBankFlowId,
        status,
        failure_code AS failureCode,
@@ -400,6 +425,14 @@ async function selectRequestByIdForUpdate(
        applicant_email AS applicantEmail,
        mailing_address AS mailingAddress,
        remarks,
+       auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+       auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+       ticket_code_snapshot AS ticketCodeSnapshot,
+       reviewer_mode_snapshot AS reviewerModeSnapshot,
+       custom_reviewer_snapshot AS customReviewerSnapshot,
+       payee_snapshot AS payeeSnapshot,
+       reviewer_id AS reviewerId,
+       reviewer_account AS reviewerAccount,
        selected_bank_flow_id AS selectedBankFlowId,
        status,
        failure_code AS failureCode,
@@ -483,6 +516,14 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
          applicant_email AS applicantEmail,
          mailing_address AS mailingAddress,
          remarks,
+         auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+         auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+         ticket_code_snapshot AS ticketCodeSnapshot,
+         reviewer_mode_snapshot AS reviewerModeSnapshot,
+         custom_reviewer_snapshot AS customReviewerSnapshot,
+         payee_snapshot AS payeeSnapshot,
+         reviewer_id AS reviewerId,
+         reviewer_account AS reviewerAccount,
          selected_bank_flow_id AS selectedBankFlowId,
          status,
          failure_code AS failureCode,
@@ -500,6 +541,8 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
       await connection.commit();
       return publicRequest(existingRows[0]);
     }
+
+    const settingsSnapshot = await loadTicketInformationSettingsSnapshot(connection);
 
     const [insertResult] = await connection.execute<ResultSetHeader>(
       `INSERT INTO invoice_requests (
@@ -524,8 +567,14 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
          applicant_email,
          mailing_address,
          remarks,
+         auto_fill_project_info_snapshot,
+         auto_fill_donation_date_snapshot,
+         ticket_code_snapshot,
+         reviewer_mode_snapshot,
+         custom_reviewer_snapshot,
+         payee_snapshot,
          status
-       ) VALUES (?, ?, 'manual', 'bank_flow', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
+       ) VALUES (?, ?, 'manual', 'bank_flow', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
       [
         requestNo,
         input.idempotencyKey,
@@ -546,6 +595,12 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
         isFuzzyLookup ? null : cleanOptional(input.applicantEmail),
         isFuzzyLookup ? null : cleanOptional(input.mailingAddress),
         isFuzzyLookup ? null : cleanOptional(input.remarks),
+        settingsSnapshot.autoFillProjectInfo,
+        settingsSnapshot.autoFillDonationDate,
+        settingsSnapshot.ticketCode,
+        settingsSnapshot.reviewerMode,
+        settingsSnapshot.customReviewer,
+        settingsSnapshot.payee,
       ],
     );
     const requestId = Number(insertResult.insertId);
@@ -613,6 +668,14 @@ export async function listInvoiceRequests() {
          ir.applicant_email AS applicantEmail,
          ir.mailing_address AS mailingAddress,
          ir.remarks,
+         ir.auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+         ir.auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+         ir.ticket_code_snapshot AS ticketCodeSnapshot,
+         ir.reviewer_mode_snapshot AS reviewerModeSnapshot,
+         ir.custom_reviewer_snapshot AS customReviewerSnapshot,
+         ir.payee_snapshot AS payeeSnapshot,
+         ir.reviewer_id AS reviewerId,
+         ir.reviewer_account AS reviewerAccount,
          ir.selected_bank_flow_id AS selectedBankFlowId,
          ir.status,
          ir.failure_code AS failureCode,
@@ -708,6 +771,14 @@ export async function getInvoiceRequestDetail(requestId: number) {
          ir.applicant_email AS applicantEmail,
          ir.mailing_address AS mailingAddress,
          ir.remarks,
+         ir.auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+         ir.auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+         ir.ticket_code_snapshot AS ticketCodeSnapshot,
+         ir.reviewer_mode_snapshot AS reviewerModeSnapshot,
+         ir.custom_reviewer_snapshot AS customReviewerSnapshot,
+         ir.payee_snapshot AS payeeSnapshot,
+         ir.reviewer_id AS reviewerId,
+         ir.reviewer_account AS reviewerAccount,
          ir.selected_bank_flow_id AS selectedBankFlowId,
          ir.status,
          ir.failure_code AS failureCode,
@@ -1094,6 +1165,14 @@ export async function reserveFlowForRequest(
          applicant_email AS applicantEmail,
          mailing_address AS mailingAddress,
          remarks,
+         auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+         auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+         ticket_code_snapshot AS ticketCodeSnapshot,
+         reviewer_mode_snapshot AS reviewerModeSnapshot,
+         custom_reviewer_snapshot AS customReviewerSnapshot,
+         payee_snapshot AS payeeSnapshot,
+         reviewer_id AS reviewerId,
+         reviewer_account AS reviewerAccount,
          selected_bank_flow_id AS selectedBankFlowId,
          status,
          failure_code AS failureCode,
@@ -1664,6 +1743,7 @@ export async function confirmInvoiceCandidate(
 export async function markInvoiceIssued(
   requestId: number,
   actorId: number,
+  actorAccount: string,
   platformAllocations: InvoicePlatformAllocationInput[] = [],
 ) {
   const connection = await createMysqlConnection();
@@ -1693,6 +1773,14 @@ export async function markInvoiceIssued(
          applicant_email AS applicantEmail,
          mailing_address AS mailingAddress,
          remarks,
+         auto_fill_project_info_snapshot AS autoFillProjectInfoSnapshot,
+         auto_fill_donation_date_snapshot AS autoFillDonationDateSnapshot,
+         ticket_code_snapshot AS ticketCodeSnapshot,
+         reviewer_mode_snapshot AS reviewerModeSnapshot,
+         custom_reviewer_snapshot AS customReviewerSnapshot,
+         payee_snapshot AS payeeSnapshot,
+         reviewer_id AS reviewerId,
+         reviewer_account AS reviewerAccount,
          selected_bank_flow_id AS selectedBankFlowId,
          status,
          failure_code AS failureCode,
@@ -1875,12 +1963,14 @@ export async function markInvoiceIssued(
        SET status = 'invoice_success',
            invoice_amount = ?,
            invoice_no = ?,
+           reviewer_id = ?,
+           reviewer_account = ?,
            reviewed_at = COALESCE(reviewed_at, NOW()),
            invoiced_at = NOW(),
            failure_code = NULL,
            failure_message = NULL
        WHERE id = ?`,
-      [formatCents(invoiceCents), invoiceNo, requestId],
+      [formatCents(invoiceCents), invoiceNo, actorId, actorAccount, requestId],
     );
     await addStatusEvent(
       connection,

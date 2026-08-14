@@ -12,10 +12,18 @@ import {
   isMonthlyArchiveTableRetained,
 } from "./invoiceOrderRetention";
 import { formatInvoiceOrderPlatformProject } from "./invoiceOrderRemarks";
+import {
+  INVOICE_ONLY_ORDER_DETAIL_TABLE,
+  INVOICE_ONLY_ORDER_SOURCE,
+  RECOGNITION_ORDER_SOURCE,
+  invoiceOrderDetailKey,
+  type InvoiceOrderSourceType,
+} from "./invoiceOrderSource";
 
 type Connection = Awaited<ReturnType<typeof createMysqlConnection>>;
 
 type DetailSourceRow = RowDataPacket & {
+  sourceType: InvoiceOrderSourceType;
   id: number;
   orderFileId: number;
   ruleId: number | null;
@@ -53,6 +61,7 @@ export type InvoiceOrderLookupRow = DetailRow & {
 };
 
 export type InvoiceOrderClaimHint = {
+  sourceType: InvoiceOrderSourceType;
   billDetailId: number;
   requestId: number;
   status: "reserved" | "invoiced";
@@ -115,6 +124,7 @@ async function scanDetailTable(
   const [rows] = await connection.query<DetailSourceRow[]>(
     `SELECT
        bd.id,
+       'recognition_order' AS sourceType,
        bd.order_file_id AS orderFileId,
        COALESCE(bd.rule_id, ofl.rule_id) AS ruleId,
        rr.rule_name AS ruleName,
@@ -153,10 +163,59 @@ async function scanDetailTable(
   return rows;
 }
 
+async function scanInvoiceOnlyDetailTable(
+  connection: Connection,
+  inputs: string[],
+  cutoffDate: string,
+  limit: number,
+) {
+  if (inputs.length === 0 || limit <= 0) return [];
+  const placeholders = inputs.map(() => "?").join(", ");
+  const [rows] = await connection.query<DetailSourceRow[]>(
+    `SELECT
+       detail.id,
+       'invoice_only' AS sourceType,
+       detail.order_file_id AS orderFileId,
+       file.rule_id AS ruleId,
+       rule.rule_name AS ruleName,
+       detail.bill_no AS billNo,
+       detail.invoice_other_order_no_1 AS otherOrderNo1,
+       detail.invoice_other_order_no_2 AS otherOrderNo2,
+       DATE(detail.order_datetime) AS billDate,
+       DATE(detail.order_datetime) AS partitionDate,
+       detail.description,
+       NULL AS rawData,
+       rule.description_field AS keywordField,
+       detail.total_amount AS totalAmount,
+       0.00 AS refundAmount,
+       NULL AS matchResultId,
+       NULL AS ruleItemId,
+       'invoice_only' AS matchStatus,
+       'active' AS operationStatus,
+       'normal' AS lifecycleStatus,
+       '不认账' AS detailPackageType,
+       file.invoice_order_no_field_snapshot AS identifierFieldSnapshot
+     FROM invoice_only_order_details detail
+     INNER JOIN invoice_only_order_files file ON file.id = detail.order_file_id
+     INNER JOIN invoice_only_rules rule ON rule.id = file.rule_id
+     WHERE detail.order_datetime >= CONCAT(?, ' 00:00:00')
+       AND (
+         detail.bill_no IN (${placeholders})
+         OR detail.invoice_other_order_no_1 IN (${placeholders})
+         OR detail.invoice_other_order_no_2 IN (${placeholders})
+       )
+     ORDER BY detail.order_datetime DESC, detail.id DESC
+     LIMIT ?`,
+    [cutoffDate, ...inputs, ...inputs, ...inputs, limit],
+  );
+  return rows;
+}
+
 async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
-  const splitByDetail = new Map<number, { childCount: number; recognizedCount: number; matchResultIds: number[] }>();
+  const splitByDetail = new Map<string, { childCount: number; recognizedCount: number; matchResultIds: number[] }>();
   const idsBySource = new Map<string, number[]>();
   for (const order of orders) {
+    if (order.sourceType !== RECOGNITION_ORDER_SOURCE) continue;
     const ids = idsBySource.get(order.sourceTable) ?? [];
     ids.push(Number(order.id));
     idsBySource.set(order.sourceTable, ids);
@@ -176,20 +235,22 @@ async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
     });
     for (const row of rows) {
       const detailId = Number(row.sourceDetailId);
-      const summary = splitByDetail.get(detailId) ?? { childCount: 0, recognizedCount: 0, matchResultIds: [] };
+      const detailKey = invoiceOrderDetailKey(RECOGNITION_ORDER_SOURCE, detailId);
+      const summary = splitByDetail.get(detailKey) ?? { childCount: 0, recognizedCount: 0, matchResultIds: [] };
       summary.childCount += 1;
       const resultId = Number(row.matchResultId || 0);
       if (resultId) {
         summary.recognizedCount += 1;
         if (!summary.matchResultIds.includes(resultId)) summary.matchResultIds.push(resultId);
       }
-      splitByDetail.set(detailId, summary);
+      splitByDetail.set(detailKey, summary);
     }
   }
 
   const matchResultIds = Array.from(new Set(orders.flatMap((order) => {
     const directId = Number(order.matchResultId || 0);
-    return [...(directId ? [directId] : []), ...(splitByDetail.get(Number(order.id))?.matchResultIds ?? [])];
+    const detailKey = invoiceOrderDetailKey(order.sourceType, order.id);
+    return [...(directId ? [directId] : []), ...(splitByDetail.get(detailKey)?.matchResultIds ?? [])];
   })));
   const projectByResult = new Map<number, string>();
   if (matchResultIds.length > 0) {
@@ -213,7 +274,8 @@ async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
   }
 
   return orders.map((order): InvoiceOrderLookupRow => {
-    const split = splitByDetail.get(Number(order.id)) ?? { childCount: 0, recognizedCount: 0, matchResultIds: [] };
+    const split = splitByDetail.get(invoiceOrderDetailKey(order.sourceType, order.id))
+      ?? { childCount: 0, recognizedCount: 0, matchResultIds: [] };
     const directId = Number(order.matchResultId || 0);
     const recognitionProjectNames = Array.from(new Set([
       ...(directId ? [projectByResult.get(directId)] : []),
@@ -231,12 +293,12 @@ async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
 // 先查本地开票窄表用于快速标记；即使命中也继续查订单事实，以保留同一输入单号的全部明细。
 export async function lookupInvoiceOrderClaimHints(orderNos: string[]) {
   const inputs = normalizeInvoiceOrderInputs(orderNos);
-  if (inputs.length === 0) return new Map<number, InvoiceOrderClaimHint>();
+  if (inputs.length === 0) return new Map<string, InvoiceOrderClaimHint>();
   const connection = await createMysqlConnection();
   try {
     const placeholders = inputs.map(() => "?").join(", ");
     const [rows] = await connection.query<Array<RowDataPacket & InvoiceOrderClaimHint>>(
-      `SELECT bill_detail_id AS billDetailId, request_id AS requestId, status
+      `SELECT source_type AS sourceType, bill_detail_id AS billDetailId, request_id AS requestId, status
        FROM invoice_order_claims
        WHERE partition_date >= ?
          AND (
@@ -246,7 +308,8 @@ export async function lookupInvoiceOrderClaimHints(orderNos: string[]) {
          )`,
       [getInvoiceOrderRetentionCutoffDate(), ...inputs, ...inputs, ...inputs],
     );
-    return new Map(rows.map((row) => [Number(row.billDetailId), {
+    return new Map(rows.map((row) => [invoiceOrderDetailKey(row.sourceType, row.billDetailId), {
+      sourceType: row.sourceType,
       billDetailId: Number(row.billDetailId),
       requestId: Number(row.requestId),
       status: row.status,
@@ -264,7 +327,7 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
   try {
     const cutoffDate = getInvoiceOrderRetentionCutoffDate();
     const candidateLimit = Math.min(Math.max(inputs.length * 50, 200), 5_000);
-    const rowsById = new Map<number, DetailSourceRow & { sourceTable: string }>();
+    const rowsById = new Map<string, DetailSourceRow & { sourceTable: string }>();
     let truncated = false;
     for (const tableName of await listDetailTables(connection, cutoffDate)) {
       const remaining = candidateLimit - rowsById.size;
@@ -275,7 +338,22 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
       );
       if (rows.length >= remaining) truncated = true;
       for (const row of rows) {
-        if (!rowsById.has(Number(row.id))) rowsById.set(Number(row.id), { ...row, sourceTable: tableName });
+        const detailKey = invoiceOrderDetailKey(row.sourceType, row.id);
+        if (!rowsById.has(detailKey)) rowsById.set(detailKey, { ...row, sourceTable: tableName });
+      }
+    }
+    const remaining = candidateLimit - rowsById.size;
+    if (remaining > 0) {
+      const rows = await runWithCrossAppDbHeavyLock(
+        "invoice-only-order-fact-lookup",
+        () => scanInvoiceOnlyDetailTable(connection, inputs, cutoffDate, remaining),
+      );
+      if (rows.length >= remaining) truncated = true;
+      for (const row of rows) {
+        const detailKey = invoiceOrderDetailKey(INVOICE_ONLY_ORDER_SOURCE, row.id);
+        if (!rowsById.has(detailKey)) {
+          rowsById.set(detailKey, { ...row, sourceTable: INVOICE_ONLY_ORDER_DETAIL_TABLE });
+        }
       }
     }
 

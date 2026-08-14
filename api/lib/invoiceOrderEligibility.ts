@@ -3,8 +3,10 @@ import {
   getInvoiceOrderRetentionCutoffDate,
   isInvoiceOrderPartitionRetained,
 } from "./invoiceOrderRetention.ts";
+import type { InvoiceOrderSourceType } from "./invoiceOrderSource.ts";
 
 export type InvoiceOrderFact = {
+  sourceType?: InvoiceOrderSourceType;
   partitionDate: string | null;
   ruleId: string | number | null;
   ruleName: string | null;
@@ -50,6 +52,10 @@ export function evaluateInvoiceOrder(
   }
   if (amountCents <= 0) {
     return excluded("ORDER_AMOUNT_INVALID", "订单可开票金额必须大于 0");
+  }
+
+  if (fact.sourceType === "invoice_only") {
+    return { isEligible: true, amountCents, exclusionCode: null, exclusionMessage: null };
   }
 
   const operationStatus = String(fact.operationStatus || "active");

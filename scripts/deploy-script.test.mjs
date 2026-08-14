@@ -6,6 +6,9 @@ const deployScript = fs.readFileSync("deploy-update-optimized.sh", "utf8");
 const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const deployDoc = fs.readFileSync(`docs/DEPLOY_v${version}-local.md`, "utf8");
 const projectSkill = fs.readFileSync("docs/ticket-platform-SKILL.md", "utf8");
+const agentsRules = fs.readFileSync("AGENTS.md", "utf8");
+const readme = fs.readFileSync("README.md", "utf8");
+const testServer1Key = "/Users/zhangbin/Documents/测试服务器1密钥/codex.pem";
 
 test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /--check-database/);
@@ -35,6 +38,25 @@ test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /bankAccountColumnCount/);
   assert.match(deployScript, /bank_flows\.bank_account_id/);
   assert.match(deployScript, /bankFlowAccountColumnCount/);
+  assert.match(deployScript, /invoice_only_rules/);
+  assert.match(deployScript, /invoice_only_order_files/);
+  assert.match(deployScript, /invoice_only_order_details/);
+  assert.match(deployScript, /invoiceOnlyColumnCount/);
+  assert.match(deployScript, /orderSourceColumnCount/);
+  assert.match(deployScript, /orderSourceIndexCount/);
+  assert.match(deployScript, /needsOrderSourceMigration/);
+  assert.match(deployScript, /recoverableOrderSourceMigration/);
+  assert.match(deployScript, /claimSourceRecoverableCount/);
+  assert.match(deployScript, /iocla_request_status_v0123_tmp/);
+  assert.match(deployScript, /ticket_platform_settings/);
+  assert.match(deployScript, /ticketSettingColumnCount/);
+  assert.match(deployScript, /ticketRequestSnapshotColumnCount/);
+  assert.match(deployScript, /ticketSettingsState/);
+  assert.match(deployScript, /ticketSettingsDraftV1/);
+  assert.match(deployScript, /ticketSettingsMigrationComplete/);
+  assert.match(deployScript, /needsTicketSettingsMigration/);
+  assert.match(deployScript, /reviewer_mode_snapshot/);
+  assert.match(deployScript, /reviewer_account/);
   assert.match(deployScript, /invoiceNoColumnCount/);
   assert.match(deployScript, /orderClaimColumnCount/);
   assert.match(deployScript, /invoice_other_order_no_1/);
@@ -75,6 +97,28 @@ test("数据库部署步骤统一调用版本化脚本检查入口", () => {
   assert.equal((deployDoc.match(checkCommand) ?? []).length, 2);
   assert.doesNotMatch(deployDoc, /mysql\s+--protocol=.*\s-p(?:\s|$)/);
   assert.match(projectSkill, /不得另写 `mysql -p` 命令形成第二套检查逻辑/);
+  assert.equal((deployDoc.match(/scripts\/migrate-v0\.1\.24\.mjs --migrate/g) ?? []).length, 2);
+});
+
+test("测试服务器1上传和登录固定使用本地 SSH 私钥", () => {
+  assert.equal(
+    deployDoc.split(`TEST_SERVER1_KEY="${testServer1Key}"`).length - 1,
+    2,
+  );
+  assert.equal(deployDoc.split('test -s "$TEST_SERVER1_KEY"').length - 1, 2);
+  assert.equal(deployDoc.split('chmod 600 "$TEST_SERVER1_KEY"').length - 1, 2);
+  assert.match(deployDoc, /scp -i "\$TEST_SERVER1_KEY"/);
+  assert.match(
+    deployDoc,
+    /ssh -i "\$TEST_SERVER1_KEY" ubuntu@82\.156\.247\.16/,
+  );
+  assert.doesNotMatch(deployDoc, /Desktop\/资金池测试文件1/);
+
+  for (const source of [agentsRules, projectSkill, readme]) {
+    assert.ok(source.includes(testServer1Key));
+  }
+  assert.match(agentsRules, /不得复制到仓库、发布包、上传清单或服务器/);
+  assert.match(projectSkill, /不得写入仓库、发布包、上传清单或复制到服务器/);
 });
 
 test("生产依赖指纹与安装资源保护保持不变", () => {

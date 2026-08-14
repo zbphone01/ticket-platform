@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.22-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.24-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -183,6 +183,40 @@ const REQUIRED_TABLES = [
   "invoice_payment_vouchers",
   "invoice_platform_allocations",
   "bank_accounts",
+  "invoice_only_rules",
+  "invoice_only_order_files",
+  "invoice_only_order_details",
+];
+const LEGACY_TICKET_SETTING_COLUMNS = [
+  "id",
+  "auto_fill_project_info",
+  "auto_fill_donation_date",
+  "updated_by",
+  "updated_at",
+];
+const REQUIRED_TICKET_SETTING_COLUMNS = [
+  "id",
+  "auto_fill_project_info",
+  "auto_fill_donation_date",
+  "ticket_code",
+  "reviewer_mode",
+  "custom_reviewer",
+  "payee",
+  "updated_by",
+  "updated_at",
+];
+const LEGACY_TICKET_REQUEST_COLUMNS = [
+  "auto_fill_project_info_snapshot",
+  "auto_fill_donation_date_snapshot",
+];
+const REQUIRED_TICKET_REQUEST_COLUMNS = [
+  ...LEGACY_TICKET_REQUEST_COLUMNS,
+  "ticket_code_snapshot",
+  "reviewer_mode_snapshot",
+  "custom_reviewer_snapshot",
+  "payee_snapshot",
+  "reviewer_id",
+  "reviewer_account",
 ];
 
 function parseDatabaseUrl(rawValue, variableName) {
@@ -215,6 +249,19 @@ function redactError(error, secretValues) {
   return message.replace(/mysql:\/\/[^@\s]+@/g, "mysql://***@");
 }
 
+function hasExactColumns(rows, expectedColumns) {
+  const actualColumns = new Set(rows.map((row) => String(row.columnName)));
+  return actualColumns.size === expectedColumns.length
+    && expectedColumns.every((column) => actualColumns.has(column));
+}
+
+function columnMatches(row, expected) {
+  return Boolean(row)
+    && row.columnType === expected.columnType
+    && row.isNullable === expected.isNullable
+    && row.columnDefault === expected.columnDefault;
+}
+
 async function main() {
   const databaseUrl = fileEnv.DATABASE_URL?.trim();
   const { username, databaseName } = parseDatabaseUrl(databaseUrl, "DATABASE_URL");
@@ -236,6 +283,13 @@ async function main() {
 
   const connection = await mysql.createConnection(databaseUrl);
   let requiredTableCount = 0;
+  let ticketSettingsTableCount = 0;
+  let ticketSettingColumnCount = 0;
+  let ticketRequestSnapshotColumnCount = 0;
+  let ticketSettingsState = "partial";
+  let ticketSettingsMigrationComplete = false;
+  let needsTicketSettingsMigration = false;
+  let ticketSettingsDraftV1 = false;
   let descriptionColumnCount = 0;
   let orderClaimColumnCount = 0;
   let orderFactColumnCount = 0;
@@ -250,6 +304,20 @@ async function main() {
   let platformAllocationForeignKeyCount = 0;
   let bankAccountColumnCount = 0;
   let bankFlowAccountColumnCount = 0;
+  let invoiceOnlyColumnCount = 0;
+  let orderSourceColumnCount = 0;
+  let orderSourceIndexCount = 0;
+  let currentNonClaimSourceIndexCount = 0;
+  let claimSourceTableCount = 0;
+  let claimSourceCompleteCount = 0;
+  let claimSourceRecoverableCount = 0;
+  let claimSourceAbsentCount = 0;
+  let claimSourceOldCount = 0;
+  let recoverableClaimSourceTables = [];
+  let invalidClaimSourceTables = [];
+  let needsOrderSourceMigration = false;
+  let recoverableOrderSourceMigration = false;
+  let orderSourceMigrationComplete = false;
   let invalidOrderArchiveTables = [];
   let runningTaskCount = 0;
   let waitingTaskCount = 0;
@@ -264,6 +332,131 @@ async function main() {
       REQUIRED_TABLES,
     );
     requiredTableCount = Number(tableRows[0]?.count ?? 0);
+
+    const [ticketSettingsTableRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.tables
+       WHERE table_schema = DATABASE()
+         AND table_name = 'ticket_platform_settings'`,
+    );
+    ticketSettingsTableCount = Number(ticketSettingsTableRows[0]?.count ?? 0);
+    const [ticketSettingColumnRows] = await connection.query(
+      `SELECT column_name AS columnName, column_type AS columnType,
+              is_nullable AS isNullable, column_default AS columnDefault
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'ticket_platform_settings'`,
+    );
+    const [ticketRequestSnapshotColumnRows] = await connection.query(
+      `SELECT column_name AS columnName, column_type AS columnType,
+              is_nullable AS isNullable, column_default AS columnDefault
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'invoice_requests'
+         AND column_name IN (
+           'auto_fill_project_info_snapshot',
+           'auto_fill_donation_date_snapshot',
+           'ticket_code_snapshot',
+           'reviewer_mode_snapshot',
+           'custom_reviewer_snapshot',
+           'payee_snapshot',
+           'reviewer_id',
+           'reviewer_account'
+         )`,
+    );
+    ticketSettingColumnCount = ticketSettingColumnRows.length;
+    ticketRequestSnapshotColumnCount = ticketRequestSnapshotColumnRows.length;
+    if (ticketSettingsTableCount === 0 && ticketRequestSnapshotColumnCount === 0) {
+      ticketSettingsState = "not-migrated";
+    } else if (
+      ticketSettingsTableCount === 1
+      && hasExactColumns(ticketSettingColumnRows, LEGACY_TICKET_SETTING_COLUMNS)
+      && hasExactColumns(ticketRequestSnapshotColumnRows, LEGACY_TICKET_REQUEST_COLUMNS)
+    ) {
+      ticketSettingsState = "draft-v1";
+    } else if (
+      ticketSettingsTableCount === 1
+      && hasExactColumns(ticketSettingColumnRows, REQUIRED_TICKET_SETTING_COLUMNS)
+      && hasExactColumns(ticketRequestSnapshotColumnRows, REQUIRED_TICKET_REQUEST_COLUMNS)
+    ) {
+      ticketSettingsState = "current";
+    }
+    needsTicketSettingsMigration = ["not-migrated", "draft-v1"].includes(ticketSettingsState);
+    ticketSettingsDraftV1 = ticketSettingsState === "draft-v1";
+
+    if (ticketSettingsState === "current") {
+      const settingColumns = new Map(
+        ticketSettingColumnRows.map((row) => [String(row.columnName), row]),
+      );
+      const requestColumns = new Map(
+        ticketRequestSnapshotColumnRows.map((row) => [String(row.columnName), row]),
+      );
+      const [ticketSettingsPrimaryKeyRows] = await connection.query(
+        `SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) AS columns
+         FROM information_schema.statistics
+         WHERE table_schema = DATABASE()
+           AND table_name = 'ticket_platform_settings'
+           AND index_name = 'PRIMARY'`,
+      );
+      const [ticketSettingsValueRows] = await connection.query(
+        `SELECT
+           SUM(id = 1) AS settingRowCount,
+           SUM(
+             auto_fill_project_info NOT IN (0, 1)
+             OR auto_fill_donation_date NOT IN (0, 1)
+             OR reviewer_mode NOT IN ('review_account', 'custom')
+           ) AS invalidSettingCount
+         FROM ticket_platform_settings`,
+      );
+      const booleanColumnMatches = (columnName) => columnMatches(settingColumns.get(columnName), {
+        columnType: "tinyint(1)", isNullable: "NO", columnDefault: "1",
+      });
+      const requestBooleanColumnMatches = (columnName) => columnMatches(requestColumns.get(columnName), {
+        columnType: "tinyint(1)", isNullable: "NO", columnDefault: "1",
+      });
+      ticketSettingsMigrationComplete =
+        String(ticketSettingsPrimaryKeyRows[0]?.columns ?? "") === "id"
+        && Number(ticketSettingsValueRows[0]?.settingRowCount ?? 0) === 1
+        && Number(ticketSettingsValueRows[0]?.invalidSettingCount ?? 0) === 0
+        && booleanColumnMatches("auto_fill_project_info")
+        && booleanColumnMatches("auto_fill_donation_date")
+        && columnMatches(settingColumns.get("ticket_code"), {
+          columnType: "varchar(50)", isNullable: "NO", columnDefault: "",
+        })
+        && columnMatches(settingColumns.get("reviewer_mode"), {
+          columnType: "enum('review_account','custom')",
+          isNullable: "NO",
+          columnDefault: "review_account",
+        })
+        && columnMatches(settingColumns.get("custom_reviewer"), {
+          columnType: "varchar(100)", isNullable: "NO", columnDefault: "",
+        })
+        && columnMatches(settingColumns.get("payee"), {
+          columnType: "varchar(100)", isNullable: "NO", columnDefault: "",
+        })
+        && requestBooleanColumnMatches("auto_fill_project_info_snapshot")
+        && requestBooleanColumnMatches("auto_fill_donation_date_snapshot")
+        && columnMatches(requestColumns.get("ticket_code_snapshot"), {
+          columnType: "varchar(50)", isNullable: "YES", columnDefault: null,
+        })
+        && columnMatches(requestColumns.get("reviewer_mode_snapshot"), {
+          columnType: "enum('review_account','custom')",
+          isNullable: "YES",
+          columnDefault: null,
+        })
+        && columnMatches(requestColumns.get("custom_reviewer_snapshot"), {
+          columnType: "varchar(100)", isNullable: "YES", columnDefault: null,
+        })
+        && columnMatches(requestColumns.get("payee_snapshot"), {
+          columnType: "varchar(100)", isNullable: "YES", columnDefault: null,
+        })
+        && columnMatches(requestColumns.get("reviewer_id"), {
+          columnType: "bigint unsigned", isNullable: "YES", columnDefault: null,
+        })
+        && columnMatches(requestColumns.get("reviewer_account"), {
+          columnType: "varchar(100)", isNullable: "YES", columnDefault: null,
+        });
+    }
 
     const [columnRows] = await connection.query(
       `SELECT COUNT(*) AS count
@@ -295,6 +488,196 @@ async function main() {
        ) AS count`,
     );
     orderFactColumnCount = Number(factColumnRows[0]?.count ?? 0);
+
+    const [invoiceOnlyColumnRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND (
+           (table_name = 'invoice_only_rules' AND column_name IN (
+             'id', 'rule_name', 'date_field', 'time_field', 'income_field',
+             'order_no_field', 'invoice_other_order_no_1_field',
+             'invoice_other_order_no_2_field', 'description_field', 'creator_id',
+             'is_active', 'created_at', 'updated_at'
+           ))
+           OR (table_name = 'invoice_only_order_files' AND column_name IN (
+             'id', 'file_name', 'rule_id', 'bill_date', 'raw_columns',
+             'invoice_order_no_field_snapshot', 'upload_status', 'entry_count',
+             'processed_count', 'order_total_amount', 'failed_reason', 'uploader_id',
+             'created_at'
+           ))
+           OR (table_name = 'invoice_only_order_details' AND column_name IN (
+             'id', 'order_file_id', 'order_datetime', 'bill_no',
+             'invoice_other_order_no_1', 'invoice_other_order_no_2',
+             'description', 'total_amount', 'created_at'
+           ))
+         )`,
+    );
+    invoiceOnlyColumnCount = Number(invoiceOnlyColumnRows[0]?.count ?? 0);
+
+    const [orderSourceColumnRows] = await connection.query(
+      `SELECT COUNT(*) AS count
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND column_name = 'source_type'
+         AND table_name IN (
+           'invoice_order_candidates',
+           'invoice_order_allocations',
+           'invoice_order_claims'
+         )`,
+    );
+    orderSourceColumnCount = Number(orderSourceColumnRows[0]?.count ?? 0);
+
+    const [orderSourceIndexRows] = await connection.query(
+      `SELECT table_name AS tableName, index_name AS indexName,
+              non_unique AS nonUnique,
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS columns
+       FROM information_schema.statistics
+       WHERE table_schema = DATABASE()
+         AND table_name IN (
+           'invoice_order_candidates',
+           'invoice_order_allocations',
+           'invoice_order_claims'
+         )
+         AND index_name IN (
+           'ioc_request_input_detail_uq', 'ioc_detail_request_idx',
+           'ioa_request_detail_uq', 'ioa_detail_status_idx',
+           'PRIMARY', 'iocla_request_status_idx'
+         )
+       GROUP BY table_name, index_name, non_unique`,
+    );
+    const expectedOrderSourceIndexes = new Map([
+      ["invoice_order_candidates.ioc_request_input_detail_uq", "0:request_id,request_input_id,source_type,bill_detail_id"],
+      ["invoice_order_candidates.ioc_detail_request_idx", "1:source_type,bill_detail_id,request_id"],
+      ["invoice_order_allocations.ioa_request_detail_uq", "0:request_id,source_type,bill_detail_id"],
+      ["invoice_order_allocations.ioa_detail_status_idx", "1:source_type,bill_detail_id,status,id"],
+      ["invoice_order_claims.PRIMARY", "0:source_type,bill_detail_id"],
+      ["invoice_order_claims.iocla_request_status_idx", "1:request_id,status,source_type,bill_detail_id"],
+    ]);
+    const expectedNonClaimSourceIndexes = new Map(
+      [...expectedOrderSourceIndexes].filter(([key]) => !key.startsWith("invoice_order_claims.")),
+    );
+    const orderSourceIndexes = new Map(
+      orderSourceIndexRows.map((row) => [
+        `${row.tableName}.${row.indexName}`,
+        `${Number(row.nonUnique)}:${String(row.columns)}`,
+      ]),
+    );
+    orderSourceIndexCount = [...expectedOrderSourceIndexes].filter(
+      ([key, signature]) => orderSourceIndexes.get(key) === signature,
+    ).length;
+    currentNonClaimSourceIndexCount = [...expectedNonClaimSourceIndexes].filter(
+      ([key, signature]) => orderSourceIndexes.get(key) === signature,
+    ).length;
+
+    const [claimSourceRows] = await connection.query(
+      `SELECT claim_table.table_name AS tableName,
+              COUNT(source_column.column_name) AS sourceColumnCount
+       FROM information_schema.tables claim_table
+       LEFT JOIN information_schema.columns source_column
+         ON source_column.table_schema = claim_table.table_schema
+        AND source_column.table_name = claim_table.table_name
+        AND source_column.column_name = 'source_type'
+       WHERE claim_table.table_schema = DATABASE()
+         AND (
+           claim_table.table_name = 'invoice_order_claims'
+           OR claim_table.table_name REGEXP '^invoice_order_claims_archive_[0-9]{6}$'
+         )
+       GROUP BY claim_table.table_name`,
+    );
+    const [claimSourceIndexRows] = await connection.query(
+      `SELECT table_name AS tableName, index_name AS indexName,
+              non_unique AS nonUnique,
+              GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') AS columns
+       FROM information_schema.statistics
+       WHERE table_schema = DATABASE()
+         AND (
+           table_name = 'invoice_order_claims'
+           OR table_name REGEXP '^invoice_order_claims_archive_[0-9]{6}$'
+         )
+         AND index_name IN (
+           'PRIMARY', 'iocla_request_status_idx', 'iocla_request_status_v0123_tmp'
+         )
+       GROUP BY table_name, index_name, non_unique`,
+    );
+    const claimSourceIndexes = new Map(
+      claimSourceIndexRows.map((row) => [
+        `${row.tableName}.${row.indexName}`,
+        `${Number(row.nonUnique)}:${String(row.columns)}`,
+      ]),
+    );
+    claimSourceTableCount = claimSourceRows.length;
+    claimSourceAbsentCount = claimSourceRows.filter(
+      (row) => Number(row.sourceColumnCount) === 0,
+    ).length;
+    claimSourceOldCount = claimSourceRows.filter((row) => {
+      const tableName = String(row.tableName);
+      return Number(row.sourceColumnCount) === 0
+        && claimSourceIndexes.get(`${tableName}.PRIMARY`) === "0:bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_idx`)
+          === "1:request_id,status,bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_v0123_tmp`) === undefined;
+    }).length;
+    claimSourceCompleteCount = claimSourceRows.filter((row) => {
+      const tableName = String(row.tableName);
+      return Number(row.sourceColumnCount) === 1
+        && claimSourceIndexes.get(`${tableName}.PRIMARY`) === "0:source_type,bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_idx`)
+          === "1:request_id,status,source_type,bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_v0123_tmp`) === undefined;
+    }).length;
+    recoverableClaimSourceTables = claimSourceRows.filter((row) => {
+      const tableName = String(row.tableName);
+      const sourceColumnCount = Number(row.sourceColumnCount);
+      const primary = claimSourceIndexes.get(`${tableName}.PRIMARY`);
+      const requestIndex = claimSourceIndexes.get(`${tableName}.iocla_request_status_idx`);
+      const temporaryIndex = claimSourceIndexes.get(
+        `${tableName}.iocla_request_status_v0123_tmp`,
+      );
+      return sourceColumnCount === 1
+        && primary === "0:source_type,bill_detail_id"
+        && (
+          (requestIndex === "1:request_id,status,bill_detail_id"
+            && (temporaryIndex === undefined
+              || temporaryIndex === "1:request_id,status,source_type,bill_detail_id"))
+          || (requestIndex === undefined
+            && temporaryIndex === "1:request_id,status,source_type,bill_detail_id")
+          || (requestIndex === "1:request_id,status,source_type,bill_detail_id"
+            && temporaryIndex === "1:request_id,status,source_type,bill_detail_id")
+        );
+    }).map((row) => String(row.tableName));
+    claimSourceRecoverableCount = recoverableClaimSourceTables.length;
+    invalidClaimSourceTables = claimSourceRows.filter((row) => {
+      const tableName = String(row.tableName);
+      const sourceColumnCount = Number(row.sourceColumnCount);
+      if (recoverableClaimSourceTables.includes(tableName)) return false;
+      const oldStructure = sourceColumnCount === 0
+        && claimSourceIndexes.get(`${tableName}.PRIMARY`) === "0:bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_idx`)
+          === "1:request_id,status,bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_v0123_tmp`) === undefined;
+      const currentStructure = sourceColumnCount === 1
+        && claimSourceIndexes.get(`${tableName}.PRIMARY`) === "0:source_type,bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_idx`)
+          === "1:request_id,status,source_type,bill_detail_id"
+        && claimSourceIndexes.get(`${tableName}.iocla_request_status_v0123_tmp`) === undefined;
+      return !oldStructure && !currentStructure;
+    }).map((row) => String(row.tableName));
+    needsOrderSourceMigration = orderSourceColumnCount === 0
+      && orderSourceIndexCount === 0
+      && claimSourceTableCount > 0
+      && claimSourceAbsentCount === claimSourceTableCount
+      && claimSourceOldCount === claimSourceTableCount;
+    orderSourceMigrationComplete = orderSourceColumnCount === 3
+      && orderSourceIndexCount === expectedOrderSourceIndexes.size
+      && claimSourceTableCount > 0
+      && claimSourceCompleteCount === claimSourceTableCount;
+    recoverableOrderSourceMigration = orderSourceColumnCount === 3
+      && currentNonClaimSourceIndexCount === expectedNonClaimSourceIndexes.size
+      && claimSourceTableCount > 0
+      && claimSourceCompleteCount + claimSourceRecoverableCount === claimSourceTableCount
+      && claimSourceRecoverableCount > 0
+      && invalidClaimSourceTables.length === 0;
 
     const [invoiceNoColumnRows] = await connection.query(
       `SELECT COUNT(*) AS count
@@ -427,6 +810,8 @@ async function main() {
 
   console.log(
     `数据库检查结果：表=${requiredTableCount}/${REQUIRED_TABLES.length}，`
+      + `票据信息设置表=${ticketSettingsTableCount}/1，设置字段=${ticketSettingColumnCount}/9，`
+      + `申请设置快照字段=${ticketRequestSnapshotColumnCount}/8，设置状态=${ticketSettingsState}，`
       + `描述字段=${descriptionColumnCount}/2，开票窄表字段=${orderClaimColumnCount}/4，`
       + `订单事实字段=${orderFactColumnCount}/3，模拟票据号码字段=${invoiceNoColumnCount}/1，`
       + `支付凭证字段=${voucherColumnCount}/11，唯一索引=${voucherUniqueIndexCount}/1，`
@@ -434,6 +819,9 @@ async function main() {
       + `公益平台分配字段=${platformAllocationColumnCount}/7，唯一索引=${platformAllocationUniqueIndexCount}/1，`
       + `平台索引=${platformAllocationIndexCount}/1，外键=${platformAllocationForeignKeyCount}/1，`
       + `银行账号字段=${bankAccountColumnCount}/2，流水账号关联字段=${bankFlowAccountColumnCount}/1，`
+      + `不认账表字段=${invoiceOnlyColumnCount}/35，来源字段=${orderSourceColumnCount}/3，`
+      + `来源索引=${orderSourceIndexCount}/6，占用来源完成=${claimSourceCompleteCount}/${claimSourceTableCount}，`
+      + `占用可恢复=${claimSourceRecoverableCount}/${claimSourceTableCount}，`
       + `异常归档表=${invalidOrderArchiveTables.length}，`
       + `运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
@@ -443,6 +831,15 @@ async function main() {
     hardFailures.push(
       `必需业务表不完整：应为 ${REQUIRED_TABLES.length} 张，实际为 ${requiredTableCount} 张`,
     );
+  }
+  if (ticketSettingsState === "partial") {
+    hardFailures.push(
+      `v0.1.24 票据信息设置处于混合或异常状态：设置表 ${ticketSettingsTableCount}/1，`
+        + `设置字段 ${ticketSettingColumnCount}/9，申请设置快照字段 ${ticketRequestSnapshotColumnCount}/8`,
+    );
+  }
+  if (ticketSettingsState === "current" && !ticketSettingsMigrationComplete) {
+    hardFailures.push("v0.1.24 票据信息设置字段类型、默认值、主键或默认设置记录不完整");
   }
   if (descriptionColumnCount !== 2) {
     hardFailures.push(
@@ -496,6 +893,29 @@ async function main() {
   if (bankFlowAccountColumnCount !== 1) {
     hardFailures.push(`认账平台流水账号关联字段不完整：bank_flows.bank_account_id 应为 1 列，实际为 ${bankFlowAccountColumnCount} 列`);
   }
+  if (invoiceOnlyColumnCount !== 35) {
+    hardFailures.push(`认账平台 v10.72 不认账表字段不完整：应为 35 列，实际为 ${invoiceOnlyColumnCount} 列`);
+  }
+  if (
+    !orderSourceMigrationComplete
+    && !needsOrderSourceMigration
+    && !recoverableOrderSourceMigration
+  ) {
+    hardFailures.push(
+      `v0.1.23 来源迁移处于混合或异常状态：来源字段 ${orderSourceColumnCount}/3，`
+        + `来源索引 ${orderSourceIndexCount}/6，占用来源完成 ${claimSourceCompleteCount}/${claimSourceTableCount}，`
+        + `占用可恢复 ${claimSourceRecoverableCount}/${claimSourceTableCount}`,
+    );
+  }
+  if (invalidClaimSourceTables.length > 0) {
+    hardFailures.push(`以下订单占用表来源字段或索引异常：${invalidClaimSourceTables.join("、")}`);
+  }
+  if ((needsOrderSourceMigration || recoverableOrderSourceMigration) && targetAppVersion) {
+    hardFailures.push("v0.1.23 不认账订单来源迁移尚未完成，禁止切换新版本代码");
+  }
+  if (needsTicketSettingsMigration && targetAppVersion) {
+    hardFailures.push("v0.1.24 票据信息设置迁移尚未完成，禁止切换新版本代码");
+  }
   if (invalidOrderArchiveTables.length > 0) {
     hardFailures.push(`以下订单月归档表缺少两个其他单号字段：${invalidOrderArchiveTables.join("、")}`);
   }
@@ -515,9 +935,26 @@ async function main() {
     return;
   }
 
+  if (needsOrderSourceMigration) {
+    console.log("✅ v0.1.22 前置结构检查通过，需要执行 scripts/migrate-v0.1.23.mjs --migrate；当前不能部署 v0.1.23。");
+    return;
+  }
+  if (recoverableOrderSourceMigration) {
+    console.log(
+      "✅ 已识别 v0.1.23 外键索引中断的可恢复状态，"
+        + "需要执行 scripts/migrate-v0.1.23.mjs --migrate 继续修复；当前不能部署 v0.1.23。",
+    );
+    return;
+  }
+  if (needsTicketSettingsMigration) {
+    console.log(ticketSettingsDraftV1
+      ? "✅ 已识别 v0.1.24 初版票据信息设置结构，需要执行 scripts/migrate-v0.1.24.mjs --migrate 补充迁移；当前不能部署 v0.1.24。"
+      : "✅ v0.1.23 前置结构检查通过，需要执行 scripts/migrate-v0.1.24.mjs --migrate；当前不能部署 v0.1.24。");
+    return;
+  }
   console.log(targetAppVersion
     ? `✅ 数据库检查通过，可以继续部署目标版本 v${targetAppVersion}。`
-    : "✅ 数据库检查通过，可以继续部署。");
+    : "✅ v0.1.24 票据信息设置迁移已完成，数据库检查通过，可以继续部署。");
 }
 
 main().catch((error) => {

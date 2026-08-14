@@ -5,6 +5,7 @@ import {
   LogOut,
   ReceiptText,
   RotateCcw,
+  Settings,
 } from "lucide-react";
 import { Navigate, NavLink, Outlet, Route, Routes } from "react-router";
 import { Button } from "./components/ui/button";
@@ -21,6 +22,7 @@ import ManualInvoicePage from "./pages/ManualInvoicePage";
 import NewRefundRequestPage from "./pages/NewRefundRequestPage";
 import RefundRecordsPage from "./pages/RefundRecordsPage";
 import RefundReviewPage from "./pages/RefundReviewPage";
+import SettingsPage from "./pages/SettingsPage";
 
 const navigation = [
   { path: "/dashboard", label: "数据面板", icon: BarChart3 },
@@ -46,6 +48,12 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
   if (isLoading) return <LoadingScreen />;
   if (!user) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role !== "admin") return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 }
 
@@ -84,6 +92,19 @@ function TicketLayout() {
               );
             })}
           </nav>
+
+          {user?.role === "admin" ? (
+            <NavLink
+              to="/settings"
+              className={({ isActive }) => [
+                "flex h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2",
+                isActive ? "bg-sky-100 text-sky-800" : "text-slate-600 hover:bg-sky-50 hover:text-sky-700",
+              ].join(" ")}
+            >
+              <Settings className="size-4" aria-hidden="true" />
+              系统设置
+            </NavLink>
+          ) : null}
 
           <div className="flex shrink-0 items-center gap-2 border-l border-sky-100 pl-3 sm:gap-3 sm:pl-5">
             <div className="hidden text-right md:block">
@@ -129,6 +150,7 @@ export default function App() {
         <Route path="/refunds" element={<RefundRecordsPage />} />
         <Route path="/refunds/new" element={<NewRefundRequestPage />} />
         <Route path="/refunds/:refundId/review" element={<RefundReviewPage />} />
+        <Route path="/settings" element={<RequireAdmin><SettingsPage /></RequireAdmin>} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

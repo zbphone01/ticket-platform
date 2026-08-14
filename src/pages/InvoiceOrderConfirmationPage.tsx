@@ -35,12 +35,16 @@ function formatIdentifiers(values: unknown[]) {
   }).filter(Boolean);
 }
 
+function candidateKey(candidate: { sourceType: string; billDetailId: number }) {
+  return `${candidate.sourceType}:${candidate.billDetailId}`;
+}
+
 export default function InvoiceOrderConfirmationPage() {
   const navigate = useNavigate();
   const { invoiceId } = useParams();
   const requestId = Number(invoiceId);
   const utils = trpc.useUtils();
-  const [selectedByInput, setSelectedByInput] = useState<Record<number, number[]>>({});
+  const [selectedByInput, setSelectedByInput] = useState<Record<number, string[]>>({});
   const detailQuery = trpc.invoice.detail.useQuery(
     { id: requestId },
     { enabled: Number.isInteger(requestId) && requestId > 0 },
@@ -80,11 +84,11 @@ export default function InvoiceOrderConfirmationPage() {
         ));
         const selectedIds = candidates
           .filter((candidate) => candidate.isSelected)
-          .map((candidate) => candidate.billDetailId);
+          .map(candidateKey);
         next[input.id] = selectedIds.length > 0
           ? selectedIds
           : candidates.length === 1
-            ? [candidates[0].billDetailId]
+            ? [candidateKey(candidates[0])]
             : [];
       }
       return next;
@@ -98,12 +102,12 @@ export default function InvoiceOrderConfirmationPage() {
       return confirmation.candidates.filter((candidate) => (
         candidate.requestInputId === input.id
         && candidate.isEligible
-        && detailIds.has(candidate.billDetailId)
+        && detailIds.has(candidateKey(candidate))
       ));
     });
   }, [confirmation, selectedByInput]);
   const totalAmount = Array.from(new Map(
-    selectedCandidates.map((candidate) => [candidate.billDetailId, candidate.orderAmount]),
+    selectedCandidates.map((candidate) => [candidateKey(candidate), candidate.orderAmount]),
   ).values()).reduce((sum, amount) => sum + amount, 0);
   const selectionComplete = Boolean(
     confirmation
@@ -192,7 +196,8 @@ export default function InvoiceOrderConfirmationPage() {
               </div>
               <div className="grid gap-3 p-4 lg:grid-cols-2">
                 {candidates.map((candidate) => {
-                  const selected = (selectedByInput[input.id] ?? []).includes(candidate.billDetailId);
+                  const detailKey = candidateKey(candidate);
+                  const selected = (selectedByInput[input.id] ?? []).includes(detailKey);
                   const identifiers = formatIdentifiers(candidate.identifiers);
                   return (
                     <label
@@ -207,14 +212,14 @@ export default function InvoiceOrderConfirmationPage() {
                     >
                       <input
                         type="checkbox"
-                        value={candidate.billDetailId}
+                        value={detailKey}
                         checked={selected}
                         disabled={!candidate.isEligible || mutationPending}
                         onChange={(event) => setSelectedByInput((current) => {
                           const currentIds = current[input.id] ?? [];
                           const nextIds = event.target.checked
-                            ? Array.from(new Set([...currentIds, candidate.billDetailId]))
-                            : currentIds.filter((detailId) => detailId !== candidate.billDetailId);
+                            ? Array.from(new Set([...currentIds, detailKey]))
+                            : currentIds.filter((currentKey) => currentKey !== detailKey);
                           return { ...current, [input.id]: nextIds };
                         })}
                         className="absolute right-4 top-4 size-4 accent-sky-600"
@@ -294,6 +299,7 @@ export default function InvoiceOrderConfirmationPage() {
             requestId,
             selections: selectedCandidates.map((candidate) => ({
               inputOrderNo: candidate.inputOrderNo,
+              sourceType: candidate.sourceType,
               billDetailId: candidate.billDetailId,
             })),
           })}

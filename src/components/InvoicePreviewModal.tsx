@@ -67,7 +67,7 @@ export function InvoiceTicketPreview({
         <dl>
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">票据代码：</dt>
-            <dd className="tabular-nums">{displayIdentifier(data.ticketCode)}</dd>
+            <dd className="tabular-nums">{data.ticketCode}</dd>
           </div>
           <div className="flex gap-1">
             <dt className="text-[#a75f3b]">交款人统一社会信用代码：</dt>

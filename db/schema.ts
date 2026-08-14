@@ -10,6 +10,7 @@ import {
   json,
   mysqlEnum,
   mysqlTable,
+  primaryKey,
   serial,
   timestamp,
   uniqueIndex,
@@ -45,6 +46,20 @@ export const sessions = mysqlTable("sessions", {
 }));
 
 export type User = typeof users.$inferSelect;
+
+export const ticketPlatformSettings = mysqlTable("ticket_platform_settings", {
+  id: int("id", { unsigned: true }).primaryKey(),
+  autoFillProjectInfo: boolean("auto_fill_project_info").default(true).notNull(),
+  autoFillDonationDate: boolean("auto_fill_donation_date").default(true).notNull(),
+  ticketCode: varchar("ticket_code", { length: 50 }).default("").notNull(),
+  reviewerMode: mysqlEnum("reviewer_mode", ["review_account", "custom"])
+    .default("review_account")
+    .notNull(),
+  customReviewer: varchar("custom_reviewer", { length: 100 }).default("").notNull(),
+  payee: varchar("payee", { length: 100 }).default("").notNull(),
+  updatedBy: bigint("updated_by", { mode: "number", unsigned: true }),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
 
 export const bankAccounts = mysqlTable("bank_accounts", {
   id: serial("id").primaryKey(),
@@ -94,6 +109,7 @@ export const invoiceOrderCandidates = mysqlTable("invoice_order_candidates", {
   billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
   orderFileId: bigint("order_file_id", { mode: "number", unsigned: true }).notNull(),
   sourceTable: varchar("source_table", { length: 64 }).notNull(),
+  sourceType: varchar("source_type", { length: 32 }).default("recognition_order").notNull(),
   partitionDate: date("partition_date", { mode: "string" }).notNull(),
   ruleId: bigint("rule_id", { mode: "number", unsigned: true }),
   ruleName: varchar("rule_name", { length: 200 }).notNull(),
@@ -122,6 +138,7 @@ export const invoiceOrderCandidates = mysqlTable("invoice_order_candidates", {
   requestInputDetailUniqueIdx: uniqueIndex("ioc_request_input_detail_uq").on(
     table.requestId,
     table.requestInputId,
+    table.sourceType,
     table.billDetailId,
   ),
   requestEligibleIdx: index("ioc_request_eligible_idx").on(
@@ -130,7 +147,7 @@ export const invoiceOrderCandidates = mysqlTable("invoice_order_candidates", {
     table.requestInputId,
     table.id,
   ),
-  detailRequestIdx: index("ioc_detail_request_idx").on(table.billDetailId, table.requestId),
+  detailRequestIdx: index("ioc_detail_request_idx").on(table.sourceType, table.billDetailId, table.requestId),
 }));
 
 export const invoiceOrderAllocations = mysqlTable("invoice_order_allocations", {
@@ -139,6 +156,7 @@ export const invoiceOrderAllocations = mysqlTable("invoice_order_allocations", {
   billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
   orderFileId: bigint("order_file_id", { mode: "number", unsigned: true }).notNull(),
   sourceTable: varchar("source_table", { length: 64 }).notNull(),
+  sourceType: varchar("source_type", { length: 32 }).default("recognition_order").notNull(),
   partitionDate: date("partition_date", { mode: "string" }).notNull(),
   billNo: varchar("bill_no", { length: 100 }),
   billDate: date("bill_date", { mode: "string" }).notNull(),
@@ -156,13 +174,14 @@ export const invoiceOrderAllocations = mysqlTable("invoice_order_allocations", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
-  requestDetailUniqueIdx: uniqueIndex("ioa_request_detail_uq").on(table.requestId, table.billDetailId),
-  detailStatusIdx: index("ioa_detail_status_idx").on(table.billDetailId, table.status, table.id),
+  requestDetailUniqueIdx: uniqueIndex("ioa_request_detail_uq").on(table.requestId, table.sourceType, table.billDetailId),
+  detailStatusIdx: index("ioa_detail_status_idx").on(table.sourceType, table.billDetailId, table.status, table.id),
   requestStatusIdx: index("ioa_request_status_idx").on(table.requestId, table.status, table.id),
 }));
 
 export const invoiceOrderClaims = mysqlTable("invoice_order_claims", {
-  billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).primaryKey(),
+  sourceType: varchar("source_type", { length: 32 }).default("recognition_order").notNull(),
+  billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
   requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
   allocationId: bigint("allocation_id", { mode: "number", unsigned: true }).notNull(),
   partitionDate: date("partition_date", { mode: "string" }).notNull(),
@@ -173,8 +192,9 @@ export const invoiceOrderClaims = mysqlTable("invoice_order_claims", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
+  pk: primaryKey({ columns: [table.sourceType, table.billDetailId], name: "iocla_pk" }),
   allocationUniqueIdx: uniqueIndex("iocla_allocation_uq").on(table.allocationId),
-  requestStatusIdx: index("iocla_request_status_idx").on(table.requestId, table.status, table.billDetailId),
+  requestStatusIdx: index("iocla_request_status_idx").on(table.requestId, table.status, table.sourceType, table.billDetailId),
 }));
 
 export const invoiceRequests = mysqlTable("invoice_requests", {
@@ -207,6 +227,14 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
   applicantEmail: varchar("applicant_email", { length: 255 }),
   mailingAddress: varchar("mailing_address", { length: 500 }),
   remarks: varchar("remarks", { length: 1000 }),
+  autoFillProjectInfoSnapshot: boolean("auto_fill_project_info_snapshot").default(true).notNull(),
+  autoFillDonationDateSnapshot: boolean("auto_fill_donation_date_snapshot").default(true).notNull(),
+  ticketCodeSnapshot: varchar("ticket_code_snapshot", { length: 50 }),
+  reviewerModeSnapshot: mysqlEnum("reviewer_mode_snapshot", ["review_account", "custom"]),
+  customReviewerSnapshot: varchar("custom_reviewer_snapshot", { length: 100 }),
+  payeeSnapshot: varchar("payee_snapshot", { length: 100 }),
+  reviewerId: bigint("reviewer_id", { mode: "number", unsigned: true }),
+  reviewerAccount: varchar("reviewer_account", { length: 100 }),
   selectedBankFlowId: bigint("selected_bank_flow_id", { mode: "number", unsigned: true }),
   status: mysqlEnum("status", [
     "queued",

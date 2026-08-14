@@ -33,6 +33,26 @@ test("退款、零金额和未认账订单不可开票", () => {
   assert.equal(evaluate({ ...validOrder, matchResultId: null }).exclusionCode, "ORDER_NOT_RECOGNIZED");
 });
 
+test("不认账明细无需到账认账即可开票，但仍校验日期和正数金额", () => {
+  assert.equal(evaluate({
+    ...validOrder,
+    sourceType: "invoice_only",
+    matchResultId: null,
+  }).isEligible, true);
+  assert.equal(evaluate({
+    ...validOrder,
+    sourceType: "invoice_only",
+    matchResultId: null,
+    totalAmount: "0",
+  }).exclusionCode, "ORDER_AMOUNT_INVALID");
+  assert.equal(evaluate({
+    ...validOrder,
+    sourceType: "invoice_only",
+    matchResultId: null,
+    partitionDate: "2024-07-31",
+  }).exclusionCode, "ORDER_RETENTION_EXPIRED");
+});
+
 test("明细分账订单必须所有子明细完成认账", () => {
   const splitOrder = {
     ...validOrder,

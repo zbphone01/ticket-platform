@@ -38,13 +38,15 @@ export async function archiveExpiredInvoiceOrderClaims() {
         `INSERT IGNORE INTO ${tableName}
          SELECT * FROM invoice_order_claims
          WHERE status = 'invoiced' AND partition_date >= ? AND partition_date < ?
-         ORDER BY bill_detail_id
+         ORDER BY source_type, bill_detail_id
          LIMIT ?`,
         [monthStart, nextMonthStart, ARCHIVE_BATCH_SIZE],
       );
       await connection.query(
         `DELETE claim FROM invoice_order_claims claim
-         INNER JOIN ${tableName} archived ON archived.bill_detail_id = claim.bill_detail_id
+         INNER JOIN ${tableName} archived
+           ON archived.source_type = claim.source_type
+          AND archived.bill_detail_id = claim.bill_detail_id
          WHERE claim.status = 'invoiced' AND claim.partition_date >= ? AND claim.partition_date < ?`,
         [monthStart, nextMonthStart],
       );

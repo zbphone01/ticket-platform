@@ -4,6 +4,10 @@ import { InvoiceTicketPreview, type InvoicePreviewData } from "../components/Inv
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
+import {
+  buildInvoiceTicketInformation,
+  resolveInvoiceTicketIdentity,
+} from "../lib/invoiceTicketInformation";
 import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
@@ -67,15 +71,28 @@ export default function RefundReviewPage() {
   const selectedFlow = invoice.invoiceMethod === "bank_flow"
     ? invoice.candidates.find((candidate) => candidate.isSelected)
     : undefined;
-  const recognitionProjectSummary = invoice.recognitionProjectNames[0]
-    ? `${invoice.recognitionProjectNames[0]}${invoice.recognitionProjectNames.length > 1 ? " 等" : ""}`
-    : "-";
   const invoiceAmount = invoice.invoiceAmount > 0 ? invoice.invoiceAmount : invoice.requestedAmount;
   const donationDate = invoice.invoiceMethod === "order"
     ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
     : selectedFlow?.transactionTime.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || "-";
+  const ticketInformation = buildInvoiceTicketInformation({
+    autoFillProjectInfo: invoice.autoFillProjectInfoSnapshot,
+    autoFillDonationDate: invoice.autoFillDonationDateSnapshot,
+    recognitionProjectNames: invoice.recognitionProjectNames,
+    donationDate,
+  });
+  const ticketIdentity = resolveInvoiceTicketIdentity({
+    ticketCodeSnapshot: invoice.ticketCodeSnapshot,
+    reviewerModeSnapshot: invoice.reviewerModeSnapshot,
+    customReviewerSnapshot: invoice.customReviewerSnapshot,
+    payeeSnapshot: invoice.payeeSnapshot,
+    reviewerAccount: invoice.reviewerAccount,
+    legacyTicketCode: "xxxxxxxx",
+    legacyReviewer: refund.reviewerAccount || "待审核",
+    legacyPayee: invoice.applicantName,
+  });
   const preview: InvoicePreviewData = {
-    ticketCode: "xxxxxxxx",
+    ticketCode: ticketIdentity.ticketCode,
     payerCreditCode: invoice.taxNo || "-",
     payerName: invoice.title || "-",
     ticketNo: invoice.invoiceNo || refund.invoiceNo || "-",
@@ -88,14 +105,14 @@ export default function RefundReviewPage() {
       quantity: "1",
       standard: invoiceAmount.toFixed(2),
       amount: invoiceAmount.toFixed(2),
-      remarks: recognitionProjectSummary,
+      remarks: ticketInformation.remarks,
     }],
     amountUppercase: formatRmbUppercase(invoiceAmount),
     amountLowercase: invoiceAmount.toFixed(2),
-    otherInfo: `110100\n北京市企业家环保基金会统一社会信用代码： 53110000682855355J\n捐赠日期：${donationDate}`,
+    otherInfo: ticketInformation.otherInfo,
     receivingUnit: "北京市企业家环保基金会",
-    reviewer: refund.reviewerAccount || "待审核",
-    payee: invoice.applicantName,
+    reviewer: ticketIdentity.reviewer,
+    payee: ticketIdentity.payee,
   };
 
   return (

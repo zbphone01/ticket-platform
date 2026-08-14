@@ -139,6 +139,7 @@ const confirmOrderInput = z.object({
   requestId: z.number().int().positive(),
   selections: z.array(z.object({
     inputOrderNo: z.string().trim().min(1).max(100),
+    sourceType: z.enum(["recognition_order", "invoice_only"]),
     billDetailId: z.number().int().positive(),
   })).min(1).max(15_000),
 });
@@ -311,8 +312,18 @@ export const invoiceRouter = createRouter({
       }
       try {
         return await getInvoiceRequestMethod(input.requestId) === "order"
-          ? await markInvoiceOrderIssued(input.requestId, Number(ctx.user.id), input.platformAllocations)
-          : await markInvoiceIssued(input.requestId, Number(ctx.user.id), input.platformAllocations);
+          ? await markInvoiceOrderIssued(
+            input.requestId,
+            Number(ctx.user.id),
+            ctx.user.username,
+            input.platformAllocations,
+          )
+          : await markInvoiceIssued(
+            input.requestId,
+            Number(ctx.user.id),
+            ctx.user.username,
+            input.platformAllocations,
+          );
       } catch (error) {
         businessError(error);
       }

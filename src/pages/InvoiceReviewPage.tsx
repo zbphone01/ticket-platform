@@ -16,6 +16,10 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useAuth } from "../hooks/useAuth";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
+import {
+  buildInvoiceTicketInformation,
+  resolveInvoiceTicketIdentity,
+} from "../lib/invoiceTicketInformation";
 import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
@@ -123,10 +127,6 @@ export default function InvoiceReviewPage() {
       }))
       .filter((allocation) => allocation.amount > 0);
   };
-  const firstRecognitionProjectName = review.recognitionProjectNames[0];
-  const recognitionProjectSummary = firstRecognitionProjectName
-    ? `${firstRecognitionProjectName}${review.recognitionProjectNames.length > 1 ? " 等" : ""}`
-    : "-";
   const activeOrderAllocations = review.invoiceMethod === "order"
     ? review.orderAllocations.filter((allocation) => allocation.status !== "released")
     : [];
@@ -136,8 +136,25 @@ export default function InvoiceReviewPage() {
   const donationDate = review.invoiceMethod === "order"
     ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
     : formatDonationDate(selectedCandidate!.transactionTime);
+  const ticketInformation = buildInvoiceTicketInformation({
+    autoFillProjectInfo: review.autoFillProjectInfoSnapshot,
+    autoFillDonationDate: review.autoFillDonationDateSnapshot,
+    recognitionProjectNames: review.recognitionProjectNames,
+    donationDate,
+  });
+  const ticketIdentity = resolveInvoiceTicketIdentity({
+    ticketCodeSnapshot: review.ticketCodeSnapshot,
+    reviewerModeSnapshot: review.reviewerModeSnapshot,
+    customReviewerSnapshot: review.customReviewerSnapshot,
+    payeeSnapshot: review.payeeSnapshot,
+    reviewerAccount: review.reviewerAccount,
+    currentReviewerAccount: canIssue ? user?.username : null,
+    legacyTicketCode: "xxxxxxxx",
+    legacyReviewer: "待审核",
+    legacyPayee: review.applicantName,
+  });
   const preview: InvoicePreviewData = {
-    ticketCode: "xxxxxxxx",
+    ticketCode: ticketIdentity.ticketCode,
     payerCreditCode: review.taxNo || "-",
     payerName: review.title || "-",
     ticketNo: "xxxxxxxxxx",
@@ -150,15 +167,14 @@ export default function InvoiceReviewPage() {
       quantity: "1",
       standard: previewAmount.toFixed(2),
       amount: previewAmount.toFixed(2),
-      remarks: recognitionProjectSummary,
+      remarks: ticketInformation.remarks,
     }],
     amountUppercase: formatRmbUppercase(previewAmount),
     amountLowercase: previewAmount.toFixed(2),
-    otherInfo:
-      `110100\n北京市企业家环保基金会统一社会信用代码： 53110000682855355J\n捐赠日期：${donationDate}`,
+    otherInfo: ticketInformation.otherInfo,
     receivingUnit: "北京市企业家环保基金会",
-    reviewer: "待审核",
-    payee: review.applicantName,
+    reviewer: ticketIdentity.reviewer,
+    payee: ticketIdentity.payee,
   };
 
   return (
