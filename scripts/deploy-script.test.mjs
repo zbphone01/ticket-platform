@@ -9,6 +9,7 @@ const projectSkill = fs.readFileSync("docs/ticket-platform-SKILL.md", "utf8");
 const agentsRules = fs.readFileSync("AGENTS.md", "utf8");
 const readme = fs.readFileSync("README.md", "utf8");
 const testServer1Key = "/Users/zhangbin/Documents/测试服务器1密钥/codex.pem";
+const currentMigrationRunner = `scripts/migrate-v${version}.mjs`;
 
 test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /--check-database/);
@@ -97,7 +98,13 @@ test("数据库部署步骤统一调用版本化脚本检查入口", () => {
   assert.equal((deployDoc.match(checkCommand) ?? []).length, 2);
   assert.doesNotMatch(deployDoc, /mysql\s+--protocol=.*\s-p(?:\s|$)/);
   assert.match(projectSkill, /不得另写 `mysql -p` 命令形成第二套检查逻辑/);
-  assert.equal((deployDoc.match(/scripts\/migrate-v0\.1\.24\.mjs --migrate/g) ?? []).length, 2);
+  if (fs.existsSync(currentMigrationRunner)) {
+    const escapedRunner = currentMigrationRunner.replaceAll(".", "\\.");
+    assert.equal((deployDoc.match(new RegExp(`${escapedRunner} --migrate`, "g")) ?? []).length, 2);
+  } else {
+    assert.doesNotMatch(deployDoc, /scripts\/migrate-v[^\s]+\.mjs --migrate/);
+    assert.equal((deployDoc.match(/本版本不执行 SQL/g) ?? []).length, 2);
+  }
 });
 
 test("测试服务器1上传和登录固定使用本地 SSH 私钥", () => {

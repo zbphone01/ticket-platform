@@ -74,6 +74,34 @@ test("订单匹配失败由申请人点击状态胶囊重新入队", () => {
   assert.doesNotMatch(recordsPageSource, /record\.failureMessage/);
 });
 
+test("订单部分匹配失败可查看并提交已成功候选", () => {
+  const orderServiceSource = readFileSync(
+    new URL("./invoiceOrderService.ts", import.meta.url),
+    "utf8",
+  );
+  const recordsPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceRecordsPage.tsx", import.meta.url),
+    "utf8",
+  );
+  const confirmationPageSource = readFileSync(
+    new URL("../../src/pages/InvoiceOrderConfirmationPage.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(orderServiceSource, /decideInvoiceOrderMatchFinalization\(evaluatedMatches\)/);
+  assert.match(orderServiceSource, /isInvoiceOrderConfirmationStatus\(request\.status\)/);
+  assert.ok(
+    orderServiceSource.indexOf("INSERT INTO invoice_order_candidates")
+      < orderServiceSource.indexOf("if (matchDecision.missingInputs.length > 0)"),
+    "应先保存已找到的订单候选，再将整条申请标记为匹配失败",
+  );
+  assert.match(recordsPageSource, /record\.status === "match_failed" && record\.invoiceMethod === "order"/);
+  assert.match(recordsPageSource, /\/invoices\/\$\{record\.id\}\/order-confirm/);
+  assert.match(confirmationPageSource, /confirmation\.status !== "match_failed"/);
+  assert.match(confirmationPageSource, /未匹配到最近 24 个月内的订单明细/);
+  assert.match(confirmationPageSource, /确认成功订单并提交审核/);
+});
+
 test("开票记录列表合并展示流水信息并只保留订单号列", () => {
   const recordsPageSource = readFileSync(
     new URL("../../src/pages/InvoiceRecordsPage.tsx", import.meta.url),

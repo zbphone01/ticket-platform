@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Banknote,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -251,9 +250,7 @@ export default function DashboardPage() {
     <section aria-labelledby="dashboard-title">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-sky-600">业务概览</p>
           <h1 id="dashboard-title" className="text-2xl font-semibold tracking-tight text-slate-900">数据面板</h1>
-          <p className="mt-2 text-sm text-slate-500">集中查看 {selectedYear} 年度开票进度与各收入渠道的可开票情况。</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:justify-end sm:self-auto">
           <label className="flex h-8 items-center gap-2 rounded-full border border-sky-200 bg-white px-3 text-xs text-slate-600 shadow-sm">
@@ -275,12 +272,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <section aria-labelledby="ticket-count-title">
-        <div className="mb-3 flex items-center gap-2">
-          <Banknote className="size-4 text-sky-600" aria-hidden="true" />
-          <h2 id="ticket-count-title" className="text-sm font-semibold text-slate-700">票据数量</h2>
-        </div>
-
+      <section aria-label="票据数量">
         <div className="grid gap-4 md:grid-cols-3">
           {ticketMetrics.map((metric) => {
             const Icon = metric.icon;

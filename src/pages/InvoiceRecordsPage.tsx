@@ -134,7 +134,7 @@ function StatusBadge({
   const content = (
     <>
       <Icon
-        className={`size-3.5 ${record.status === "invoicing" ? "animate-spin" : ""}`}
+        className={`size-3.5 shrink-0 ${record.status === "invoicing" ? "animate-spin" : ""}`}
         aria-hidden="true"
       />
       {config.label}
@@ -145,7 +145,7 @@ function StatusBadge({
     const waitingContent = (
       <>
         <RecognitionIcon
-          className={`size-3.5 ${recheckPending ? "animate-spin" : ""}`}
+          className={`size-3.5 shrink-0 ${recheckPending ? "animate-spin" : ""}`}
           aria-hidden="true"
         />
         {recheckPending ? "启动复查中" : config.label}
@@ -158,7 +158,7 @@ function StatusBadge({
           aria-label={recheckPending ? "正在启动认账复查" : "等待认账，点击启动认账复查"}
           disabled={recheckPending}
           onClick={onRecheckRecognition}
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
+          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
           title={recheckPending ? "正在启动认账复查" : "点击启动认账复查"}
         >
           {waitingContent}
@@ -167,7 +167,7 @@ function StatusBadge({
     }
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
         title="等待申请人手动复查"
       >
         {waitingContent}
@@ -180,7 +180,7 @@ function StatusBadge({
     const failedContent = (
       <>
         <RetryIcon
-          className={`size-3.5 ${retryPending ? "animate-spin" : ""}`}
+          className={`size-3.5 shrink-0 ${retryPending ? "animate-spin" : ""}`}
           aria-hidden="true"
         />
         {retryPending ? "重新入队中" : config.label}
@@ -193,7 +193,7 @@ function StatusBadge({
           aria-label={retryPending ? "正在重新进入查找队列" : "匹配失败，点击进行重试"}
           disabled={retryPending}
           onClick={onRetryMatch}
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
+          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
           title={retryPending ? "正在重新进入查找队列" : "点击进行重试"}
         >
           {failedContent}
@@ -202,7 +202,7 @@ function StatusBadge({
     }
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
         title={config.label}
       >
         {failedContent}
@@ -233,7 +233,7 @@ function StatusBadge({
     return (
       <Link
         aria-label={`${config.label}，点击进入${destinationLabel}`}
-        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${config.className}`}
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${config.className}`}
         title={config.label}
         to={to}
       >
@@ -244,7 +244,7 @@ function StatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
       title={config.label}
     >
       {content}
@@ -329,7 +329,7 @@ export default function InvoiceRecordsPage() {
                 <th className="px-5 py-4">订单号</th>
                 <th className="px-5 py-4 text-right">开票金额</th>
                 <th className="px-5 py-4">开票信息</th>
-                <th className="px-5 py-4">状态</th>
+                <th className="px-5 py-4 text-center">状态</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -367,7 +367,7 @@ export default function InvoiceRecordsPage() {
                     <p className="font-medium text-slate-700">{record.title}</p>
                     <p className="mt-1 font-mono text-xs text-slate-400">{record.taxNo}</p>
                   </td>
-                  <td className="px-5 py-4">
+                  <td className="px-5 py-4 text-center">
                     <StatusBadge
                       record={record}
                       canRecheckRecognition={record.applicantId === user?.id}
@@ -382,7 +382,15 @@ export default function InvoiceRecordsPage() {
                     {record.status === "waiting_recognition" ? (
                       <Link
                         to={`/invoices/${record.id}/request-confirmation`}
-                        className="mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
+                        className="mx-auto mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
+                      >
+                        查看详情
+                      </Link>
+                    ) : null}
+                    {record.status === "match_failed" && record.invoiceMethod === "order" ? (
+                      <Link
+                        to={`/invoices/${record.id}/order-confirm`}
+                        className="mx-auto mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
                       >
                         查看详情
                       </Link>
@@ -390,14 +398,14 @@ export default function InvoiceRecordsPage() {
                     {record.status === "waiting_recognition"
                       && recognitionRecheckMutation.error
                       && recognitionRecheckMutation.variables?.requestId === record.id ? (
-                        <p className="mt-2 max-w-64 text-xs leading-5 text-rose-600">
+                        <p className="mx-auto mt-2 max-w-64 text-xs leading-5 text-rose-600">
                           {recognitionRecheckMutation.error.message}
                         </p>
                       ) : null}
                     {record.status === "match_failed"
                       && retryMutation.error
                       && retryMutation.variables?.requestId === record.id ? (
-                        <p className="mt-2 max-w-64 text-xs leading-5 text-rose-600">
+                        <p className="mx-auto mt-2 max-w-64 text-xs leading-5 text-rose-600">
                           {retryMutation.error.message}
                         </p>
                       ) : null}

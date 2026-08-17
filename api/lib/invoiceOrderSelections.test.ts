@@ -60,6 +60,14 @@ test("只有已开票候选的输入订单号可以跳过", () => {
   assert.deepEqual(selected.map((candidate) => candidate.billDetailId), [11]);
 });
 
+test("完全没有候选的匹配失败输入可以跳过", () => {
+  const selected = validateInvoiceOrderSelections([
+    { inputOrderNo: "ORDER-A", sourceType: "recognition_order", billDetailId: 11 },
+  ], inputs, candidates.filter((candidate) => candidate.requestInputId === 1));
+
+  assert.deepEqual(selected.map((candidate) => candidate.billDetailId), [11]);
+});
+
 test("不可用或不属于对应输入的候选不能确认", () => {
   assert.throws(
     () => validateInvoiceOrderSelections([

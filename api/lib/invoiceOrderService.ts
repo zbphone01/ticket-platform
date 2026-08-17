@@ -14,6 +14,10 @@ import {
 } from "./invoiceOrderIdentifiers";
 import { lookupInvoiceOrderClaimHints, lookupInvoiceOrders } from "./invoiceOrderLookup";
 import {
+  decideInvoiceOrderMatchFinalization,
+  isInvoiceOrderConfirmationStatus,
+} from "./invoiceOrderMatchDecision";
+import {
   InvoiceOrderSelectionValidationError,
   validateInvoiceOrderSelections,
   type InvoiceOrderSelection,
@@ -802,7 +806,7 @@ async function reserveSelections(
   actorId: number,
 ) {
   const request = await selectOrderRequest(connection, requestId, true);
-  if (!request || request.status !== "pending_confirmation") {
+  if (!request || !isInvoiceOrderConfirmationStatus(request.status)) {
     throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不能确认，请刷新后重试");
   }
   const inputs = await loadInputs(connection, requestId, true);
@@ -990,8 +994,8 @@ async function reserveSelections(
     `UPDATE invoice_requests
      SET requested_amount = ?, amount_mode = 'specified', status = 'pending_review',
          matched_at = NOW(), failure_code = NULL, failure_message = NULL
-     WHERE id = ? AND status = 'pending_confirmation'`,
-    [formatCents(totalCents), requestId],
+     WHERE id = ? AND status = ?`,
+    [formatCents(totalCents), requestId, request.status],
   );
   if (requestUpdate.affectedRows !== 1) {
     throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "申请状态已变化，请刷新后重试");
@@ -1231,21 +1235,6 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         await connection.commit();
         return;
       }
-      const missingInputs = lookup.matches
-        .filter((match) => match.orderCount === 0)
-        .map((match) => match.input);
-      if (missingInputs.length > 0) {
-        await completeOrderMatchFailure(
-          connection,
-          taskId,
-          lockedRequest,
-          "ORDER_NOT_FOUND",
-          `未找到最近 24 个月内的订单号：${missingInputs.join("、")}`,
-        );
-        await connection.commit();
-        return;
-      }
-
       const allDetailRefs = Array.from(new Map(
         lookup.matches.flatMap((match) => match.orders.map((order) => {
           const ref = { sourceType: order.sourceType, billDetailId: Number(order.id) };
@@ -1324,6 +1313,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             : { order, eligibility };
         }),
       }));
+      const matchDecision = decideInvoiceOrderMatchFinalization(evaluatedMatches);
       const inputs = await loadInputs(connection, requestId, true);
       const inputIds = new Map(inputs.map((item) => [item.inputOrderNo, Number(item.id)]));
       await connection.execute(`DELETE FROM invoice_order_candidates WHERE request_id = ?`, [requestId]);
@@ -1373,6 +1363,18 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         }
       }
 
+      if (matchDecision.missingInputs.length > 0) {
+        await completeOrderMatchFailure(
+          connection,
+          taskId,
+          lockedRequest,
+          "ORDER_NOT_FOUND",
+          `未找到最近 24 个月内的订单号：${matchDecision.missingInputs.join("、")}`,
+        );
+        await connection.commit();
+        return;
+      }
+
       await connection.execute(
         `UPDATE invoice_requests
          SET status = 'pending_confirmation', failure_code = NULL, failure_message = NULL, matched_at = NOW()
@@ -1389,10 +1391,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
           }
           : null;
       });
-      const canAutomaticallyConfirm = evaluatedMatches.every((match) => (
-        match.orders.length === 1 && match.orders[0].eligibility.isEligible
-      ));
-      if (canAutomaticallyConfirm
+      if (matchDecision.canAutomaticallyConfirm
         && automaticSelections.every((selection): selection is InvoiceOrderSelection => Boolean(selection))) {
         const totalCents = await reserveSelections(
           connection,
@@ -1566,11 +1565,14 @@ export async function confirmInvoiceOrderCandidates(
     if (Number(request.applicantId) !== actorId) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "只能确认本人提交的订单开票申请");
     }
+    if (!isInvoiceOrderConfirmationStatus(request.status)) {
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不能确认，请刷新后重试");
+    }
     const totalCents = await reserveSelections(connection, requestId, selections, actorId);
     await addStatusEvent(
       connection,
       requestId,
-      "pending_confirmation",
+      request.status,
       "pending_review",
       actorId,
       `确认订单明细并预占 ¥${formatCents(totalCents)}`,
