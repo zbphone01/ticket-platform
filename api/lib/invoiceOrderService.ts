@@ -156,7 +156,7 @@ type ClaimRow = {
   billDetailId: number;
   requestId: number;
   allocationId: number;
-  status: "reserved" | "invoiced";
+  status: "reserved" | "invoiced" | "refunded";
 };
 
 type LiveOrderFact = {
@@ -476,7 +476,7 @@ function publicRequest(row: OrderRequestRow) {
     submittedAt: row.submittedAt,
     matchedAt: row.matchedAt,
     invoicedAt: row.invoicedAt,
-    refundRequestId: null,
+    refundResultId: null,
     redFlushedAt: null,
     arrivalDate: null,
     arrivalMonth: null,
@@ -1302,12 +1302,16 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
               eligibility: {
                 isEligible: false,
                 amountCents: 0,
-                exclusionCode: claim.status === "invoiced"
-                  ? "ORDER_ALREADY_INVOICED"
-                  : "ORDER_ALREADY_RESERVED",
-                exclusionMessage: claim.status === "invoiced"
-                  ? "该订单明细已经开票"
-                  : "该订单明细已进入其他待审开票申请",
+                exclusionCode: claim.status === "refunded"
+                  ? "ORDER_ALREADY_REFUNDED"
+                  : claim.status === "invoiced"
+                    ? "ORDER_ALREADY_INVOICED"
+                    : "ORDER_ALREADY_RESERVED",
+                exclusionMessage: claim.status === "refunded"
+                  ? "该订单明细已经退款，不能再次开票"
+                  : claim.status === "invoiced"
+                    ? "该订单明细已经开票"
+                    : "该订单明细已进入其他待审开票申请",
               },
             }
             : { order, eligibility };

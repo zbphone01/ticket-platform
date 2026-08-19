@@ -188,7 +188,7 @@ export const invoiceOrderClaims = mysqlTable("invoice_order_claims", {
   orderNo: varchar("order_no", { length: 100 }),
   otherOrderNo1: varchar("other_order_no_1", { length: 100 }),
   otherOrderNo2: varchar("other_order_no_2", { length: 100 }),
-  status: mysqlEnum("status", ["reserved", "invoiced"]).default("reserved").notNull(),
+  status: mysqlEnum("status", ["reserved", "invoiced", "refunded"]).default("reserved").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
@@ -278,40 +278,29 @@ export const invoicePaymentVouchers = mysqlTable("invoice_payment_vouchers", {
   requestUniqueIdx: uniqueIndex("ipv_request_uq").on(table.requestId),
 }));
 
-export const invoiceRefundRequests = mysqlTable("invoice_refund_requests", {
+export const invoiceRefundTasks = mysqlTable("invoice_refund_tasks", {
   id: serial("id").primaryKey(),
   idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
-  lookupMethod: mysqlEnum("lookup_method", ["invoice_no", "order_no"]).notNull(),
-  lookupValue: varchar("lookup_value", { length: 100 }).notNull(),
-  invoiceRequestId: bigint("invoice_request_id", { mode: "number", unsigned: true }),
-  invoiceNo: varchar("invoice_no", { length: 20 }),
+  inputOrderNos: json("input_order_nos").notNull(),
+  inputCount: int("input_count", { unsigned: true }).notNull(),
+  lookupResults: json("lookup_results"),
   applicantId: bigint("applicant_id", { mode: "number", unsigned: true }).notNull(),
   applicantAccount: varchar("applicant_account", { length: 100 }).notNull(),
-  reviewerId: bigint("reviewer_id", { mode: "number", unsigned: true }),
-  reviewerAccount: varchar("reviewer_account", { length: 100 }),
-  status: mysqlEnum("status", ["queued", "pending_review", "match_failed", "red_flushed"])
+  status: mysqlEnum("status", [
+    "queued",
+    "pending_confirmation",
+    "pending_review",
+    "partially_red_flushed",
+    "red_flushed",
+    "match_failed",
+  ])
     .default("queued")
     .notNull(),
   failureCode: varchar("failure_code", { length: 80 }),
   failureMessage: varchar("failure_message", { length: 500 }),
   lastOperatorAccount: varchar("last_operator_account", { length: 100 }).notNull(),
   lastOperatedAt: timestamp("last_operated_at").defaultNow().notNull(),
-  submittedAt: timestamp("submitted_at").defaultNow().notNull(),
-  matchedAt: timestamp("matched_at"),
-  reviewedAt: timestamp("reviewed_at"),
-  redFlushedAt: timestamp("red_flushed_at"),
-  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
-}, (table) => ({
-  idempotencyUniqueIdx: uniqueIndex("irr_idempotency_uq").on(table.idempotencyKey),
-  invoiceRequestUniqueIdx: uniqueIndex("irr_invoice_request_uq").on(table.invoiceRequestId),
-  statusSubmittedIdx: index("irr_status_submitted_idx").on(table.status, table.submittedAt, table.id),
-  applicantSubmittedIdx: index("irr_applicant_submitted_idx").on(table.applicantId, table.submittedAt, table.id),
-}));
-
-export const invoiceRefundLookupTasks = mysqlTable("invoice_refund_lookup_tasks", {
-  id: serial("id").primaryKey(),
-  requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
-  status: mysqlEnum("status", ["queued", "running", "retry_wait", "succeeded", "failed"])
+  queueStatus: mysqlEnum("queue_status", ["queued", "running", "retry_wait", "succeeded", "failed"])
     .default("queued")
     .notNull(),
   attemptCount: int("attempt_count").default(0).notNull(),
@@ -320,27 +309,78 @@ export const invoiceRefundLookupTasks = mysqlTable("invoice_refund_lookup_tasks"
   leaseOwner: varchar("lease_owner", { length: 100 }),
   leaseExpiresAt: datetime("lease_expires_at"),
   lastError: varchar("last_error", { length: 1000 }),
-  startedAt: datetime("started_at"),
-  finishedAt: datetime("finished_at"),
+  queueStartedAt: datetime("queue_started_at"),
+  queueFinishedAt: datetime("queue_finished_at"),
+  submittedAt: timestamp("submitted_at").defaultNow().notNull(),
+  lookupCompletedAt: timestamp("lookup_completed_at"),
+  confirmedAt: timestamp("confirmed_at"),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  idempotencyUniqueIdx: uniqueIndex("irft_idempotency_uq").on(table.idempotencyKey),
+  statusSubmittedIdx: index("irft_status_submitted_idx").on(table.status, table.submittedAt, table.id),
+  applicantSubmittedIdx: index("irft_applicant_submitted_idx").on(table.applicantId, table.submittedAt, table.id),
+  queueAvailableIdx: index("irft_queue_available_idx").on(table.queueStatus, table.availableAt, table.id),
+  leaseIdx: index("irft_lease_idx").on(table.queueStatus, table.leaseExpiresAt),
+}));
+
+export const invoiceRefundResults = mysqlTable("invoice_refund_results", {
+  id: serial("id").primaryKey(),
+  taskId: bigint("task_id", { mode: "number", unsigned: true }).notNull(),
+  invoiceRequestId: bigint("invoice_request_id", { mode: "number", unsigned: true }).notNull(),
+  invoiceNo: varchar("invoice_no", { length: 20 }).notNull(),
+  invoiceAmount: decimal("invoice_amount", { precision: 18, scale: 2 }).notNull(),
+  refundedOrderCount: int("refunded_order_count", { unsigned: true }).notNull(),
+  refundedAmount: decimal("refunded_amount", { precision: 18, scale: 2 }).notNull(),
+  releasedOrderCount: int("released_order_count", { unsigned: true }).notNull(),
+  releasedAmount: decimal("released_amount", { precision: 18, scale: 2 }).notNull(),
+  status: mysqlEnum("status", ["pending_review", "red_flushed"]).default("pending_review").notNull(),
+  reviewerId: bigint("reviewer_id", { mode: "number", unsigned: true }),
+  reviewerAccount: varchar("reviewer_account", { length: 100 }),
+  reviewedAt: timestamp("reviewed_at"),
+  redFlushedAt: timestamp("red_flushed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
-  requestUniqueIdx: uniqueIndex("irlt_request_uq").on(table.requestId),
-  statusAvailableIdx: index("irlt_status_available_idx").on(table.status, table.availableAt, table.id),
-  leaseIdx: index("irlt_lease_idx").on(table.status, table.leaseExpiresAt),
+  invoiceRequestUniqueIdx: uniqueIndex("irfr_invoice_request_uq").on(table.invoiceRequestId),
+  taskStatusIdx: index("irfr_task_status_idx").on(table.taskId, table.status, table.id),
+  redFlushedAtIdx: index("irfr_red_flushed_at_idx").on(table.status, table.redFlushedAt),
 }));
 
-export const invoiceRefundStatusEvents = mysqlTable("invoice_refund_status_events", {
+export const invoiceRefundOrders = mysqlTable("invoice_refund_orders", {
   id: serial("id").primaryKey(),
-  requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
-  fromStatus: varchar("from_status", { length: 40 }),
-  toStatus: varchar("to_status", { length: 40 }).notNull(),
-  actorId: bigint("actor_id", { mode: "number", unsigned: true }),
-  actorAccount: varchar("actor_account", { length: 100 }).notNull(),
-  reason: varchar("reason", { length: 500 }),
+  resultId: bigint("result_id", { mode: "number", unsigned: true }).notNull(),
+  originalAllocationId: bigint("original_allocation_id", { mode: "number", unsigned: true }).notNull(),
+  sourceType: varchar("source_type", { length: 32 }).notNull(),
+  billDetailId: bigint("bill_detail_id", { mode: "number", unsigned: true }).notNull(),
+  partitionDate: date("partition_date", { mode: "string" }).notNull(),
+  matchedInputOrderNos: json("matched_input_order_nos").notNull(),
+  orderNo: varchar("order_no", { length: 100 }),
+  otherOrderNo1: varchar("other_order_no_1", { length: 100 }),
+  otherOrderNo2: varchar("other_order_no_2", { length: 100 }),
+  refundedAmount: decimal("refunded_amount", { precision: 18, scale: 2 }).notNull(),
+  identifierSnapshot: json("identifier_snapshot").notNull(),
+  recognitionProjectSnapshot: json("recognition_project_snapshot").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
-  requestCreatedIdx: index("irse_request_created_idx").on(table.requestId, table.createdAt, table.id),
+  identityUniqueIdx: uniqueIndex("irfo_identity_uq").on(table.sourceType, table.billDetailId),
+  allocationUniqueIdx: uniqueIndex("irfo_allocation_uq").on(table.originalAllocationId),
+  resultIdx: index("irfo_result_idx").on(table.resultId, table.id),
+}));
+
+export const invoiceRefundTaskOperations = mysqlTable("invoice_refund_task_operations", {
+  id: serial("id").primaryKey(),
+  operationKey: varchar("operation_key", { length: 80 }).notNull(),
+  taskId: bigint("task_id", { mode: "number", unsigned: true }).notNull(),
+  resultId: bigint("result_id", { mode: "number", unsigned: true }),
+  action: mysqlEnum("action", ["submitted", "confirmed", "approved"]).notNull(),
+  actorId: bigint("actor_id", { mode: "number", unsigned: true }),
+  actorAccount: varchar("actor_account", { length: 100 }).notNull(),
+  details: json("details"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  operationKeyUniqueIdx: uniqueIndex("irto_operation_key_uq").on(table.operationKey),
+  taskCreatedIdx: index("irto_task_created_idx").on(table.taskId, table.createdAt, table.id),
+  resultCreatedIdx: index("irto_result_created_idx").on(table.resultId, table.createdAt, table.id),
 }));
 
 export const invoiceMatchTasks = mysqlTable("invoice_match_tasks", {

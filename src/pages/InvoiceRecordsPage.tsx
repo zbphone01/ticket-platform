@@ -44,7 +44,7 @@ type DisplayRecord = {
   amountMode: "specified" | "full_available" | "unspecified";
   applicantId: number;
   invoiceMethod: "bank_flow" | "order";
-  refundRequestId: number | null;
+  refundResultId: number | null;
 };
 
 const statusStyles: Record<InvoiceStatus, {
@@ -218,8 +218,8 @@ function StatusBadge({
       ? `/invoices/${record.id}/review`
       : record.status === "invoice_success"
         ? `/invoices/${record.id}/success`
-      : record.status === "red_flushed" && record.refundRequestId
-        ? `/refunds/${record.refundRequestId}/review`
+      : record.status === "red_flushed" && record.refundResultId
+        ? `/refunds/results/${record.refundResultId}/review`
       : undefined;
   const destinationLabel = record.status === "pending_confirmation"
     ? "确认页"
@@ -293,10 +293,10 @@ export default function InvoiceRecordsPage() {
     amountMode: record.amountMode,
     title: record.title || "-",
     taxNo: record.taxNo || "-",
-    status: record.refundRequestId ? "red_flushed" : record.status,
+    status: record.refundResultId ? "red_flushed" : record.status,
     applicantId: record.applicantId,
     invoiceMethod: record.invoiceMethod,
-    refundRequestId: record.refundRequestId,
+    refundResultId: record.refundResultId,
   }));
 
   return (

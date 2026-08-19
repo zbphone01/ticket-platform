@@ -31,50 +31,43 @@ function formatIdentifiers(values: unknown[]) {
 
 export default function RefundReviewPage() {
   const navigate = useNavigate();
-  const { refundId } = useParams();
-  const requestId = Number(refundId);
+  const { resultId: resultIdParam } = useParams();
+  const resultId = Number(resultIdParam);
   const { user } = useAuth();
   const utils = trpc.useUtils();
-  const detailQuery = trpc.refund.detail.useQuery(
-    { id: requestId },
-    { enabled: Number.isInteger(requestId) && requestId > 0 },
+  const detailQuery = trpc.refund.resultDetail.useQuery(
+    { id: resultId },
+    { enabled: Number.isInteger(resultId) && resultId > 0 },
   );
   const approveMutation = trpc.refund.approve.useMutation({
     onSuccess: async () => {
       await Promise.all([
         utils.refund.list.invalidate(),
-        utils.refund.detail.invalidate({ id: requestId }),
+        utils.refund.resultDetail.invalidate({ id: resultId }),
         utils.invoice.list.invalidate(),
       ]);
     },
   });
 
-  if (!Number.isInteger(requestId) || requestId <= 0) return <Navigate to="/refunds" replace />;
+  if (!Number.isInteger(resultId) || resultId <= 0) return <Navigate to="/refunds" replace />;
   if (detailQuery.isLoading) {
     return <div className="py-16 text-center text-sm text-slate-500">正在加载退款审核信息...</div>;
   }
-  const refund = detailQuery.data;
-  const invoice = refund?.invoice;
-  if (detailQuery.error || !refund || !invoice) {
+  const result = detailQuery.data;
+  const invoice = result?.invoice;
+  if (detailQuery.error || !result || !invoice) {
     return (
       <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700">
-        审核信息加载失败：{detailQuery.error?.message || refund?.failureMessage || "尚未匹配到具体票据"}
+        审核信息加载失败：{detailQuery.error?.message || "尚未匹配到具体票据"}
       </div>
     );
   }
 
-  const isCompleted = refund.status === "red_flushed";
+  const isCompleted = result.status === "red_flushed";
   const canApprove = user?.role === "finance" || user?.role === "admin";
-  const activeOrderAllocations = invoice.invoiceMethod === "order"
-    ? invoice.orderAllocations.filter((allocation) => allocation.status === "invoiced")
-    : [];
-  const selectedFlow = invoice.invoiceMethod === "bank_flow"
-    ? invoice.candidates.find((candidate) => candidate.isSelected)
-    : undefined;
+  const activeOrderAllocations = invoice.orderAllocations.filter((allocation) => allocation.status === "invoiced");
   const invoiceAmount = invoice.invoiceAmount > 0 ? invoice.invoiceAmount : invoice.requestedAmount;
-  const donationDate = invoice.invoiceMethod === "order"
-    ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
-    : selectedFlow?.transactionTime.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || "-";
+  const donationDate = formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate));
   const ticketInformation = buildInvoiceTicketInformation({
     autoFillProjectInfo: invoice.autoFillProjectInfoSnapshot,
     autoFillDonationDate: invoice.autoFillDonationDateSnapshot,
@@ -88,14 +81,14 @@ export default function RefundReviewPage() {
     payeeSnapshot: invoice.payeeSnapshot,
     reviewerAccount: invoice.reviewerAccount,
     legacyTicketCode: "xxxxxxxx",
-    legacyReviewer: refund.reviewerAccount || "待审核",
+    legacyReviewer: result.reviewerAccount || "待审核",
     legacyPayee: invoice.applicantName,
   });
   const preview: InvoicePreviewData = {
     ticketCode: ticketIdentity.ticketCode,
     payerCreditCode: invoice.taxNo || "-",
     payerName: invoice.title || "-",
-    ticketNo: invoice.invoiceNo || refund.invoiceNo || "-",
+    ticketNo: invoice.invoiceNo || result.invoiceNo || "-",
     verificationCode: "xxxxxx",
     invoiceDate: invoice.invoicedAt?.slice(0, 10) || "xxxx-xx-xx",
     items: [{
@@ -132,11 +125,11 @@ export default function RefundReviewPage() {
                 {isCompleted ? "已红冲" : "待审核"}
               </span>
             </div>
-            <p className="mt-1 text-sm text-slate-500">审核通过将对票据号码 {refund.invoiceNo} 对应的整张票据进行模拟红冲。</p>
+            <p className="mt-1 text-sm text-slate-500">审核通过将红冲票据 {result.invoiceNo}；实际退款订单继续占用，未退款订单释放占用并按正常开票流程重新校验。</p>
           </div>
         </div>
         <div className="rounded-lg border border-rose-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
-          退款申请 ID：<span className="ml-1 font-mono font-medium text-slate-700">{refund.id}</span>
+          红冲结果 ID：<span className="ml-1 font-mono font-medium text-slate-700">{result.id}</span>
         </div>
       </div>
 
@@ -146,7 +139,7 @@ export default function RefundReviewPage() {
         </div>
         <dl className="grid gap-x-8 gap-y-4 p-5 text-sm sm:grid-cols-2 lg:grid-cols-4 sm:p-6">
           {[
-            ["票据号码", invoice.invoiceNo || refund.invoiceNo || "-"],
+            ["票据号码", invoice.invoiceNo || result.invoiceNo || "-"],
             ["开票方式", invoice.invoiceMethod === "order" ? "订单开票" : "流水开票"],
             ["开票金额", formatAmount(invoiceAmount)],
             ["票据抬头", invoice.title || "-"],
@@ -163,11 +156,10 @@ export default function RefundReviewPage() {
         </dl>
       </section>
 
-      {invoice.invoiceMethod === "order" ? (
-        <section className="mt-5 overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]">
+      <section className="mt-5 overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]">
           <div className="border-b border-rose-100 bg-rose-50/50 px-5 py-4 sm:px-6">
-            <h2 className="text-base font-semibold text-slate-800">整张票据订单明细</h2>
-            <p className="mt-1 text-xs text-slate-500">以下全部订单将随整张票据一起红冲。</p>
+            <h2 className="text-base font-semibold text-slate-800">整张票据订单处理</h2>
+            <p className="mt-1 text-xs text-slate-500">退款订单保留 refunded 占用；未退款订单红冲后删除占用，可在24个月有效期和其他开票规则内再次申请。</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-left text-sm">
@@ -178,11 +170,15 @@ export default function RefundReviewPage() {
                   <th className="px-5 py-3">订单日期</th>
                   <th className="px-5 py-3">认账字段</th>
                   <th className="px-5 py-3 text-right">开票金额</th>
+                  <th className="px-5 py-3">红冲后处理</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {activeOrderAllocations.map((allocation) => (
-                  <tr key={allocation.id}>
+                {activeOrderAllocations.map((allocation) => {
+                  const isRefundedOrder = result.refundOrders.some((order) => (
+                    order.sourceType === allocation.sourceType && order.billDetailId === allocation.billDetailId
+                  ));
+                  return <tr key={allocation.id}>
                     <td className="px-5 py-3 font-mono text-xs text-slate-500">{allocation.billDetailId}</td>
                     <td className="px-5 py-3 text-xs text-slate-600">
                       {formatIdentifiers(allocation.identifiers).map((value) => <p key={value}>{value}</p>)}
@@ -190,25 +186,13 @@ export default function RefundReviewPage() {
                     <td className="px-5 py-3 text-xs text-slate-500">{allocation.billDate}</td>
                     <td className="px-5 py-3 text-slate-600">{allocation.descriptionFieldName}：{allocation.description}</td>
                     <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-800">{formatAmount(allocation.invoicedAmount)}</td>
-                  </tr>
-                ))}
+                    <td className="px-5 py-3"><span className={`rounded-full px-2 py-1 text-xs ${isRefundedOrder ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}`}>{isRefundedOrder ? "实际退款，禁止再开票" : "未退款，释放开票占用"}</span></td>
+                  </tr>;
+                })}
               </tbody>
             </table>
           </div>
-        </section>
-      ) : selectedFlow ? (
-        <section className="mt-5 rounded-2xl border border-rose-100 bg-white p-5 shadow-[0_10px_30px_rgba(190,70,90,0.07)] sm:p-6">
-          <h2 className="text-base font-semibold text-slate-800">银行流水信息</h2>
-          <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              ["银行", selectedFlow.bankName],
-              ["流水号", selectedFlow.referenceNo],
-              ["到账户名", selectedFlow.counterpartyName || "-"],
-              ["到账时间", selectedFlow.transactionTime],
-            ].map(([label, value]) => <div key={label}><dt className="text-xs text-slate-400">{label}</dt><dd className="mt-1 text-slate-700">{value}</dd></div>)}
-          </dl>
-        </section>
-      ) : null}
+      </section>
 
       <section className="mt-5 overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]">
         <div className="border-b border-rose-100 bg-rose-50/50 px-5 py-4 sm:px-6">
@@ -220,13 +204,13 @@ export default function RefundReviewPage() {
       </section>
 
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(120,60,70,0.14)] backdrop-blur sm:px-6">
-        <p className="text-xs text-slate-400">审核通过后整张票据显示为“已红冲”，原开票和订单分配记录继续保留。</p>
+        <p className="text-xs text-slate-400">审核通过后保留原开票及分配历史；只删除未退款订单的 invoice_order_claims 占用记录。</p>
         {!isCompleted ? (
           <Button
             type="button"
             disabled={!canApprove || approveMutation.isPending}
             title={canApprove ? undefined : "只有财务人员或管理员可以审核退款红冲"}
-            onClick={() => approveMutation.mutate({ requestId })}
+            onClick={() => approveMutation.mutate({ resultId })}
             className="ml-auto h-10 min-w-32 bg-rose-600 text-white hover:bg-rose-700"
           >
             <CheckCircle2 className="size-4" aria-hidden="true" />

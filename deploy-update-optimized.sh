@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.25-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.26-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -177,15 +177,23 @@ const REQUIRED_TABLES = [
   "invoice_order_claims",
   "invoice_order_candidates",
   "invoice_order_allocations",
-  "invoice_refund_requests",
-  "invoice_refund_lookup_tasks",
-  "invoice_refund_status_events",
   "invoice_payment_vouchers",
   "invoice_platform_allocations",
   "bank_accounts",
   "invoice_only_rules",
   "invoice_only_order_files",
   "invoice_only_order_details",
+];
+const LEGACY_REFUND_TABLES = [
+  "invoice_refund_requests",
+  "invoice_refund_lookup_tasks",
+  "invoice_refund_status_events",
+];
+const REQUIRED_REFUND_TABLES = [
+  "invoice_refund_tasks",
+  "invoice_refund_results",
+  "invoice_refund_orders",
+  "invoice_refund_task_operations",
 ];
 const LEGACY_TICKET_SETTING_COLUMNS = [
   "id",
@@ -315,6 +323,11 @@ async function main() {
   let claimSourceOldCount = 0;
   let recoverableClaimSourceTables = [];
   let invalidClaimSourceTables = [];
+  let invalidRefundClaimStatusTables = [];
+  let legacyRefundTableCount = 0;
+  let requiredRefundTableCount = 0;
+  let oldRefundRowCount = 0;
+  let refundMigrationState = "partial";
   let needsOrderSourceMigration = false;
   let recoverableOrderSourceMigration = false;
   let orderSourceMigrationComplete = false;
@@ -323,15 +336,30 @@ async function main() {
   let waitingTaskCount = 0;
   let failedTaskCount = 0;
   try {
-    const tablePlaceholders = REQUIRED_TABLES.map(() => "?").join(", ");
+    const inspectedTables = [
+      ...REQUIRED_TABLES,
+      ...LEGACY_REFUND_TABLES,
+      ...REQUIRED_REFUND_TABLES,
+    ];
+    const tablePlaceholders = inspectedTables.map(() => "?").join(", ");
     const [tableRows] = await connection.query(
-      `SELECT COUNT(*) AS count
+      `SELECT table_name AS tableName
        FROM information_schema.tables
        WHERE table_schema = DATABASE()
          AND table_name IN (${tablePlaceholders})`,
-      REQUIRED_TABLES,
+      inspectedTables,
     );
-    requiredTableCount = Number(tableRows[0]?.count ?? 0);
+    const databaseTables = new Set(tableRows.map((row) => String(row.tableName)));
+    requiredTableCount = REQUIRED_TABLES.filter((tableName) => databaseTables.has(tableName)).length;
+    legacyRefundTableCount = LEGACY_REFUND_TABLES
+      .filter((tableName) => databaseTables.has(tableName)).length;
+    requiredRefundTableCount = REQUIRED_REFUND_TABLES
+      .filter((tableName) => databaseTables.has(tableName)).length;
+    for (const tableName of LEGACY_REFUND_TABLES) {
+      if (!databaseTables.has(tableName)) continue;
+      const [oldRefundRows] = await connection.query(`SELECT COUNT(*) AS count FROM ${tableName}`);
+      oldRefundRowCount += Number(oldRefundRows[0]?.count ?? 0);
+    }
 
     const [ticketSettingsTableRows] = await connection.query(
       `SELECT COUNT(*) AS count
@@ -600,6 +628,38 @@ async function main() {
          )
        GROUP BY table_name, index_name, non_unique`,
     );
+    const [claimStatusRows] = await connection.query(
+      `SELECT table_name AS tableName, column_type AS columnType
+       FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND column_name = 'status'
+         AND (
+           table_name = 'invoice_order_claims'
+           OR table_name REGEXP '^invoice_order_claims_archive_[0-9]{6}$'
+         )`,
+    );
+    invalidRefundClaimStatusTables = claimStatusRows
+      .filter((row) => String(row.columnType) !== "enum('reserved','invoiced','refunded')")
+      .map((row) => String(row.tableName));
+    const legacyClaimStatuses = claimStatusRows.length > 0
+      && claimStatusRows.every(
+        (row) => String(row.columnType) === "enum('reserved','invoiced')",
+      );
+    const currentClaimStatuses = claimStatusRows.length > 0
+      && invalidRefundClaimStatusTables.length === 0;
+    if (
+      legacyRefundTableCount === LEGACY_REFUND_TABLES.length
+      && requiredRefundTableCount === 0
+      && legacyClaimStatuses
+    ) {
+      refundMigrationState = "legacy";
+    } else if (
+      legacyRefundTableCount === 0
+      && requiredRefundTableCount === REQUIRED_REFUND_TABLES.length
+      && currentClaimStatuses
+    ) {
+      refundMigrationState = "current";
+    }
     const claimSourceIndexes = new Map(
       claimSourceIndexRows.map((row) => [
         `${row.tableName}.${row.indexName}`,
@@ -787,18 +847,22 @@ async function main() {
     invalidOrderArchiveTables = archiveColumnRows.map((row) => String(row.tableName));
 
     if (requiredTableCount === REQUIRED_TABLES.length) {
+      const taskSources = [
+        "SELECT status FROM invoice_match_tasks",
+        "SELECT status FROM invoice_order_lookup_tasks",
+      ];
+      if (legacyRefundTableCount === LEGACY_REFUND_TABLES.length) {
+        taskSources.push("SELECT status FROM invoice_refund_lookup_tasks");
+      }
+      if (requiredRefundTableCount === REQUIRED_REFUND_TABLES.length) {
+        taskSources.push("SELECT queue_status AS status FROM invoice_refund_tasks");
+      }
       const [taskRows] = await connection.query(
         `SELECT
            SUM(status = 'running') AS runningTaskCount,
            SUM(status IN ('queued', 'retry_wait')) AS waitingTaskCount,
            SUM(status = 'failed') AS failedTaskCount
-         FROM (
-           SELECT status FROM invoice_match_tasks
-           UNION ALL
-           SELECT status FROM invoice_order_lookup_tasks
-           UNION ALL
-           SELECT status FROM invoice_refund_lookup_tasks
-         ) all_tasks`,
+         FROM (${taskSources.join(" UNION ALL ")}) all_tasks`,
       );
       runningTaskCount = Number(taskRows[0]?.runningTaskCount ?? 0);
       waitingTaskCount = Number(taskRows[0]?.waitingTaskCount ?? 0);
@@ -810,6 +874,8 @@ async function main() {
 
   console.log(
     `数据库检查结果：表=${requiredTableCount}/${REQUIRED_TABLES.length}，`
+      + `退款结构=${refundMigrationState}，旧表=${legacyRefundTableCount}/3，`
+      + `新表=${requiredRefundTableCount}/4，旧数据=${oldRefundRowCount}，`
       + `票据信息设置表=${ticketSettingsTableCount}/1，设置字段=${ticketSettingColumnCount}/9，`
       + `申请设置快照字段=${ticketRequestSnapshotColumnCount}/8，设置状态=${ticketSettingsState}，`
       + `描述字段=${descriptionColumnCount}/2，开票窄表字段=${orderClaimColumnCount}/4，`
@@ -822,6 +888,7 @@ async function main() {
       + `不认账表字段=${invoiceOnlyColumnCount}/35，来源字段=${orderSourceColumnCount}/3，`
       + `来源索引=${orderSourceIndexCount}/6，占用来源完成=${claimSourceCompleteCount}/${claimSourceTableCount}，`
       + `占用可恢复=${claimSourceRecoverableCount}/${claimSourceTableCount}，`
+      + `退款占用状态异常=${invalidRefundClaimStatusTables.length}，`
       + `异常归档表=${invalidOrderArchiveTables.length}，`
       + `运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
@@ -910,6 +977,15 @@ async function main() {
   if (invalidClaimSourceTables.length > 0) {
     hardFailures.push(`以下订单占用表来源字段或索引异常：${invalidClaimSourceTables.join("、")}`);
   }
+  if (refundMigrationState === "partial") {
+    hardFailures.push(
+      `v0.1.26 退款结构处于混合或异常状态：旧表 ${legacyRefundTableCount}/3，`
+        + `新表 ${requiredRefundTableCount}/4，占用状态异常 ${invalidRefundClaimStatusTables.length}`,
+    );
+  }
+  if (refundMigrationState === "legacy" && targetAppVersion) {
+    hardFailures.push("v0.1.26 批量退款红冲迁移尚未完成，禁止切换新版本代码");
+  }
   if ((needsOrderSourceMigration || recoverableOrderSourceMigration) && targetAppVersion) {
     hardFailures.push("v0.1.23 不认账订单来源迁移尚未完成，禁止切换新版本代码");
   }
@@ -952,9 +1028,17 @@ async function main() {
       : "✅ v0.1.23 前置结构检查通过，需要执行 scripts/migrate-v0.1.24.mjs --migrate；当前不能部署 v0.1.24。");
     return;
   }
+  if (refundMigrationState === "legacy") {
+    console.log(
+      `✅ v0.1.25 前置结构检查通过，旧退款表共 ${oldRefundRowCount} 条数据；`
+        + "需要执行 scripts/migrate-v0.1.26.mjs --migrate --discard-legacy-data；"
+        + "当前不能部署 v0.1.26。",
+    );
+    return;
+  }
   console.log(targetAppVersion
     ? `✅ 数据库检查通过，可以继续部署目标版本 v${targetAppVersion}。`
-    : "✅ v0.1.24 票据信息设置迁移已完成，数据库检查通过，可以继续部署。");
+    : "✅ v0.1.26 批量退款红冲迁移已完成，数据库检查通过，可以继续部署。");
 }
 
 main().catch((error) => {

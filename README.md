@@ -1,19 +1,19 @@
 # 票据管理系统
 
-独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码及按票据号码或已开票订单定位的整票退款红冲流程。数据面板三项票据数量、公益平台与银行直捐年度收入和开票汇总已接入真实统计；第三方电子票据开具和真实红冲接口尚未接入。
+独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码和按 1 至 100 个已开票订单号提交、确认、逐票审核的批量退款红冲流程。数据面板三项票据数量、公益平台与银行直捐年度收入和开票汇总已接入真实统计；第三方电子票据开具和真实红冲接口尚未接入。
 
 ## 文档入口
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.25-local.md)：`v0.1.25-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.25-local.md)：`v0.1.25-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.26-local.md)：`v0.1.26-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.26-local.md)：`v0.1.26-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
 票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。订单开票先查本项目的 `invoice_order_claims` 防重窄表，再通过订单专用队列查询最近 24 个月内的 `bill_details` 热表和月归档表；截止日按上海当月月初减 24 个月计算。原 `recognized_invoice_orders` 投影结构和 `TICKET_DATABASE_URL` 配置已取消。启用本链路前，先在认账平台执行 `migrate-v10.71-order-invoice-fields.sql`，再在共享库执行本项目 `migrate-v0.1.16-order-fact-lookup.sql`；若旧 `TICKET_DATABASE_URL` 指向另一数据库，再在旧票据库执行 `migrate-v0.1.16-drop-recognized-invoice-projection.sql` 清理遗留投影表。
 
-启用模拟票据号码和退款红冲前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.18-refund-red-flush.sql`。订单号退款只查询状态为已开票的 `invoice_order_claims` 热表及其月归档表，不查询未开票订单或原始 `bill_details` 事实表。
+启用模拟票据号码前必须完成 `migrate-v0.1.18-refund-red-flush.sql`。升级到批量退款红冲前，再执行 `migrate-v0.1.26-refund-batch-red-flush.sql`：它用四张新表直接替换三张旧退款表，并扩展订单占用状态。本版本按明确业务决策不备份或迁移旧退款数据，非空旧表只能通迁移执行器的 `--discard-legacy-data` 显式确认删除。
 
 启用人工开票支付凭证前，必须执行 `migrate-v0.1.19-payment-voucher.sql`。图片会在服务端压缩为最长边不超过 1200px、单张不超过 600KB 的 WebP，默认保存在项目下 `uploads/payment-vouchers/`；生产环境可通过 `INVOICE_PAYMENT_VOUCHER_DIR` 指向独立持久化目录。该目录不进入 Git 或发布包，必须单独备份并保证应用进程可写。
 
@@ -24,6 +24,8 @@
 `v0.1.24-local` 新增仅管理员可用的系统设置页，将票据代码、复核人、收款人、自动填写项目信息和自动填写捐赠日期在申请提交时固化到申请快照。启用前必须执行 `migrate-v0.1.24-ticket-information-settings.sql`；历史申请保持兼容，不会被后续设置修改反向改写。
 
 `v0.1.25-local` 精简数据面板标题，统一开票记录状态列居中和胶囊不换行；订单开票部分匹配失败时保留成功候选，并允许申请人从失败详情勾选成功订单直接提交待审核。本版本不新增数据库迁移、依赖或配置。
+
+`v0.1.26-local` 将单笔退款统一为单订单号的批量任务，支持批量查找、申请人确认、逐票审核和提交/确认/审核轨迹。整票红冲时，实际退款订单保留 `refunded` 占用，未退款订单删除占用并重新由 24 个月普通开票规则判断。部署前必须执行 v0.1.26 替换迁移；不新增 npm 依赖、环境变量、端口或 PM2 配置。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -54,6 +56,7 @@ npm install
 # 认账平台 migrate-v10.72-invoice-only-orders.sql（先执行）
 # migrate-v0.1.23-invoice-only-order-source.sql
 # migrate-v0.1.24-ticket-information-settings.sql
+# migrate-v0.1.26-refund-batch-red-flush.sql
 # 仅旧 TICKET_DATABASE_URL 指向另一数据库时，在旧票据库执行：
 # migrate-v0.1.16-drop-recognized-invoice-projection.sql
 npm run dev
@@ -82,12 +85,13 @@ npm run release:package
 
 ## 部署发布包
 
-每个版本提供预构建发布包和独立版本化部署脚本；存在数据库迁移时，SQL 保留在发布包中，同时作为第三个独立文件上传，以便在切换应用代码前执行：
+每个版本提供预构建发布包和独立版本化部署脚本；存在数据库迁移时，SQL 和版本迁移执行器均保留在发布包中，并同时作为独立文件上传，以便在切换应用代码前执行：
 
 ```text
 releases/ticket-platform-vX-local.tar.gz
 releases/deploy-update-optimized-vX-local.sh
 migrate-vX-说明.sql
+scripts/migrate-vX.mjs
 ```
 
 把当前版本所需文件同时上传到目标应用目录。先使用独立部署脚本的 `--check-database` 模式读取服务器现有 `.env` 并完成数据库就绪检查；若存在 SQL，再按版本部署文档执行迁移和迁移后回读。检查通过后把发布包绝对路径作为脚本参数：

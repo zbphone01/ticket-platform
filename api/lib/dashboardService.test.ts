@@ -36,6 +36,7 @@ test("年度已开票数只按审核通过的原开票请求计数", () => {
 });
 
 test("年度退款红冲票据数按红冲完成时间计数", () => {
+  assert.match(DASHBOARD_METRICS_SQL, /FROM invoice_refund_results refund/);
   assert.match(DASHBOARD_METRICS_SQL, /COUNT\(DISTINCT refund\.invoice_request_id\)/);
   assert.match(DASHBOARD_METRICS_SQL, /refund\.status = 'red_flushed'/);
   assert.match(DASHBOARD_METRICS_SQL, /refund\.red_flushed_at >= \?/);

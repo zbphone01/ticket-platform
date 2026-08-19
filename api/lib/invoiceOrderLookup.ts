@@ -64,7 +64,7 @@ export type InvoiceOrderClaimHint = {
   sourceType: InvoiceOrderSourceType;
   billDetailId: number;
   requestId: number;
-  status: "reserved" | "invoiced";
+  status: "reserved" | "invoiced" | "refunded";
 };
 
 type SplitRecognitionRow = RowDataPacket & {

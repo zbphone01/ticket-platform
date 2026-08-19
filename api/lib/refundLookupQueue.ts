@@ -11,12 +11,7 @@ const LEASE_MINUTES = 10;
 const RETRY_SECONDS = 30;
 const MAX_SYSTEM_ATTEMPTS = 3;
 
-type ClaimedTask = {
-  id: number;
-  requestId: number;
-  systemErrorCount: number;
-};
-
+type ClaimedTask = { id: number; systemErrorCount: number };
 type WorkerState = {
   started: boolean;
   running: boolean;
@@ -26,9 +21,7 @@ type WorkerState = {
   timer?: NodeJS.Timeout;
 };
 
-const workerGlobal = globalThis as typeof globalThis & {
-  __ticketRefundLookupWorker?: WorkerState;
-};
+const workerGlobal = globalThis as typeof globalThis & { __ticketRefundLookupWorker?: WorkerState };
 
 function getWorkerState() {
   workerGlobal.__ticketRefundLookupWorker ??= {
@@ -44,9 +37,7 @@ function getWorkerState() {
 async function runAsConsumer(run: () => Promise<void>) {
   if (!env.databaseUrl) throw new Error("DATABASE_URL 未配置，无法启动退款查找队列");
   const connection = await createMysqlConnection();
-  const lockName = getInvoiceRefundLookupConsumerLockName(
-    getCrossAppDbHeavyLockNames(env.databaseUrl).shared,
-  );
+  const lockName = getInvoiceRefundLookupConsumerLockName(getCrossAppDbHeavyLockNames(env.databaseUrl).shared);
   let acquired = false;
   try {
     const [rows] = await connection.query<Array<RowDataPacket & { lockResult: number | null }>>(
@@ -74,19 +65,19 @@ async function claimNextTask(leaseOwner: string): Promise<ClaimedTask | null> {
   try {
     await connection.beginTransaction();
     await connection.execute(
-      `UPDATE invoice_refund_lookup_tasks
-       SET status = 'queued', lease_owner = NULL, lease_expires_at = NULL,
+      `UPDATE invoice_refund_tasks
+       SET queue_status = 'queued', lease_owner = NULL, lease_expires_at = NULL,
            last_error = '任务租约过期，已自动恢复'
-       WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()`,
+       WHERE status = 'queued' AND queue_status = 'running'
+         AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()`,
     );
     const [rows] = await connection.query<Array<RowDataPacket & {
       id: number;
-      requestId: number;
       systemErrorCount: number;
     }>>(
-      `SELECT id, request_id AS requestId, system_error_count AS systemErrorCount
-       FROM invoice_refund_lookup_tasks
-       WHERE status IN ('queued', 'retry_wait') AND available_at <= NOW()
+      `SELECT id, system_error_count AS systemErrorCount
+       FROM invoice_refund_tasks
+       WHERE status = 'queued' AND queue_status IN ('queued', 'retry_wait') AND available_at <= NOW()
        ORDER BY available_at, id
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
@@ -97,19 +88,15 @@ async function claimNextTask(leaseOwner: string): Promise<ClaimedTask | null> {
       return null;
     }
     await connection.execute(
-      `UPDATE invoice_refund_lookup_tasks
-       SET status = 'running', attempt_count = attempt_count + 1,
+      `UPDATE invoice_refund_tasks
+       SET queue_status = 'running', attempt_count = attempt_count + 1,
            lease_owner = ?, lease_expires_at = DATE_ADD(NOW(), INTERVAL ? MINUTE),
-           started_at = NOW(), finished_at = NULL
+           queue_started_at = NOW(), queue_finished_at = NULL
        WHERE id = ?`,
       [leaseOwner, LEASE_MINUTES, task.id],
     );
     await connection.commit();
-    return {
-      id: Number(task.id),
-      requestId: Number(task.requestId),
-      systemErrorCount: Number(task.systemErrorCount || 0),
-    };
+    return { id: Number(task.id), systemErrorCount: Number(task.systemErrorCount || 0) };
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -122,49 +109,28 @@ async function handleFailure(task: ClaimedTask, error: unknown) {
   const message = error instanceof Error ? error.message : "退款红冲查找任务执行失败";
   const connection = await createMysqlConnection();
   try {
-    await connection.beginTransaction();
     const nextCount = task.systemErrorCount + 1;
     if (nextCount >= MAX_SYSTEM_ATTEMPTS) {
-      const [requestRows] = await connection.query<Array<RowDataPacket & { status: string }>>(
-        `SELECT status FROM invoice_refund_requests
-         WHERE id = ? AND status = 'queued' LIMIT 1 FOR UPDATE`,
-        [task.requestId],
-      );
       await connection.execute(
-        `UPDATE invoice_refund_lookup_tasks
-         SET status = 'failed', system_error_count = ?, lease_owner = NULL,
-             lease_expires_at = NULL, last_error = ?, finished_at = NOW()
-         WHERE id = ?`,
-        [nextCount, message.slice(0, 1000), task.id],
-      );
-      await connection.execute(
-        `UPDATE invoice_refund_requests
-         SET status = 'match_failed', failure_code = 'MATCH_SYSTEM_ERROR', failure_message = ?,
-             last_operator_account = 'system', last_operated_at = NOW()
+        `UPDATE invoice_refund_tasks
+         SET status = 'match_failed', queue_status = 'failed', system_error_count = ?,
+             failure_code = 'MATCH_SYSTEM_ERROR', failure_message = ?,
+             last_operator_account = 'system', last_operated_at = NOW(),
+             lease_owner = NULL, lease_expires_at = NULL, last_error = ?, queue_finished_at = NOW()
          WHERE id = ? AND status = 'queued'`,
-        [`退款查找连续失败：${message}`.slice(0, 500), task.requestId],
+        [nextCount, `退款查找连续失败：${message}`.slice(0, 500), message.slice(0, 1000), task.id],
       );
-      if (requestRows[0]) {
-        await connection.execute(
-          `INSERT INTO invoice_refund_status_events
-             (request_id, from_status, to_status, actor_id, actor_account, reason)
-           VALUES (?, ?, 'match_failed', NULL, 'system', ?)`,
-          [task.requestId, requestRows[0].status, `退款查找连续失败：${message}`.slice(0, 500)],
-        );
-      }
     } else {
       await connection.execute(
-        `UPDATE invoice_refund_lookup_tasks
-         SET status = 'retry_wait', system_error_count = ?,
-             available_at = DATE_ADD(NOW(), INTERVAL ? SECOND), lease_owner = NULL,
-             lease_expires_at = NULL, last_error = ?, finished_at = NOW()
-         WHERE id = ?`,
+        `UPDATE invoice_refund_tasks
+         SET queue_status = 'retry_wait', system_error_count = ?,
+             available_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
+             lease_owner = NULL, lease_expires_at = NULL, last_error = ?, queue_finished_at = NOW()
+         WHERE id = ? AND status = 'queued'`,
         [nextCount, RETRY_SECONDS, message.slice(0, 1000), task.id],
       );
     }
-    await connection.commit();
   } catch (updateError) {
-    await connection.rollback();
     console.error("[RefundLookupQueue] 写入失败状态时再次失败:", updateError);
   } finally {
     await connection.end();
@@ -195,9 +161,9 @@ async function pollQueue(leaseOwner: string) {
         const task = await claimNextTask(leaseOwner);
         if (!task) break;
         try {
-          await state.processTask(task.id, task.requestId);
+          await state.processTask(task.id);
         } catch (error) {
-          console.error(`[RefundLookupQueue] request ${task.requestId} failed:`, error);
+          console.error(`[RefundLookupQueue] task ${task.id} failed:`, error);
           await handleFailure(task, error);
         }
       }

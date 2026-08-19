@@ -22,7 +22,7 @@ export async function archiveExpiredInvoiceOrderClaims() {
       const [monthRows] = await connection.query<Array<RowDataPacket & { archiveMonth: string }>>(
         `SELECT DATE_FORMAT(MIN(partition_date), '%Y%m') AS archiveMonth
          FROM invoice_order_claims
-         WHERE status = 'invoiced' AND partition_date < ?`,
+         WHERE status IN ('invoiced', 'refunded') AND partition_date < ?`,
         [cutoffDate],
       );
       const month = String(monthRows[0]?.archiveMonth || "");
@@ -37,7 +37,7 @@ export async function archiveExpiredInvoiceOrderClaims() {
       const [insertResult] = await connection.query<ResultSetHeader>(
         `INSERT IGNORE INTO ${tableName}
          SELECT * FROM invoice_order_claims
-         WHERE status = 'invoiced' AND partition_date >= ? AND partition_date < ?
+         WHERE status IN ('invoiced', 'refunded') AND partition_date >= ? AND partition_date < ?
          ORDER BY source_type, bill_detail_id
          LIMIT ?`,
         [monthStart, nextMonthStart, ARCHIVE_BATCH_SIZE],
@@ -47,7 +47,7 @@ export async function archiveExpiredInvoiceOrderClaims() {
          INNER JOIN ${tableName} archived
            ON archived.source_type = claim.source_type
           AND archived.bill_detail_id = claim.bill_detail_id
-         WHERE claim.status = 'invoiced' AND claim.partition_date >= ? AND claim.partition_date < ?`,
+         WHERE claim.status IN ('invoiced', 'refunded') AND claim.partition_date >= ? AND claim.partition_date < ?`,
         [monthStart, nextMonthStart],
       );
       await connection.commit();

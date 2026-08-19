@@ -297,7 +297,7 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
   pendingAmount: string | null;
   invoicedFlowAmount: string | null;
   availableAmount: string | null;
-  refundRequestId: number | null;
+  refundResultId: number | null;
   redFlushedAt: string | null;
 }>) {
   return {
@@ -344,7 +344,7 @@ function publicRequest(row: InvoiceRequestRow & Partial<{
     submittedAt: row.submittedAt,
     matchedAt: row.matchedAt,
     invoicedAt: row.invoicedAt,
-    refundRequestId: row.refundRequestId ? Number(row.refundRequestId) : null,
+    refundResultId: row.refundResultId ? Number(row.refundResultId) : null,
     redFlushedAt: row.redFlushedAt || null,
   };
 }
@@ -641,7 +641,7 @@ export async function listInvoiceRequests() {
       selectedReferenceNo: string | null;
       selectedTransactionTime: string | null;
       selectedCounterpartyName: string | null;
-      refundRequestId: number | null;
+      refundResultId: number | null;
       redFlushedAt: string | null;
     }>>(
       `SELECT
@@ -687,13 +687,13 @@ export async function listInvoiceRequests() {
          selected_candidate.reference_no AS selectedReferenceNo,
          selected_candidate.transaction_time AS selectedTransactionTime,
          selected_candidate.counterparty_name AS selectedCounterpartyName,
-         refund.id AS refundRequestId,
+         refund.id AS refundResultId,
          refund.red_flushed_at AS redFlushedAt
        FROM invoice_requests ir
        LEFT JOIN invoice_flow_candidates selected_candidate
          ON selected_candidate.request_id = ir.id
         AND selected_candidate.is_selected = 1
-       LEFT JOIN invoice_refund_requests refund
+       LEFT JOIN invoice_refund_results refund
          ON refund.invoice_request_id = ir.id
         AND refund.status = 'red_flushed'
        ORDER BY ir.id DESC

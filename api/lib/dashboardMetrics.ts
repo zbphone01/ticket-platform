@@ -5,7 +5,7 @@ export const DASHBOARD_METRICS_SQL = `SELECT
      AND invoiced_at >= ?
      AND invoiced_at < ?) AS issuedCount,
   (SELECT COUNT(DISTINCT refund.invoice_request_id)
-   FROM invoice_refund_requests refund
+   FROM invoice_refund_results refund
    INNER JOIN invoice_requests invoice ON invoice.id = refund.invoice_request_id
    WHERE refund.status = 'red_flushed'
      AND refund.red_flushed_at >= ?
