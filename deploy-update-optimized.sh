@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.26-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.27-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"
@@ -49,6 +49,7 @@ ROLLBACK_NODE_MODULES="$BACKUP_DIR/node_modules.rollback.$DEPLOY_ID"
 FAILED_NODE_MODULES="$BACKUP_DIR/node_modules.failed.$DEPLOY_ID"
 
 APP_EXISTS=0
+APP_WAS_ONLINE=0
 APP_STOPPED_BY_SCRIPT=0
 APP_STARTED_BY_SCRIPT=0
 RUNTIME_SWITCH_STARTED=0
@@ -79,8 +80,10 @@ cleanup_stage() {
 }
 
 restore_app_after_rollback() {
-  if [ "$APP_EXISTS" -eq 1 ]; then
+  if [ "$APP_EXISTS" -eq 1 ] && [ "$APP_WAS_ONLINE" -eq 1 ]; then
     NODE_ENV=production PORT="$APP_PORT" pm2 restart "$PM2_NAME" --update-env >/dev/null 2>&1 || true
+  elif [ "$APP_EXISTS" -eq 1 ]; then
+    warn "部署前应用已停止，回滚后保持停止，避免旧代码连接新数据库结构"
   elif [ "$APP_STARTED_BY_SCRIPT" -eq 1 ]; then
     pm2 delete "$PM2_NAME" >/dev/null 2>&1 || true
   fi
@@ -328,6 +331,9 @@ async function main() {
   let requiredRefundTableCount = 0;
   let oldRefundRowCount = 0;
   let refundMigrationState = "partial";
+  let refundReviewMigrationState = "unavailable";
+  let refundReviewActiveQueueCount = 0;
+  let refundPendingConfirmationCount = 0;
   let needsOrderSourceMigration = false;
   let recoverableOrderSourceMigration = false;
   let orderSourceMigrationComplete = false;
@@ -660,6 +666,73 @@ async function main() {
     ) {
       refundMigrationState = "current";
     }
+    if (requiredRefundTableCount === REQUIRED_REFUND_TABLES.length) {
+      const [refundReviewColumnRows] = await connection.query(
+        `SELECT table_name AS tableName, column_name AS columnName, column_type AS columnType
+         FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND ((table_name = 'invoice_refund_tasks' AND column_name = 'status')
+             OR (table_name = 'invoice_refund_results' AND column_name = 'status')
+             OR (table_name = 'invoice_refund_task_operations' AND column_name = 'action'))`,
+      );
+      const refundReviewColumns = new Map(
+        refundReviewColumnRows.map((row) => [
+          `${String(row.tableName)}.${String(row.columnName)}`,
+          String(row.columnType),
+        ]),
+      );
+      const [refundReviewIndexRows] = await connection.query(
+        `SELECT index_name AS indexName, non_unique AS nonUnique
+         FROM information_schema.statistics
+         WHERE table_schema = DATABASE()
+           AND index_name IN (
+             'irfr_invoice_request_uq', 'irfr_invoice_request_idx',
+             'irfo_identity_uq', 'irfo_identity_idx',
+             'irfo_allocation_uq', 'irfo_allocation_idx'
+           )
+         GROUP BY index_name, non_unique`,
+      );
+      const hasRefundReviewIndex = (indexName, nonUnique) => refundReviewIndexRows.some(
+        (row) => String(row.indexName) === indexName && Number(row.nonUnique) === nonUnique,
+      );
+      const taskStatusType = refundReviewColumns.get("invoice_refund_tasks.status") ?? "";
+      const resultStatusType = refundReviewColumns.get("invoice_refund_results.status") ?? "";
+      const operationActionType = refundReviewColumns.get("invoice_refund_task_operations.action") ?? "";
+      const refundReviewCurrent = taskStatusType.includes("'no_refund_needed'")
+        && taskStatusType.includes("'completed'")
+        && !taskStatusType.includes("'pending_confirmation'")
+        && !taskStatusType.includes("'partially_red_flushed'")
+        && !taskStatusType.includes("'red_flushed'")
+        && resultStatusType.includes("'rejected'")
+        && operationActionType.includes("'matched'")
+        && operationActionType.includes("'rejected'")
+        && hasRefundReviewIndex("irfr_invoice_request_idx", 1)
+        && hasRefundReviewIndex("irfo_identity_idx", 1)
+        && hasRefundReviewIndex("irfo_allocation_idx", 1)
+        && !hasRefundReviewIndex("irfr_invoice_request_uq", 0)
+        && !hasRefundReviewIndex("irfo_identity_uq", 0)
+        && !hasRefundReviewIndex("irfo_allocation_uq", 0);
+      const refundReviewLegacy = !taskStatusType.includes("'no_refund_needed'")
+        && !resultStatusType.includes("'rejected'")
+        && !operationActionType.includes("'matched'")
+        && hasRefundReviewIndex("irfr_invoice_request_uq", 0)
+        && hasRefundReviewIndex("irfo_identity_uq", 0)
+        && hasRefundReviewIndex("irfo_allocation_uq", 0);
+      refundReviewMigrationState = refundReviewCurrent
+        ? "current"
+        : (refundReviewLegacy ? "legacy" : "partial");
+
+      const [refundReviewTaskRows] = await connection.query(
+        `SELECT
+           SUM(queue_status IN ('queued','running','retry_wait')) AS activeQueueCount,
+           SUM(status = 'pending_confirmation') AS pendingConfirmationCount
+         FROM invoice_refund_tasks`,
+      );
+      refundReviewActiveQueueCount = Number(refundReviewTaskRows[0]?.activeQueueCount ?? 0);
+      refundPendingConfirmationCount = Number(
+        refundReviewTaskRows[0]?.pendingConfirmationCount ?? 0,
+      );
+    }
     const claimSourceIndexes = new Map(
       claimSourceIndexRows.map((row) => [
         `${row.tableName}.${row.indexName}`,
@@ -890,6 +963,9 @@ async function main() {
       + `占用可恢复=${claimSourceRecoverableCount}/${claimSourceTableCount}，`
       + `退款占用状态异常=${invalidRefundClaimStatusTables.length}，`
       + `异常归档表=${invalidOrderArchiveTables.length}，`
+      + `退款审核结构=${refundReviewMigrationState}，`
+      + `退款活动队列=${refundReviewActiveQueueCount}，`
+      + `退款待确认=${refundPendingConfirmationCount}，`
       + `运行中=${runningTaskCount}，`
       + `排队或等待重试=${waitingTaskCount}，失败=${failedTaskCount}`,
   );
@@ -986,6 +1062,24 @@ async function main() {
   if (refundMigrationState === "legacy" && targetAppVersion) {
     hardFailures.push("v0.1.26 批量退款红冲迁移尚未完成，禁止切换新版本代码");
   }
+  if (refundMigrationState === "current" && refundReviewMigrationState === "partial") {
+    hardFailures.push("v0.1.27 退款审核结构处于混合或部分迁移状态");
+  }
+  if (refundReviewMigrationState === "legacy" && refundReviewActiveQueueCount !== 0) {
+    hardFailures.push(
+      `当前有 ${refundReviewActiveQueueCount} 个排队、运行或等待重试的退款任务，`
+        + "请等待任务结束后再执行 v0.1.27 迁移",
+    );
+  }
+  if (refundReviewMigrationState === "legacy" && refundPendingConfirmationCount !== 0) {
+    hardFailures.push(
+      `当前有 ${refundPendingConfirmationCount} 个遗留待确认退款任务，`
+        + "必须先使用 v0.1.26 完成确认",
+    );
+  }
+  if (refundReviewMigrationState === "legacy" && targetAppVersion) {
+    hardFailures.push("v0.1.27 退款审核迁移尚未完成，禁止切换新版本代码");
+  }
   if ((needsOrderSourceMigration || recoverableOrderSourceMigration) && targetAppVersion) {
     hardFailures.push("v0.1.23 不认账订单来源迁移尚未完成，禁止切换新版本代码");
   }
@@ -1036,9 +1130,17 @@ async function main() {
     );
     return;
   }
+  if (refundReviewMigrationState === "legacy") {
+    console.log(
+      "✅ v0.1.26 批量退款结构检查通过；"
+        + "需要先备份四张退款表，再执行 scripts/migrate-v0.1.27.mjs --migrate；"
+        + "当前不能部署 v0.1.27。",
+    );
+    return;
+  }
   console.log(targetAppVersion
     ? `✅ 数据库检查通过，可以继续部署目标版本 v${targetAppVersion}。`
-    : "✅ v0.1.26 批量退款红冲迁移已完成，数据库检查通过，可以继续部署。");
+    : "✅ v0.1.27 退款审核迁移已完成，数据库检查通过，可以继续部署。");
 }
 
 main().catch((error) => {
@@ -1154,7 +1256,11 @@ trap cleanup_stage EXIT
 
 info "Step 1/7: 检查发布包与服务器环境..."
 cd "$APP_DIR"
-if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then APP_EXISTS=1; fi
+if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
+  APP_EXISTS=1
+  PM2_PID="$(pm2 pid "$PM2_NAME" 2>/dev/null || true)"
+  if [[ "$PM2_PID" =~ ^[1-9][0-9]*$ ]]; then APP_WAS_ONLINE=1; fi
+fi
 [ -f "$TAR_FILE" ] || { err "未找到 $TAR_FILE"; false; }
 [ -f ".env" ] || { err ".env 不存在，请链接或复制认账平台环境文件"; false; }
 

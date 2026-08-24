@@ -6,6 +6,11 @@ const schema = fs.readFileSync("db/schema.ts", "utf8");
 const migration = fs.readFileSync("migrate-v0.1.26-refund-batch-red-flush.sql", "utf8");
 const service = fs.readFileSync("api/lib/refundService.ts", "utf8");
 const migrationRunner = fs.readFileSync("scripts/migrate-v0.1.26.mjs", "utf8");
+const reviewMigration = fs.readFileSync("migrate-v0.1.27-refund-review-workflow.sql", "utf8");
+const reviewMigrationRunner = fs.readFileSync("scripts/migrate-v0.1.27.mjs", "utf8");
+const recordsPage = fs.readFileSync("src/pages/RefundRecordsPage.tsx", "utf8");
+const requestPage = fs.readFileSync("src/pages/NewRefundRequestPage.tsx", "utf8");
+const reviewPage = fs.readFileSync("src/pages/RefundReviewPage.tsx", "utf8");
 
 test("批量退款只使用四张退款表并把队列字段合并到任务表", () => {
   for (const table of [
@@ -41,4 +46,36 @@ test("非空旧退款表只能在显式确认丢弃数据后迁移", () => {
   assert.match(migrationRunner, /--discard-legacy-data/);
   assert.match(migrationRunner, /oldRefundRowCount !== 0 && !options\.discardLegacyData/);
   assert.match(migrationRunner, /已显式确认不备份并丢弃/);
+});
+
+test("退款审核增量迁移增加真实任务与结果状态并释放驳回历史唯一约束", () => {
+  assert.match(reviewMigration, /'no_refund_needed','completed'/);
+  assert.match(reviewMigration, /'pending_review','red_flushed','rejected'/);
+  assert.match(reviewMigration, /DROP INDEX `irfr_invoice_request_uq`/);
+  assert.match(reviewMigration, /ADD INDEX `irfr_invoice_request_idx`/);
+  assert.match(reviewMigration, /'submitted','confirmed','matched','approved','rejected'/);
+  assert.match(reviewMigrationRunner, /pendingConfirmationCount/);
+  assert.match(reviewMigrationRunner, /activeQueueCount/);
+  assert.ok(reviewMigration.indexOf("ADD INDEX `irfr_invoice_request_idx`") < reviewMigration.indexOf("DROP INDEX `irfr_invoice_request_uq`"));
+  assert.ok(reviewMigration.indexOf("ADD INDEX `irfo_allocation_idx`") < reviewMigration.indexOf("DROP INDEX `irfo_allocation_uq`"));
+});
+
+test("退款查找直接生成待审票据且驳回不修改订单占用", () => {
+  assert.match(service, /createRefundResultsFromMatches/);
+  assert.match(service, /status IN \('pending_review', 'red_flushed'\)/);
+  assert.match(service, /SET status = 'rejected'/);
+  const rejectFunction = service.slice(service.indexOf("export async function rejectRefundResult"));
+  assert.doesNotMatch(rejectFunction, /SET status = 'refunded'/);
+  assert.doesNotMatch(rejectFunction, /DELETE FROM \$\{claim\.tableName\}/);
+});
+
+test("退款前端缓存排队任务、三行显示订单号并提供逐票驳回", () => {
+  assert.match(requestPage, /utils\.refund\.list\.setData/);
+  assert.match(requestPage, /dialogState === "submitting"/);
+  assert.match(recordsPage, /task\.orderNos\.slice\(0, 3\)/);
+  assert.match(recordsPage, /matchedInputCount/);
+  assert.match(recordsPage, />…<\/button>/);
+  assert.doesNotMatch(recordsPage, /task\.failureMessage/);
+  assert.match(reviewPage, /trpc\.refund\.reject\.useMutation/);
+  assert.match(reviewPage, /确认驳回该票据/);
 });

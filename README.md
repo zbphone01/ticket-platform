@@ -1,19 +1,21 @@
 # 票据管理系统
 
-独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码和按 1 至 100 个已开票订单号提交、确认、逐票审核的批量退款红冲流程。数据面板三项票据数量、公益平台与银行直捐年度收入和开票汇总已接入真实统计；第三方电子票据开具和真实红冲接口尚未接入。
+独立运行的票据平台，默认使用 `3002` 端口。当前代码已经实现与认账平台共享的登录认证、人工流水开票流程，以及不限支付渠道、认账规则和明细包类型的订单开票申请、候选确认、唯一占用、审核和确认开票流程；并提供测试阶段的模拟票据号码和按 1 至 100 个已开票订单号提交、自动匹配、逐票审核或驳回的批量退款红冲流程。数据面板三项票据数量、公益平台与银行直捐年度收入和开票汇总已接入真实统计；第三方电子票据开具和真实红冲接口尚未接入。
 
 ## 文档入口
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.26-local.md)：`v0.1.26-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.26-local.md)：`v0.1.26-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.27-local.md)：`v0.1.27-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.27-local.md)：`v0.1.27-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
 票据系统复用认账平台数据库中的 `users`、`sessions`、银行流水和订单明细数据，两个项目必须使用相同的 `DATABASE_URL` 和 `APP_SECRET`，Cookie 名称保持为 `session_token`。订单开票先查本项目的 `invoice_order_claims` 防重窄表，再通过订单专用队列查询最近 24 个月内的 `bill_details` 热表和月归档表；截止日按上海当月月初减 24 个月计算。原 `recognized_invoice_orders` 投影结构和 `TICKET_DATABASE_URL` 配置已取消。启用本链路前，先在认账平台执行 `migrate-v10.71-order-invoice-fields.sql`，再在共享库执行本项目 `migrate-v0.1.16-order-fact-lookup.sql`；若旧 `TICKET_DATABASE_URL` 指向另一数据库，再在旧票据库执行 `migrate-v0.1.16-drop-recognized-invoice-projection.sql` 清理遗留投影表。
 
 启用模拟票据号码前必须完成 `migrate-v0.1.18-refund-red-flush.sql`。升级到批量退款红冲前，再执行 `migrate-v0.1.26-refund-batch-red-flush.sql`：它用四张新表直接替换三张旧退款表，并扩展订单占用状态。本版本按明确业务决策不备份或迁移旧退款数据，非空旧表只能通迁移执行器的 `--discard-legacy-data` 显式确认删除。
+
+启用退款按票据直接待审、无匹配“无需红冲”和逐票驳回前，必须执行 `migrate-v0.1.27-refund-review-workflow.sql`，并用 `scripts/migrate-v0.1.27.mjs` 完成活动队列、遗留待确认任务、枚举和索引的迁移门禁与回读。该迁移含自动提交的 DDL，执行前必须备份四张退款表。
 
 启用人工开票支付凭证前，必须执行 `migrate-v0.1.19-payment-voucher.sql`。图片会在服务端压缩为最长边不超过 1200px、单张不超过 600KB 的 WebP，默认保存在项目下 `uploads/payment-vouchers/`；生产环境可通过 `INVOICE_PAYMENT_VOUCHER_DIR` 指向独立持久化目录。该目录不进入 Git 或发布包，必须单独备份并保证应用进程可写。
 
@@ -26,6 +28,8 @@
 `v0.1.25-local` 精简数据面板标题，统一开票记录状态列居中和胶囊不换行；订单开票部分匹配失败时保留成功候选，并允许申请人从失败详情勾选成功订单直接提交待审核。本版本不新增数据库迁移、依赖或配置。
 
 `v0.1.26-local` 将单笔退款统一为单订单号的批量任务，支持批量查找、申请人确认、逐票审核和提交/确认/审核轨迹。整票红冲时，实际退款订单保留 `refunded` 占用，未退款订单删除占用并重新由 24 个月普通开票规则判断。部署前必须执行 v0.1.26 替换迁移；不新增 npm 依赖、环境变量、端口或 PM2 配置。
+
+`v0.1.27-local` 在提交弹窗中等待接口返回，由用户确认后返回列表并立即看到“排队中”任务。查找完成后，有匹配票据直接待审，无匹配则显示“无需红冲”；逐票支持审核通过或驳回，全部处理后任务收敛为“已完成”。部署前必须执行 v0.1.27 增量迁移；不新增 npm 依赖、环境变量、端口或 PM2 配置。
 
 同一主机名下的 `3001` 和 `3002` 端口可以共享浏览器登录状态。本地访问请统一使用 `localhost`，不要与 `127.0.0.1` 混用。认证实现细节和兼容性约束见项目 Skill。
 
@@ -57,6 +61,7 @@ npm install
 # migrate-v0.1.23-invoice-only-order-source.sql
 # migrate-v0.1.24-ticket-information-settings.sql
 # migrate-v0.1.26-refund-batch-red-flush.sql
+# migrate-v0.1.27-refund-review-workflow.sql
 # 仅旧 TICKET_DATABASE_URL 指向另一数据库时，在旧票据库执行：
 # migrate-v0.1.16-drop-recognized-invoice-projection.sql
 npm run dev

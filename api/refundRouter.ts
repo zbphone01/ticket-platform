@@ -2,12 +2,12 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { wakeRefundLookupWorker } from "./lib/refundLookupQueue";
 import {
-  confirmRefundTask,
   createRefundTask,
   getRefundResultDetail,
   getRefundTaskDetail,
   listRefundTasks,
   markRefundResultRedFlushed,
+  rejectRefundResult,
   RefundConflictError,
 } from "./lib/refundService";
 import { authedQuery, createRouter } from "./middleware";
@@ -49,28 +49,6 @@ export const refundRouter = createRouter({
       return detail;
     }),
 
-  confirm: authedQuery
-    .input(z.object({
-      taskId: z.number().int().positive(),
-      selections: z.array(z.object({
-        inputOrderNo: z.string().trim().min(1).max(100),
-        sourceType: z.string().trim().min(1).max(32),
-        billDetailId: z.number().int().positive(),
-      })).min(1, "请至少确认一条实际退款订单").max(100),
-    }))
-    .mutation(async ({ input, ctx }) => {
-      try {
-        return await confirmRefundTask(
-          input.taskId,
-          input.selections,
-          Number(ctx.user.id),
-          ctx.user.username,
-        );
-      } catch (error) {
-        businessError(error);
-      }
-    }),
-
   resultDetail: authedQuery
     .input(z.object({ id: z.number().int().positive() }))
     .query(async ({ input }) => {
@@ -87,6 +65,23 @@ export const refundRouter = createRouter({
       }
       try {
         return await markRefundResultRedFlushed(
+          input.resultId,
+          Number(ctx.user.id),
+          ctx.user.username,
+        );
+      } catch (error) {
+        businessError(error);
+      }
+    }),
+
+  reject: authedQuery
+    .input(z.object({ resultId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "finance" && ctx.user.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "只有财务人员或管理员可以驳回退款红冲" });
+      }
+      try {
+        return await rejectRefundResult(
           input.resultId,
           Number(ctx.user.id),
           ctx.user.username,

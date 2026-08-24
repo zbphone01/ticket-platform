@@ -28,6 +28,13 @@ test("部署脚本复用无明文密码的数据库就绪检查", () => {
   assert.match(deployScript, /invoice_refund_task_operations/);
   assert.match(deployScript, /invalidRefundClaimStatusTables/);
   assert.match(deployScript, /refundMigrationState/);
+  assert.match(deployScript, /refundReviewMigrationState/);
+  assert.match(deployScript, /refundReviewActiveQueueCount/);
+  assert.match(deployScript, /refundPendingConfirmationCount/);
+  assert.match(deployScript, /irfr_invoice_request_idx/);
+  assert.match(deployScript, /irfo_identity_idx/);
+  assert.match(deployScript, /irfo_allocation_idx/);
+  assert.match(deployScript, /scripts\/migrate-v0\.1\.27\.mjs --migrate/);
   assert.match(deployScript, /LEGACY_REFUND_TABLES/);
   assert.match(deployScript, /REQUIRED_REFUND_TABLES/);
   assert.match(deployScript, /--migrate --discard-legacy-data/);
@@ -90,6 +97,8 @@ test("部署脚本只通过 EXIT trap 清理暂存目录并只输出一次 PM2 �
   assert.match(deployScript, /trap cleanup_stage EXIT/);
   assert.equal((deployScript.match(/^\s*pm2 status\s*$/gm) ?? []).length, 1);
   assert.match(deployScript, /pm2 stop "\$PM2_NAME" >\/dev\/null/);
+  assert.match(deployScript, /APP_WAS_ONLINE/);
+  assert.match(deployScript, /pm2 pid "\$PM2_NAME"/);
   assert.match(deployScript, /pm2 restart "\$PM2_NAME" --update-env >\/dev\/null/);
   assert.match(deployScript, /pm2 start .* >\/dev\/null/);
   assert.match(deployScript, /pm2 save >\/dev\/null/);

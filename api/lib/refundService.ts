@@ -5,19 +5,20 @@ import { getInvoiceOrderRequestDetail, getInvoiceRequestMethod } from "./invoice
 import { normalizeInvoiceOrderInputs } from "./invoiceOrderIdentifiers";
 import {
   classifyRefundLookupCandidates,
+  collectAvailableRefundMatches,
   isRefundInvoiceClaimTable,
   planRefundClaimActions,
+  refundTaskStatusAfterDecisions,
 } from "./refundLookupDecision";
 
 export type RefundTaskStatus =
   | "queued"
-  | "pending_confirmation"
   | "pending_review"
-  | "partially_red_flushed"
-  | "red_flushed"
+  | "no_refund_needed"
+  | "completed"
   | "match_failed";
 type RefundQueueStatus = "queued" | "running" | "retry_wait" | "succeeded" | "failed";
-type RefundResultStatus = "pending_review" | "red_flushed";
+type RefundResultStatus = "pending_review" | "red_flushed" | "rejected";
 
 type RefundTaskRow = RowDataPacket & {
   id: number;
@@ -79,7 +80,7 @@ type RefundOperationRow = RowDataPacket & {
   id: number;
   taskId: number;
   resultId: number | null;
-  action: "submitted" | "confirmed" | "approved";
+  action: "submitted" | "confirmed" | "matched" | "approved" | "rejected";
   actorId: number | null;
   actorAccount: string;
   details: unknown;
@@ -106,12 +107,6 @@ export type RefundLookupResult = {
   inputOrderNo: string;
   status: "matched" | "ambiguous" | "not_found" | "unavailable";
   candidates: RefundLookupCandidate[];
-};
-
-export type RefundConfirmationSelection = {
-  inputOrderNo: string;
-  sourceType: string;
-  billDetailId: number;
 };
 
 type InvoiceRow = RowDataPacket & {
@@ -351,6 +346,29 @@ async function loadResults(connection: Connection, taskIds: number[]) {
   return rows;
 }
 
+async function loadMatchedInputCounts(connection: Connection, taskIds: number[]) {
+  const counts = new Map<number, Set<string>>();
+  if (taskIds.length === 0) return new Map<number, number>();
+  const placeholders = taskIds.map(() => "?").join(", ");
+  const [rows] = await connection.query<Array<RowDataPacket & {
+    taskId: number;
+    matchedInputOrderNos: unknown;
+  }>>(
+    `SELECT result.task_id AS taskId, refund_order.matched_input_order_nos AS matchedInputOrderNos
+     FROM invoice_refund_results result
+     INNER JOIN invoice_refund_orders refund_order ON refund_order.result_id = result.id
+     WHERE result.task_id IN (${placeholders})`,
+    taskIds,
+  );
+  for (const row of rows) {
+    const taskId = Number(row.taskId);
+    const values = counts.get(taskId) ?? new Set<string>();
+    for (const orderNo of jsonArray<string>(row.matchedInputOrderNos)) values.add(String(orderNo));
+    counts.set(taskId, values);
+  }
+  return new Map(Array.from(counts, ([taskId, values]) => [taskId, values.size]));
+}
+
 async function loadOperations(connection: Connection, taskId: number) {
   const [rows] = await connection.query<RefundOperationRow[]>(
     `SELECT
@@ -369,7 +387,7 @@ async function addOperation(
   operationKey: string,
   taskId: number,
   resultId: number | null,
-  action: "submitted" | "confirmed" | "approved",
+  action: "submitted" | "confirmed" | "matched" | "approved" | "rejected",
   actorId: number | null,
   actorAccount: string,
   details: Record<string, unknown>,
@@ -442,14 +460,22 @@ export async function listRefundTasks() {
     const [rows] = await connection.query<RefundTaskRow[]>(
       `SELECT ${TASK_SELECT} FROM invoice_refund_tasks ORDER BY id DESC LIMIT 500`,
     );
-    const results = await loadResults(connection, rows.map((row) => Number(row.id)));
+    const taskIds = rows.map((row) => Number(row.id));
+    const [results, matchedInputCounts] = await Promise.all([
+      loadResults(connection, taskIds),
+      loadMatchedInputCounts(connection, taskIds),
+    ]);
     const byTask = new Map<number, ReturnType<typeof publicResult>[]>();
     for (const result of results) {
       const values = byTask.get(Number(result.taskId)) ?? [];
       values.push(publicResult(result));
       byTask.set(Number(result.taskId), values);
     }
-    return rows.map((row) => ({ ...publicTask(row), results: byTask.get(Number(row.id)) ?? [] }));
+    return rows.map((row) => ({
+      ...publicTask(row),
+      matchedInputCount: matchedInputCounts.get(Number(row.id)) ?? 0,
+      results: byTask.get(Number(row.id)) ?? [],
+    }));
   } finally {
     await connection.end();
   }
@@ -507,6 +533,7 @@ async function scanRefundCandidates(orderNos: string[]) {
             AND invoice.status = 'invoice_success' AND invoice.invoice_no IS NOT NULL
            LEFT JOIN invoice_refund_results existing_result
              ON existing_result.invoice_request_id = claim.request_id
+            AND existing_result.status IN ('pending_review', 'red_flushed')
            WHERE claim.status = 'invoiced'
              AND (claim.order_no IN (${placeholders})
                OR claim.other_order_no_1 IN (${placeholders})
@@ -547,6 +574,96 @@ async function scanRefundCandidates(orderNos: string[]) {
   });
 }
 
+type SelectedRefundMatch = {
+  candidate: RefundLookupCandidate;
+  inputOrderNos: string[];
+};
+
+async function createRefundResultsFromMatches(
+  connection: Connection,
+  task: RefundTaskRow,
+  selected: SelectedRefundMatch[],
+) {
+  const byInvoice = new Map<number, SelectedRefundMatch[]>();
+  for (const item of selected) {
+    const values = byInvoice.get(item.candidate.invoiceRequestId) ?? [];
+    values.push(item);
+    byInvoice.set(item.candidate.invoiceRequestId, values);
+  }
+  const createdResultIds: number[] = [];
+  const matchedInputOrderNos = new Set<string>();
+  let createdOrderCount = 0;
+  for (const [invoiceRequestId, refundItems] of Array.from(byInvoice.entries()).sort((left, right) => left[0] - right[0])) {
+    const [invoiceRows] = await connection.query<InvoiceRow[]>(
+      `SELECT id, invoice_no AS invoiceNo, invoice_amount AS invoiceAmount, status,
+              invoice_method AS invoiceMethod FROM invoice_requests WHERE id = ? LIMIT 1 FOR UPDATE`,
+      [invoiceRequestId],
+    );
+    const invoice = invoiceRows[0];
+    if (!invoice || invoice.status !== "invoice_success" || invoice.invoiceMethod !== "order" || !invoice.invoiceNo) {
+      throw new RefundConflictError("INVOICE_STATE_CHANGED", "原票据状态已经变化，正在重新查找");
+    }
+    const [activeRows] = await connection.query<Array<RowDataPacket & { id: number }>>(
+      `SELECT id FROM invoice_refund_results
+       WHERE invoice_request_id = ? AND status IN ('pending_review', 'red_flushed')
+       ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+      [invoiceRequestId],
+    );
+    if (activeRows[0]) continue;
+    const [allocations] = await connection.query<AllocationRow[]>(
+      `SELECT id, request_id AS requestId, source_type AS sourceType,
+              bill_detail_id AS billDetailId, partition_date AS partitionDate, status,
+              invoiced_amount AS invoicedAmount, identifier_snapshot AS identifierSnapshot,
+              recognition_project_snapshot AS recognitionProjectSnapshot
+       FROM invoice_order_allocations WHERE request_id = ? AND status = 'invoiced'
+       ORDER BY source_type, bill_detail_id FOR UPDATE`,
+      [invoiceRequestId],
+    );
+    const allocationsByIdentity = new Map(allocations.map((allocation) => [
+      detailKey(allocation.sourceType, Number(allocation.billDetailId)), allocation,
+    ]));
+    let refundedCents = 0;
+    for (const item of refundItems) {
+      const allocation = allocationsByIdentity.get(item.candidate.key);
+      if (!allocation || Number(allocation.id) !== Number(item.candidate.allocationId)) {
+        throw new RefundConflictError("ORDER_STATE_CHANGED", "原票据订单分配已经变化，正在重新查找");
+      }
+      refundedCents += toCents(allocation.invoicedAmount);
+    }
+    const totalCents = allocations.reduce((sum, allocation) => sum + toCents(allocation.invoicedAmount), 0);
+    const [resultInsert] = await connection.execute<ResultSetHeader>(
+      `INSERT INTO invoice_refund_results
+         (task_id, invoice_request_id, invoice_no, invoice_amount, refunded_order_count,
+          refunded_amount, released_order_count, released_amount, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review')`,
+      [task.id, invoiceRequestId, invoice.invoiceNo, Number(invoice.invoiceAmount || 0).toFixed(2),
+        refundItems.length, formatCents(refundedCents), allocations.length - refundItems.length,
+        formatCents(totalCents - refundedCents)],
+    );
+    const resultId = Number(resultInsert.insertId);
+    createdResultIds.push(resultId);
+    createdOrderCount += refundItems.length;
+    for (const item of refundItems) {
+      for (const inputOrderNo of item.inputOrderNos) matchedInputOrderNos.add(inputOrderNo);
+      const allocation = allocationsByIdentity.get(item.candidate.key)!;
+      await connection.execute(
+        `INSERT INTO invoice_refund_orders
+           (result_id, original_allocation_id, source_type, bill_detail_id, partition_date,
+            matched_input_order_nos, order_no, other_order_no_1, other_order_no_2,
+            refunded_amount, identifier_snapshot, recognition_project_snapshot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [resultId, allocation.id, allocation.sourceType, allocation.billDetailId,
+          String(allocation.partitionDate).slice(0, 10), JSON.stringify(item.inputOrderNos),
+          item.candidate.orderNo, item.candidate.otherOrderNo1, item.candidate.otherOrderNo2,
+          Number(allocation.invoicedAmount || 0).toFixed(2),
+          JSON.stringify(jsonArray(allocation.identifierSnapshot)),
+          JSON.stringify(jsonArray(allocation.recognitionProjectSnapshot))],
+      );
+    }
+  }
+  return { createdResultIds, createdOrderCount, matchedInputCount: matchedInputOrderNos.size };
+}
+
 export async function processRefundLookupTask(taskId: number) {
   const readConnection = await createMysqlConnection();
   let task: RefundTaskRow | null;
@@ -573,9 +690,7 @@ export async function processRefundLookupTask(taskId: number) {
   }
   const lookup = await scanRefundCandidates(jsonArray<string>(task.inputOrderNos).map(String));
   const lookupResults = lookup.results;
-  const hasAvailableCandidate = lookupResults.some((result) => (
-    result.candidates.some((candidate) => !candidate.existingRefundResultId)
-  )) && !lookup.truncated;
+  const selected = lookup.truncated ? [] : collectAvailableRefundMatches(lookupResults);
   const connection = await createMysqlConnection();
   try {
     await connection.beginTransaction();
@@ -587,19 +702,34 @@ export async function processRefundLookupTask(taskId: number) {
       await connection.commit();
       return;
     }
+    const created = lookup.truncated
+      ? { createdResultIds: [], createdOrderCount: 0, matchedInputCount: 0 }
+      : await createRefundResultsFromMatches(connection, locked, selected);
+    const nextStatus = lookup.truncated
+      ? "match_failed"
+      : created.createdResultIds.length > 0 ? "pending_review" : "no_refund_needed";
+    const failureCode = lookup.truncated ? "TOO_MANY_MATCHES"
+      : created.createdResultIds.length > 0 ? null : "ORDER_NOT_FOUND";
+    const failureMessage = lookup.truncated
+      ? "匹配到的已开票订单超过5000条，请减少本批订单号后重新提交"
+      : created.createdResultIds.length > 0 ? null : "填写的订单号均未找到可退款的已开票票据";
     await connection.execute(
       `UPDATE invoice_refund_tasks
        SET lookup_results = ?, status = ?, failure_code = ?, failure_message = ?,
            lookup_completed_at = NOW(), last_operator_account = 'system', last_operated_at = NOW(),
+           confirmed_at = CASE WHEN ? = 'pending_review' THEN NOW() ELSE NULL END,
            queue_status = 'succeeded', system_error_count = 0, lease_owner = NULL,
            lease_expires_at = NULL, last_error = NULL, queue_finished_at = NOW()
        WHERE id = ?`,
-      [JSON.stringify(lookupResults), hasAvailableCandidate ? "pending_confirmation" : "match_failed",
-        hasAvailableCandidate ? null : lookup.truncated ? "TOO_MANY_MATCHES" : "ORDER_NOT_FOUND",
-        hasAvailableCandidate ? null : lookup.truncated
-          ? "匹配到的已开票订单超过5000条，请减少本批订单号后重新提交"
-          : "填写的订单号均未找到可退款的已开票订单", taskId],
+      [JSON.stringify(lookupResults), nextStatus, failureCode, failureMessage, nextStatus, taskId],
     );
+    if (created.createdResultIds.length > 0) {
+      await addOperation(connection, `match:${taskId}`, taskId, null, "matched", null, "system", {
+        matchedInputCount: created.matchedInputCount,
+        matchedOrderCount: created.createdOrderCount,
+        resultCount: created.createdResultIds.length,
+      });
+    }
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -607,140 +737,6 @@ export async function processRefundLookupTask(taskId: number) {
   } finally {
     await connection.end();
   }
-}
-
-function selectedLookupCandidates(task: RefundTaskRow, selections: RefundConfirmationSelection[]) {
-  const outcomes = jsonArray<RefundLookupResult>(task.lookupResults);
-  const outcomesByInput = new Map(outcomes.map((outcome) => [outcome.inputOrderNo, outcome]));
-  const selectedByInput = new Set<string>();
-  const selectedByIdentity = new Map<string, { candidate: RefundLookupCandidate; inputOrderNos: string[] }>();
-  for (const selection of selections) {
-    const inputOrderNo = String(selection.inputOrderNo || "").trim();
-    if (selectedByInput.has(inputOrderNo)) {
-      throw new RefundConflictError("SELECTION_INVALID", `订单号 ${inputOrderNo} 不能重复确认`);
-    }
-    selectedByInput.add(inputOrderNo);
-    const candidate = outcomesByInput.get(inputOrderNo)?.candidates.find((item) => (
-      item.sourceType === selection.sourceType && Number(item.billDetailId) === Number(selection.billDetailId)
-      && !item.existingRefundResultId
-    ));
-    if (!candidate) {
-      throw new RefundConflictError("SELECTION_INVALID", `订单号 ${inputOrderNo} 的退款明细已失效`);
-    }
-    const key = detailKey(candidate.sourceType, Number(candidate.billDetailId));
-    const existing = selectedByIdentity.get(key);
-    if (existing) existing.inputOrderNos.push(inputOrderNo);
-    else selectedByIdentity.set(key, { candidate, inputOrderNos: [inputOrderNo] });
-  }
-  return Array.from(selectedByIdentity.values());
-}
-
-export async function confirmRefundTask(
-  taskId: number,
-  selections: RefundConfirmationSelection[],
-  actorId: number,
-  actorAccount: string,
-) {
-  if (selections.length === 0) throw new RefundConflictError("SELECTION_REQUIRED", "请至少确认一条实际退款订单");
-  const connection = await createMysqlConnection();
-  try {
-    await connection.beginTransaction();
-    const task = await selectTask(connection, taskId, true);
-    if (!task) throw new RefundConflictError("TASK_NOT_FOUND", "退款任务不存在");
-    if (Number(task.applicantId) !== actorId) throw new RefundConflictError("TASK_FORBIDDEN", "只能确认本人提交的退款任务");
-    if (["pending_review", "partially_red_flushed", "red_flushed"].includes(task.status)) {
-      await connection.commit();
-      return getRefundTaskDetail(taskId);
-    }
-    if (task.status !== "pending_confirmation") {
-      throw new RefundConflictError("TASK_STATE_CHANGED", "当前退款任务不能确认，请刷新后重试");
-    }
-    const selected = selectedLookupCandidates(task, selections);
-    const byInvoice = new Map<number, typeof selected>();
-    for (const item of selected) {
-      const values = byInvoice.get(item.candidate.invoiceRequestId) ?? [];
-      values.push(item);
-      byInvoice.set(item.candidate.invoiceRequestId, values);
-    }
-    const createdResultIds: number[] = [];
-    for (const [invoiceRequestId, refundItems] of Array.from(byInvoice.entries()).sort((left, right) => left[0] - right[0])) {
-      const [invoiceRows] = await connection.query<InvoiceRow[]>(
-        `SELECT id, invoice_no AS invoiceNo, invoice_amount AS invoiceAmount, status,
-                invoice_method AS invoiceMethod FROM invoice_requests WHERE id = ? LIMIT 1 FOR UPDATE`,
-        [invoiceRequestId],
-      );
-      const invoice = invoiceRows[0];
-      if (!invoice || invoice.status !== "invoice_success" || invoice.invoiceMethod !== "order" || !invoice.invoiceNo) {
-        throw new RefundConflictError("INVOICE_STATE_CHANGED", "原票据状态已经变化，不能确认退款");
-      }
-      const [allocations] = await connection.query<AllocationRow[]>(
-        `SELECT id, request_id AS requestId, source_type AS sourceType,
-                bill_detail_id AS billDetailId, partition_date AS partitionDate, status,
-                invoiced_amount AS invoicedAmount, identifier_snapshot AS identifierSnapshot,
-                recognition_project_snapshot AS recognitionProjectSnapshot
-         FROM invoice_order_allocations WHERE request_id = ? AND status = 'invoiced'
-         ORDER BY source_type, bill_detail_id FOR UPDATE`,
-        [invoiceRequestId],
-      );
-      const allocationsByIdentity = new Map(allocations.map((allocation) => [
-        detailKey(allocation.sourceType, Number(allocation.billDetailId)), allocation,
-      ]));
-      let refundedCents = 0;
-      for (const item of refundItems) {
-        const allocation = allocationsByIdentity.get(item.candidate.key);
-        if (!allocation || Number(allocation.id) !== Number(item.candidate.allocationId)) {
-          throw new RefundConflictError("ORDER_STATE_CHANGED", "原票据订单分配已经变化，不能确认退款");
-        }
-        refundedCents += toCents(allocation.invoicedAmount);
-      }
-      const totalCents = allocations.reduce((sum, allocation) => sum + toCents(allocation.invoicedAmount), 0);
-      const [resultInsert] = await connection.execute<ResultSetHeader>(
-        `INSERT INTO invoice_refund_results
-           (task_id, invoice_request_id, invoice_no, invoice_amount, refunded_order_count,
-            refunded_amount, released_order_count, released_amount, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review')`,
-        [taskId, invoiceRequestId, invoice.invoiceNo, Number(invoice.invoiceAmount || 0).toFixed(2),
-          refundItems.length, formatCents(refundedCents), allocations.length - refundItems.length,
-          formatCents(totalCents - refundedCents)],
-      );
-      const resultId = Number(resultInsert.insertId);
-      createdResultIds.push(resultId);
-      for (const item of refundItems) {
-        const allocation = allocationsByIdentity.get(item.candidate.key)!;
-        await connection.execute(
-          `INSERT INTO invoice_refund_orders
-             (result_id, original_allocation_id, source_type, bill_detail_id, partition_date,
-              matched_input_order_nos, order_no, other_order_no_1, other_order_no_2,
-              refunded_amount, identifier_snapshot, recognition_project_snapshot)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [resultId, allocation.id, allocation.sourceType, allocation.billDetailId,
-            String(allocation.partitionDate).slice(0, 10), JSON.stringify(Array.from(new Set(item.inputOrderNos))),
-            item.candidate.orderNo, item.candidate.otherOrderNo1, item.candidate.otherOrderNo2,
-            Number(allocation.invoicedAmount || 0).toFixed(2),
-            JSON.stringify(jsonArray(allocation.identifierSnapshot)),
-            JSON.stringify(jsonArray(allocation.recognitionProjectSnapshot))],
-        );
-      }
-    }
-    await connection.execute(
-      `UPDATE invoice_refund_tasks SET status = 'pending_review', lookup_results = NULL, confirmed_at = NOW(),
-       failure_code = NULL, failure_message = NULL, last_operator_account = ?, last_operated_at = NOW()
-       WHERE id = ? AND status = 'pending_confirmation'`,
-      [actorAccount, taskId],
-    );
-    await addOperation(connection, `confirm:${taskId}`, taskId, null, "confirmed", actorId, actorAccount,
-      { selectedOrderCount: selected.length, resultCount: createdResultIds.length });
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
-      throw new RefundConflictError("INVOICE_REFUND_EXISTS", "选中的票据或订单已存在退款任务");
-    }
-    throw error;
-  } finally {
-    await connection.end();
-  }
-  return getRefundTaskDetail(taskId);
 }
 
 async function loadRefundOrders(connection: Connection, resultId: number) {
@@ -795,6 +791,24 @@ async function loadClaimsForInvoice(connection: Connection, invoiceRequestId: nu
   return claims;
 }
 
+async function updateRefundTaskAfterDecision(
+  connection: Connection,
+  taskId: number,
+  actorAccount: string,
+) {
+  const [statusRows] = await connection.query<Array<RowDataPacket & { pendingCount: number }>>(
+    `SELECT SUM(status = 'pending_review') AS pendingCount
+     FROM invoice_refund_results WHERE task_id = ?`,
+    [taskId],
+  );
+  const nextTaskStatus = refundTaskStatusAfterDecisions(Number(statusRows[0]?.pendingCount || 0));
+  await connection.execute(
+    `UPDATE invoice_refund_tasks SET status = ?, last_operator_account = ?,
+     last_operated_at = NOW(), failure_code = NULL, failure_message = NULL WHERE id = ?`,
+    [nextTaskStatus, actorAccount, taskId],
+  );
+}
+
 export async function markRefundResultRedFlushed(
   resultId: number,
   reviewerId: number,
@@ -810,8 +824,11 @@ export async function markRefundResultRedFlushed(
         await connection.commit();
         return;
       }
+      if (result.status === "rejected") {
+        throw new RefundConflictError("RESULT_STATE_CHANGED", "该票据退款结果已被驳回");
+      }
       const task = await selectTask(connection, Number(result.taskId), true);
-      if (!task || !["pending_review", "partially_red_flushed"].includes(task.status)) {
+      if (!task || task.status !== "pending_review") {
         throw new RefundConflictError("RESULT_STATE_CHANGED", "当前退款红冲结果不能审核通过");
       }
       const [invoiceRows] = await connection.query<InvoiceRow[]>(
@@ -889,16 +906,7 @@ export async function markRefundResultRedFlushed(
         "approved", reviewerId, reviewerAccount,
         { invoiceNo: result.invoiceNo, refundedOrderCount: refundOrders.length,
           releasedOrderCount: allocations.length - refundOrders.length });
-      const [statusRows] = await connection.query<Array<RowDataPacket & { pendingCount: number }>>(
-        `SELECT SUM(status = 'pending_review') AS pendingCount FROM invoice_refund_results WHERE task_id = ?`,
-        [result.taskId],
-      );
-      const nextTaskStatus = Number(statusRows[0]?.pendingCount || 0) === 0 ? "red_flushed" : "partially_red_flushed";
-      await connection.execute(
-        `UPDATE invoice_refund_tasks SET status = ?, last_operator_account = ?,
-         last_operated_at = NOW(), failure_code = NULL, failure_message = NULL WHERE id = ?`,
-        [nextTaskStatus, reviewerAccount, result.taskId],
-      );
+      await updateRefundTaskAfterDecision(connection, Number(result.taskId), reviewerAccount);
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -907,5 +915,47 @@ export async function markRefundResultRedFlushed(
       await connection.end();
     }
   });
+  return getRefundResultDetail(resultId);
+}
+
+export async function rejectRefundResult(
+  resultId: number,
+  reviewerId: number,
+  reviewerAccount: string,
+) {
+  const connection = await createMysqlConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await selectResult(connection, resultId, true);
+    if (!result) throw new RefundConflictError("RESULT_NOT_FOUND", "退款红冲结果不存在");
+    if (result.status === "rejected") {
+      await connection.commit();
+      return getRefundResultDetail(resultId);
+    }
+    if (result.status === "red_flushed") {
+      throw new RefundConflictError("RESULT_STATE_CHANGED", "该票据已经红冲，不能驳回");
+    }
+    const task = await selectTask(connection, Number(result.taskId), true);
+    if (!task || task.status !== "pending_review") {
+      throw new RefundConflictError("RESULT_STATE_CHANGED", "当前退款红冲结果不能驳回");
+    }
+    const refundOrders = await loadRefundOrders(connection, resultId);
+    await connection.execute(
+      `UPDATE invoice_refund_results SET status = 'rejected', reviewer_id = ?,
+       reviewer_account = ?, reviewed_at = NOW(), red_flushed_at = NULL
+       WHERE id = ? AND status = 'pending_review'`,
+      [reviewerId, reviewerAccount, resultId],
+    );
+    await addOperation(connection, `reject:${resultId}`, Number(result.taskId), resultId,
+      "rejected", reviewerId, reviewerAccount,
+      { invoiceNo: result.invoiceNo, refundedOrderCount: refundOrders.length });
+    await updateRefundTaskAfterDecision(connection, Number(result.taskId), reviewerAccount);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
   return getRefundResultDetail(resultId);
 }

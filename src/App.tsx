@@ -21,7 +21,6 @@ import InvoiceSuccessPage from "./pages/InvoiceSuccessPage";
 import ManualInvoicePage from "./pages/ManualInvoicePage";
 import NewRefundRequestPage from "./pages/NewRefundRequestPage";
 import RefundRecordsPage from "./pages/RefundRecordsPage";
-import RefundConfirmationPage from "./pages/RefundConfirmationPage";
 import RefundReviewPage from "./pages/RefundReviewPage";
 import SettingsPage from "./pages/SettingsPage";
 
@@ -150,7 +149,6 @@ export default function App() {
         <Route path="/invoices/:invoiceId/success" element={<InvoiceSuccessPage />} />
         <Route path="/refunds" element={<RefundRecordsPage />} />
         <Route path="/refunds/new" element={<NewRefundRequestPage />} />
-        <Route path="/refunds/tasks/:taskId/confirm" element={<RefundConfirmationPage />} />
         <Route path="/refunds/results/:resultId/review" element={<RefundReviewPage />} />
         <Route path="/settings" element={<RequireAdmin><SettingsPage /></RequireAdmin>} />
       </Route>

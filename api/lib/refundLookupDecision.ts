@@ -10,6 +10,28 @@ export function classifyRefundLookupCandidates(totalCount: number, availableCoun
   return "ambiguous" as const;
 }
 
+export function collectAvailableRefundMatches<T extends { key: string; existingRefundResultId: number | null }>(
+  outcomes: Array<{ inputOrderNo: string; candidates: T[] }>,
+) {
+  const selectedByIdentity = new Map<string, { candidate: T; inputOrderNos: string[] }>();
+  for (const outcome of outcomes) {
+    for (const candidate of outcome.candidates) {
+      if (candidate.existingRefundResultId) continue;
+      const existing = selectedByIdentity.get(candidate.key);
+      if (existing) existing.inputOrderNos.push(outcome.inputOrderNo);
+      else selectedByIdentity.set(candidate.key, { candidate, inputOrderNos: [outcome.inputOrderNo] });
+    }
+  }
+  return Array.from(selectedByIdentity.values()).map((item) => ({
+    ...item,
+    inputOrderNos: Array.from(new Set(item.inputOrderNos)),
+  }));
+}
+
+export function refundTaskStatusAfterDecisions(pendingCount: number) {
+  return pendingCount > 0 ? "pending_review" as const : "completed" as const;
+}
+
 export function planRefundClaimActions(allocationKeys: string[], refundKeys: string[]) {
   const allocationSet = new Set(allocationKeys);
   const refundSet = new Set(refundKeys);

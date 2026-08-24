@@ -3,7 +3,7 @@ name: ticket-platform
 description: 票据管理系统的项目知识与维护指南，记录当前已实现功能、共享认证、双因素验证、会话管理、前后端路由、数据库边界、构建和部署关键逻辑。处理本项目的功能开发、认证调整、数据库映射、界面修改、构建打包、部署或排错时使用。
 ---
 
-# 票据管理系统 v0.1.26-local
+# 票据管理系统 v0.1.27-local
 
 ## 使用原则
 
@@ -16,16 +16,16 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 ## 项目状态
 
 - 本地项目：`/Users/zhangbin/Documents/票据系统`
-- 当前版本：`v0.1.26-local`，版本号来源于 `package.json` 和 `package-lock.json`。
+- 当前版本：`v0.1.27-local`，版本号来源于 `package.json` 和 `package-lock.json`。
 - Skill 文件：`docs/ticket-platform-SKILL.md`
-- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.26-local.md`
-- 当前部署说明：`docs/DEPLOY_v0.1.26-local.md`
+- 当前版本快照：`docs/VERSION_SNAPSHOT_v0.1.27-local.md`
+- 当前部署说明：`docs/DEPLOY_v0.1.27-local.md`
 - 默认开发与服务端口：`3002`
 - PM2 应用名：`ticket-platform`
 - 服务端构建入口：`dist/ticketBoot.js`
 - 前端构建目录：`dist/public/`
-- 当前发布包：`releases/ticket-platform-v0.1.26-local.tar.gz`
-- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.26-local.sh`
+- 当前发布包：`releases/ticket-platform-v0.1.27-local.tar.gz`
+- 当前独立部署脚本：`releases/deploy-update-optimized-v0.1.27-local.sh`
 - 基础业务表迁移脚本：`migrate-v0.1.2-invoice-flow-queue.sql`
 - 全额开票模式增量迁移脚本：`migrate-v0.1.4-invoice-amount-mode.sql`
 - 流水模糊查找增量迁移脚本：`migrate-v0.1.5-invoice-fuzzy-lookup.sql`
@@ -45,6 +45,8 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - 票据信息设置迁移执行器：`scripts/migrate-v0.1.24.mjs`
 - 批量退款红冲替换迁移脚本：`migrate-v0.1.26-refund-batch-red-flush.sql`
 - 批量退款红冲迁移执行器：`scripts/migrate-v0.1.26.mjs`
+- 退款逐票审核增量迁移脚本：`migrate-v0.1.27-refund-review-workflow.sql`
+- 退款逐票审核迁移执行器：`scripts/migrate-v0.1.27.mjs`
 - 推荐部署脚本：`deploy-update-optimized.sh`
 
 ## 当前功能范围
@@ -90,9 +92,9 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - `invoice_order_claims` 使用 `(source_type, bill_detail_id)` 作为订单开票全局唯一占用键：`recognition_order` 对应 `bill_details`，`invoice_only` 对应 `invoice_only_order_details`。占用同时保存 `partition_date`、订单号和两个其他单号，三类订单号不建二级索引。候选和分配唯一约束同样包含 `source_type`；审核驳回释放 `reserved` 占用，确认开票将分配与占用标记为 `invoiced`，实际退款订单在红冲后标记为 `refunded` 并继续阻止再次开票。超过 24 个月且状态为 `invoiced` 或 `refunded` 的占用按月搬入 `invoice_order_claims_archive_YYYYMM`。
 - 当前确认开票不调用第三方电子票据接口，而是在同一事务中用上海时间直接生成 `YYYYMMDDHHmmss` 格式的 14 位模拟票据号码并写入 `invoice_requests.invoice_no`。该字段不建索引，不使用序列表、锁或冲突重试；这是测试阶段的临时逻辑，秒内并发可能重复。迁移不为历史 `invoice_success` 记录补票据号码，历史无号码记录不能通过票据号码申请退款，通过订单号命中后也会明确匹配失败。
 - 开票记录中的“开票成功”状态胶囊可点击进入开票成功页。页面只包含票据预览和申请人信息两个业务区块；票据预览展示实际开票金额、已记录的模拟票据号码和开票日期，区块右上角显示无链接、无点击事件的“查看真票”胶囊，暂不对接真实票据跳转。页面不提供驳回或确认开票操作。申请人信息与流水开票查看详情共用同一组姓名、手机号、邮箱、邮寄地址和备注字段及样式。
-- 退款红冲统一按批量订单号任务处理，单笔退款就是只填写一个订单号的批量任务。每次最多填写100个去重订单号；提交事务把业务状态、查找队列、租约和重试字段都写入 `invoice_refund_tasks`，不再创建独立退款查找任务表。后台只扫描状态为 `invoiced` 的 `invoice_order_claims` 热表和全部 `invoice_order_claims_archive_YYYYMM` 月归档表中的订单号、其他单号1、其他单号2，不查询未开票订单或订单事实表。查找完成进入 `pending_confirmation` 或 `match_failed`；申请人确认实际退款订单后，按原票据拆成一个或多个 `invoice_refund_results` 待审结果。
-- `invoice_refund_results.invoice_request_id` 唯一约束在确认阶段即锁定原票据，防止多个退款任务重复红冲同一票据。每个结果对应一张原票据；`invoice_refund_orders` 只保存实际退款订单，不保存同票据中的未退款订单。管理员或财务审核结果时红冲整张票据：实际退款订单的热表或归档表占用从 `invoiced` 改为 `refunded`；同票据未退款订单的占用直接删除，原 `invoice_order_allocations` 和开票申请保持不可变历史。被释放订单再次进入普通开票流程时，继续由订单事实资格、当前24个月边界和全局占用三阶段校验决定是否可开票；退款相关表不重复保存这批释放订单。
-- `invoice_refund_task_operations` 以追加记录保存 `submitted`、`confirmed`、`approved` 三类操作及账号、时间和操作快照；任务主表与结果表只保存当前状态和业务快照。所有登录用户可创建和查看，只有提交人本人可确认，只有管理员或财务人员可审核通过。一个批次跨多张票据时，结果可以逐张审核，任务状态依次为 `pending_review`、`partially_red_flushed`、`red_flushed`。
+- 退款红冲统一按批量订单号任务处理，单笔退款就是只填写一个订单号的批量任务。每次最多填写100个去重订单号；提交弹窗等待接口确认任务入队，成功后把“排队中”任务写入列表缓存，用户点击确认返回列表即可立即看到。后台只扫描状态为 `invoiced` 的 `invoice_order_claims` 热表和全部 `invoice_order_claims_archive_YYYYMM` 月归档表中的订单号、其他单号1、其他单号2，不查询未开票订单或订单事实表。一个输入订单号可以匹配多张票据，多个输入或订单明细命中同一票据时按原开票申请归并为一条结果；所有可用匹配直接生成 `pending_review` 结果，不再经过退款 `pending_confirmation`。无可用票据时任务进入 `no_refund_needed`，系统异常仍使用 `match_failed`。
+- 每个 `invoice_refund_results` 对应一张原票据；生成结果时按原开票申请 ID 顺序锁定 `invoice_requests`，并在同一事务检查该票据不存在 `pending_review` 或 `red_flushed` 有效结果，以替代会永久阻止驳回票据再次申请的静态唯一约束。`invoice_refund_orders` 保存该票据中被输入单号实际命中的订单明细和全部命中输入；历史驳回结果允许保留相同票据和订单快照。管理员或财务审核通过时红冲整张票据：实际退款订单占用从 `invoiced` 改为 `refunded`，同票据未退款订单占用删除；驳回只把结果改为 `rejected` 并保存操作轨迹，不修改原开票、订单分配或占用。
+- `invoice_refund_task_operations` 追加保存 `submitted`、历史兼容 `confirmed`、系统 `matched`、`approved` 和 `rejected` 操作及账号、时间和快照。所有登录用户可创建和查看，只有管理员或财务人员可审核通过或驳回。批次只要仍有 `pending_review` 结果就保持待审核；全部结果均已 `red_flushed` 或 `rejected` 后统一进入 `completed`。退款列表订单号每行一条、最多直接显示三条，超过时由“…”弹窗查看全部；待审核任务显示输入总数和实际命中票据的输入订单号去重数。
 - 提供 tRPC 健康接口、认证接口以及生产环境静态资源和 SPA 路由回退。
 - 提供本地开发、类型检查、生产构建、PM2 运行和带自动回滚的部署脚本。
 
@@ -120,8 +122,8 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 - `src/pages/SettingsPage.tsx` 展示管理员票据信息设置，保存票据代码、复核人模式/自定义值、收款人和两项自动填写开关，并提示只影响后续新申请。
 - `src/components/InvoiceApplicantInformation.tsx` 在流水开票查看详情、待审核页和开票成功页共用申请人信息，并按当前用户权限加载支付凭证预览。
 - `src/pages/RefundRecordsPage.tsx` 展示淡红色退款红冲列表、运行中状态轮询和审核或只读详情入口。
-- `src/pages/NewRefundRequestPage.tsx` 提交票据号码或订单号退款申请，并在入队成功后返回退款列表。
-- `src/pages/RefundReviewPage.tsx` 展示原票据和全部流水或订单分配，并由管理员或财务人员确认整票红冲。
+- `src/pages/NewRefundRequestPage.tsx` 按订单号提交批量退款任务，在弹窗内等待接口确认入队并缓存排队任务。
+- `src/pages/RefundReviewPage.tsx` 展示原票据和全部订单分配，并由管理员或财务人员确认整票红冲或驳回误匹配票据。
 - `src/components/InvoiceRequestMatchResult.tsx` 复用等待认账和待审核状态的“申请与流水匹配结果”模块。
 - `src/Login.tsx` 负责账号密码与动态验证码两阶段登录界面。
 - `src/hooks/useAuth.tsx` 维护前端用户状态，并封装登录、二次验证和退出操作。
@@ -158,7 +160,6 @@ description: 票据管理系统的项目知识与维护指南，记录当前已�
 /invoices/:invoiceId/success 流水或订单开票成功票据与申请人信息页
 /refunds     退款红冲记录与状态入口
 /refunds/new 批量订单号退款表单
-/refunds/tasks/:taskId/confirm 实际退款订单确认页
 /refunds/results/:resultId/review 单张票据退款审核或已红冲只读详情页
 /settings    仅管理员可进入的系统设置页
 ```
@@ -236,9 +237,9 @@ GET  /api/invoices/:id/payment-voucher  申请人本人、管理员或财务读�
 refund.create              登录后变更，按1至100个订单号创建批量退款任务
 refund.list                登录后查询，读取退款任务及逐票据结果
 refund.taskDetail          登录后查询，读取任务、订单匹配候选和操作轨迹
-refund.confirm             登录后变更，仅提交人确认实际退款订单并生成逐票据结果
 refund.resultDetail        登录后查询，读取单张票据的退款订单和全部原订单
 refund.approve             管理员或财务变更，红冲整票并处理退款/未退款订单占用
+refund.reject              管理员或财务变更，驳回单张匹配票据且不修改订单占用
 settings.ticketInformation 管理员查询，读取当前票据信息设置
 settings.updateTicketInformation 管理员变更，保存票据信息设置且只影响后续新申请
 ```
@@ -262,7 +263,7 @@ settings.updateTicketInformation 管理员变更，保存票据信息设置且�
 - `invoice_match_tasks` 只保存流水查找任务，`invoice_order_lookup_tasks` 只保存订单查找任务；退款查找队列字段直接合并在 `invoice_refund_tasks`，以 `queue_status + available_at + id` 调度并使用租约索引，因此不再需要 `invoice_refund_lookup_tasks`。退款任务输入、业务状态和队列状态在一个事务内创建。
 - `ticket_platform_settings` 只使用 `id = 1` 的单行保存票据代码、复核人模式/自定义值、收款人、两项自动填写开关和最后更新人；`invoice_requests` 是开票请求主表，集中保存 ID、请求时间、开票来源、开票方式、查找流水信息、申请金额和抬头至备注等开票资料。两项非空布尔快照固定自动填写行为，四项可空文本/模式快照以 `NULL` 区分升级前历史申请；`reviewer_id/reviewer_account` 固化实际确认开票账号。一对多的候选流水、选中流水分配、申请订单号、订单候选和订单分配仍保存在子表，通过详情接口聚合返回。`invoice_no` 是新增在主表上的可空票据号码字段，不建索引。
 - `invoice_payment_vouchers` 每个申请最多一行，只保存压缩成品的 SHA-256、相对存储键、WebP 类型、字节数、像素尺寸和上传人；不保存原始文件名或图片二进制。申请删除时关联元数据级联删除，但内容寻址文件不会由数据库级联清理，文件清理必须先核对是否仍被其他记录引用并经备份后单独执行。
-- 四张退款表职责固定：`invoice_refund_tasks` 保存批次输入、查找结果、申请人、当前业务状态和队列状态；`invoice_refund_results` 每张原票据一行并以原开票申请唯一；`invoice_refund_orders` 只保存实际退款订单；`invoice_refund_task_operations` 追加保存提交、确认、审核轨迹。未退款订单由原票据的 `invoice_order_allocations` 减实际退款订单推导，不在退款表重复保存。
+- 四张退款表职责固定：`invoice_refund_tasks` 保存批次输入、查找结果、申请人、当前业务状态和队列状态；`invoice_refund_results` 每个任务对每张匹配原票据生成一行，历史驳回后允许同票据在后续任务再次出现；`invoice_refund_orders` 保存当次匹配到的实际退款订单快照；`invoice_refund_task_operations` 追加保存提交、匹配、审核通过和驳回轨迹。未退款订单由原票据的 `invoice_order_allocations` 减实际退款订单推导，不在退款表重复保存；同票据当前有效退款结果的唯一性由锁定原开票申请后的事务检查保证。
 - 票据系统不再使用 `invoice_recognized_projection_jobs` 和 `recognized_invoice_orders` 投影结构。订单事实中的主订单号使用 `bill_no`，两个其他订单号使用 `invoice_other_order_no_1`、`invoice_other_order_no_2`；字段名快照来自 `order_files.invoice_order_no_field_snapshot`。
 - 订单明细日新增规模约 150 万条，且业务绝大多数为 `T+1`。三类单号索引及等价的哈希/拆行定位表会带来过大磁盘消耗，当前不采用也不作为默认优化建议，不得恢复旧 `invoice_order_identifiers` 或建立等价新索引。由于明细类型基数低且数据高度集中于 `T+1`，按 `T+1 / 打包明细` 分区几乎不减少主要查询的扫描量，当前不按明细类型分区，也不将其重复作为后续接口开票的性能方案。
 - 订单明细匹配已纳入 `invoice_order_lookup_tasks` 持久化队列和后台 Worker。后续接口仍应使用“事务内入队、后台低优先级分段扫描、状态异步收敛”的方式，不得恢复接口内同步扫描或绕过认账优先重任务锁。
@@ -286,6 +287,7 @@ settings.updateTicketInformation 管理员变更，保存票据信息设置且�
 - 启用公益平台年度收入与开票汇总前，必须在票据业务表所在的共享数据库执行 `migrate-v0.1.21-public-platform-summary.sql`。迁移新增 `invoice_platform_allocations` 并仅回填能够唯一解析一个公益平台的历史成功开票；无法唯一解析的历史数据保持未归属。回退应用时保留该表不影响旧代码；删除表会永久丢失已确认的平台归属审计记录。
 - `migrate-v0.1.10-drop-legacy-order-index.sql` 会直接删除 `invoice_order_identifiers` 和 `invoice_order_index_jobs` 及其全部数据、索引和外键，属于不可逆的第二阶段清理。只有认账平台 v10.68 或更高版本、票据平台 v0.1.10 或更高版本均已部署、两端源码不再引用旧表、新投影任务无失败或活动任务并完成旧表备份时才能执行；执行后回退票据 v0.1.9 前必须先从备份恢复两张旧表。
 - 升级到批量退款红冲前，必须使用 `scripts/migrate-v0.1.26.mjs` 执行 `migrate-v0.1.26-refund-batch-red-flush.sql`。执行器只接受完整的三张旧表或完整的四张新表状态，并在删表前拦截运行中任务；按本版本明确决策不备份、不迁移旧退款数据，非空旧表必须显式增加 `--discard-legacy-data` 才能执行。迁移后保留四张新表和 `refunded` 占用状态，不提供降级 SQL。
+- 启用退款按票据直接待审和驳回前，必须使用 `scripts/migrate-v0.1.27.mjs` 执行 `migrate-v0.1.27-refund-review-workflow.sql`。执行器要求 v0.1.26 四表结构完整，阻止排队、运行、重试中的退款任务及任何遗留 `pending_confirmation` 任务，迁移后回读任务/结果/操作枚举和六个新旧索引状态。迁移会先建立外键替代普通索引，再删除会永久阻止驳回历史重复出现的唯一索引；ALTER TABLE 会自动提交，迁移前必须备份四张退款表。新代码不能在旧枚举和旧唯一索引上运行，应用回退也必须先把新状态数据转换或恢复迁移前备份。
 - 不要直接使用 `drizzle schema push` 代替可审查、可回滚的迁移脚本。
 
 ## 环境约束
@@ -335,6 +337,7 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 - `v0.1.24-local` 新增仅管理员可读写的系统设置页和“票据信息”设置，保存票据代码、复核人、收款人及两项自动填写开关。流水和订单申请在提交事务中固化设置快照，确认开票时固化实际审核账号；待审、成功和红冲预览统一读取申请快照，后续修改设置不影响既有申请。部署前必须执行 `migrate-v0.1.24-ticket-information-settings.sql`；不新增 npm 依赖、环境变量、端口或 PM2 配置。
 - `v0.1.25-local` 删除数据面板“业务概览”、提示文案和“票据数量”标题，统一开票记录状态列居中及胶囊不换行；订单开票任一输入未匹配时保留其他输入的成功候选，整条申请显示“匹配失败”并提供详情入口，申请人可勾选成功候选直接提交待审核。本版本不新增数据库迁移、npm 依赖、环境变量、端口或 PM2 配置。
 - `v0.1.26-local` 将单订单退款统一为单输入的批量退款任务，每次支持1至100个去重订单号、申请人确认、逐票审核和提交/确认/审核轨迹；退款任务、逐票结果、实际退款订单和操作轨迹固定为四张表。整票红冲后，实际退款订单改为 `refunded`，未退款订单删除占用并重新由 24 个月规则判定。部署前必须执行 v0.1.26 替换迁移；不新增 npm 依赖、环境变量、端口或 PM2 配置。
+- `v0.1.27-local` 取消批量退款的待确认业务节点：提交成功后弹窗等待用户确认返回列表，列表立即显示排队任务；查找时忽略未匹配输入，有匹配票据直接生成待审结果，全部未匹配收敛为“无需红冲”。一个订单号可匹配多张票据，每张票据由财务人工审核通过或驳回；驳回只保留快照和审计轨迹，不修改订单占用。全部待审结果处理后任务统一收敛为“已完成”。部署前必须备份四张退款表并执行 v0.1.27 增量迁移；不新增 npm 依赖、环境变量、端口或 PM2 配置。
 - `deploy-update-optimized.sh` 默认部署到 `/home/ubuntu/ticket-platform`，允许通过 `APP_DIR`、`PM2_NAME`、`APP_PORT` 和 `ACCESS_HOST` 覆盖。
 - 部署前检查压缩包路径安全、禁止目录、预构建入口、前端资源和锁文件。
 - 发布包文件名必须符合 `ticket-platform-vX.Y.Z-local.tar.gz`，其中版本必须与暂存 `package.json`、`package-lock.json` 根版本、切换后的正式目录版本一致。健康检查除 HTML、认证接口和入口资源可访问外，还必须逐字节比较线上入口脚本与本次发布产物，任一不一致都触发自动回滚。
@@ -367,7 +370,6 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 | `src/pages/ManualInvoicePage.tsx` | 人工流水和订单申请提交 |
 | `src/pages/RefundRecordsPage.tsx` | 淡红色退款红冲记录、轮询和状态入口 |
 | `src/pages/NewRefundRequestPage.tsx` | 按1至100个订单号提交批量退款任务 |
-| `src/pages/RefundConfirmationPage.tsx` | 提交人确认实际退款订单和逐票据结果 |
 | `src/pages/RefundReviewPage.tsx` | 整票退款审核和已红冲只读详情 |
 | `src/components/InvoiceRequestMatchResult.tsx` | 等待认账和待审核共用的申请与流水匹配结果 |
 | `src/lib/clientUuid.ts` | 兼容安全上下文和普通 HTTP 环境的前端 UUID v4 生成 |
@@ -429,6 +431,8 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 | `scripts/migrate-v0.1.24.mjs` | v0.1.24 生产库迁移前检查、SQL 执行和结构回读 |
 | `migrate-v0.1.26-refund-batch-red-flush.sql` | 四张批量退款表、旧退款表替换和占用状态扩展 |
 | `scripts/migrate-v0.1.26.mjs` | v0.1.26 旧/新结构、运行任务、旧数据丢弃授权和迁移回读 |
+| `migrate-v0.1.27-refund-review-workflow.sql` | 退款任务完成/无需红冲、结果驳回、操作轨迹和历史审计索引增量迁移 |
+| `scripts/migrate-v0.1.27.mjs` | 退款活动队列、遗留待确认任务、状态枚举和索引迁移门禁与回读 |
 | `deploy-update-optimized.sh` | 发布包校验、依赖切换、健康检查和回滚 |
 | `scripts/package-release.sh` | 当前版本检查、构建、打包和独立部署脚本生成入口 |
 | `scripts/validate-release-archive.mjs` | 原始 tar 成员、禁止内容、必要文件和版本号校验 |
@@ -448,7 +452,7 @@ INVOICE_PAYMENT_VOUCHER_DIR  可选，支付凭证持久化目录；默认 uploa
 - 修改开票驳回逻辑时，至少覆盖预占释放、选中流水清除、退回待确认、非财务角色操作，以及与确认开票并发时只能有一个事务成功。
 - 修改等待认账操作时，至少覆盖静止等待、手动启动、重复点击、仍未认账、单条已认账、多条已认账、余额不足、无候选、非申请人操作、升级前 `queued/retry_wait` 任务收敛、任务执行中和取消状态竞争。
 - 修改订单开票时，至少覆盖三类单号任意输入、不同支付渠道和规则 ID、`T+1` 与打包明细、不认账明细与普通明细 ID 冲突、尚未确定归属日期的打包明细、同一输入多明细、多号指向同一明细去重、已开票候选置灰、歧义候选逐项确认、部分输入未匹配时保存成功候选并从失败详情提交、全部输入未匹配、升级前失败申请无候选、未认账、退款或负数、拆分子明细未全部认账、24 个月月初边界、查询月表限定、开票窄表月归档、匹配失败后申请人重新入队、失败确认与重试并发、并发唯一占用、驳回释放和最终开票实时复核。
-- 修改退款红冲时，至少覆盖票据号码定位、订单号只查已开票占用热表和全部月归档表、无匹配、多票据歧义、历史票据缺少号码、同一票据重复申请、订单票据全部分配展示、非财务角色审核、审核并发和开票记录同步显示已红冲。
+- 修改退款红冲时，至少覆盖订单号只查已开票占用热表和全部月归档表、无匹配无需红冲、一个输入匹配多张票据、多个输入归并同一票据、命中输入数去重、被驳回票据允许之后重新申请、同一票据有效结果并发唯一、订单票据全部分配展示、非财务角色审核/驳回、通过与驳回并发只能一个成功、驳回不改占用、全部结果处理后的任务完成收敛和开票记录同步显示已红冲。
 - 修改构建或部署逻辑时，确认 `dist/ticketBoot.js`、`dist/public/index.html` 和 `dist/public/assets/` 非空，并验证部署脚本仍能识别。
 - 每轮代码修改后至少运行 `npm run check` 和 `npm run build`；存在相关测试脚本时同步运行。
 - `npm test` 当前覆盖金额分位转换、指定/流水剩余全额模式、待审/开票中预占、已开票扣减、可用金额不为负数、流水整任务与订单分段重任务策略、三类消费者锁命名、开票成功页路由与两区块结构、不限支付渠道/规则/明细包类型的订单资格、订单单号字段提取、窄表归档命名、模拟票据号码格式，以及退款只查已开票占用表和唯一票据解析。

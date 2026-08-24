@@ -288,10 +288,9 @@ export const invoiceRefundTasks = mysqlTable("invoice_refund_tasks", {
   applicantAccount: varchar("applicant_account", { length: 100 }).notNull(),
   status: mysqlEnum("status", [
     "queued",
-    "pending_confirmation",
     "pending_review",
-    "partially_red_flushed",
-    "red_flushed",
+    "no_refund_needed",
+    "completed",
     "match_failed",
   ])
     .default("queued")
@@ -333,7 +332,7 @@ export const invoiceRefundResults = mysqlTable("invoice_refund_results", {
   refundedAmount: decimal("refunded_amount", { precision: 18, scale: 2 }).notNull(),
   releasedOrderCount: int("released_order_count", { unsigned: true }).notNull(),
   releasedAmount: decimal("released_amount", { precision: 18, scale: 2 }).notNull(),
-  status: mysqlEnum("status", ["pending_review", "red_flushed"]).default("pending_review").notNull(),
+  status: mysqlEnum("status", ["pending_review", "red_flushed", "rejected"]).default("pending_review").notNull(),
   reviewerId: bigint("reviewer_id", { mode: "number", unsigned: true }),
   reviewerAccount: varchar("reviewer_account", { length: 100 }),
   reviewedAt: timestamp("reviewed_at"),
@@ -341,7 +340,7 @@ export const invoiceRefundResults = mysqlTable("invoice_refund_results", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
-  invoiceRequestUniqueIdx: uniqueIndex("irfr_invoice_request_uq").on(table.invoiceRequestId),
+  invoiceRequestIdx: index("irfr_invoice_request_idx").on(table.invoiceRequestId, table.status, table.id),
   taskStatusIdx: index("irfr_task_status_idx").on(table.taskId, table.status, table.id),
   redFlushedAtIdx: index("irfr_red_flushed_at_idx").on(table.status, table.redFlushedAt),
 }));
@@ -362,8 +361,8 @@ export const invoiceRefundOrders = mysqlTable("invoice_refund_orders", {
   recognitionProjectSnapshot: json("recognition_project_snapshot").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
-  identityUniqueIdx: uniqueIndex("irfo_identity_uq").on(table.sourceType, table.billDetailId),
-  allocationUniqueIdx: uniqueIndex("irfo_allocation_uq").on(table.originalAllocationId),
+  identityIdx: index("irfo_identity_idx").on(table.sourceType, table.billDetailId, table.id),
+  allocationIdx: index("irfo_allocation_idx").on(table.originalAllocationId, table.id),
   resultIdx: index("irfo_result_idx").on(table.resultId, table.id),
 }));
 
@@ -372,7 +371,7 @@ export const invoiceRefundTaskOperations = mysqlTable("invoice_refund_task_opera
   operationKey: varchar("operation_key", { length: 80 }).notNull(),
   taskId: bigint("task_id", { mode: "number", unsigned: true }).notNull(),
   resultId: bigint("result_id", { mode: "number", unsigned: true }),
-  action: mysqlEnum("action", ["submitted", "confirmed", "approved"]).notNull(),
+  action: mysqlEnum("action", ["submitted", "confirmed", "matched", "approved", "rejected"]).notNull(),
   actorId: bigint("actor_id", { mode: "number", unsigned: true }),
   actorAccount: varchar("actor_account", { length: 100 }).notNull(),
   details: json("details"),
