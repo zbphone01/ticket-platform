@@ -11,7 +11,7 @@ if [ "${1:-}" = "--check-database" ]; then
   CHECK_DATABASE_ONLY=1
   TAR_INPUT=""
 else
-  TAR_INPUT="${1:-ticket-platform-v0.1.27-local.tar.gz}"
+  TAR_INPUT="${1:-ticket-platform-v0.1.28-local.tar.gz}"
 fi
 NPM_INSTALL_MIN_MEMORY_MB="${NPM_INSTALL_MIN_MEMORY_MB:-512}"
 NPM_INSTALL_MIN_DISK_MB="${NPM_INSTALL_MIN_DISK_MB:-1024}"

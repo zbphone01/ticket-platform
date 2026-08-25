@@ -79,6 +79,14 @@ export default function RefundReviewPage() {
   const isCompleted = isRedFlushed || isRejected;
   const canApprove = user?.role === "finance" || user?.role === "admin";
   const activeOrderAllocations = invoice.orderAllocations.filter((allocation) => allocation.status === "invoiced");
+  const isRefundedAllocation = (allocation: (typeof activeOrderAllocations)[number]) => result.refundOrders.some((order) => (
+    order.sourceType === allocation.sourceType && order.billDetailId === allocation.billDetailId
+  ));
+  const refundedOrderCount = activeOrderAllocations.filter(isRefundedAllocation).length;
+  const normalOrderCount = activeOrderAllocations.length - refundedOrderCount;
+  const approvalSummary = normalOrderCount === 0
+    ? "审核通过后，该票据红冲，所有订单已退款，不可再开票。"
+    : `审核通过后，该票据红冲，${normalOrderCount}条订单为正常状态，24个月内仍可开票。`;
   const invoiceAmount = invoice.invoiceAmount > 0 ? invoice.invoiceAmount : invoice.requestedAmount;
   const donationDate = formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate));
   const ticketInformation = buildInvoiceTicketInformation({
@@ -128,21 +136,15 @@ export default function RefundReviewPage() {
           <Button type="button" variant="ghost" size="icon" className="rounded-lg text-slate-500 hover:bg-white hover:text-rose-700" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
             <ArrowLeft className="size-4" />
           </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 id="refund-review-title" className="text-xl font-semibold tracking-tight text-slate-900">退款红冲审核</h1>
-              <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
-                isRedFlushed ? "bg-rose-50 text-rose-700 ring-rose-200" : isRejected ? "bg-slate-100 text-slate-600 ring-slate-200" : "bg-amber-50 text-amber-700 ring-amber-200"
-              }`}>
-                {isRedFlushed ? <RotateCcw className="size-3.5" /> : isRejected ? <XCircle className="size-3.5" /> : <ShieldCheck className="size-3.5" />}
-                {isRedFlushed ? "已红冲" : isRejected ? "已驳回" : "待审核"}
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-slate-500">{isRejected ? `票据 ${result.invoiceNo} 已由人工驳回，未执行任何红冲或占用变更。` : `审核通过将红冲票据 ${result.invoiceNo}；实际退款订单继续占用，未退款订单释放占用并按正常开票流程重新校验。`}</p>
+          <div className="flex items-center gap-2">
+            <h1 id="refund-review-title" className="text-xl font-semibold tracking-tight text-slate-900">退款红冲审核</h1>
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
+              isRedFlushed ? "bg-rose-50 text-rose-700 ring-rose-200" : isRejected ? "bg-slate-100 text-slate-600 ring-slate-200" : "bg-amber-50 text-amber-700 ring-amber-200"
+            }`}>
+              {isRedFlushed ? <RotateCcw className="size-3.5" /> : isRejected ? <XCircle className="size-3.5" /> : <ShieldCheck className="size-3.5" />}
+              {isRedFlushed ? "已红冲" : isRejected ? "已驳回" : "待审核"}
+            </span>
           </div>
-        </div>
-        <div className="rounded-lg border border-rose-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
-          红冲结果 ID：<span className="ml-1 font-mono font-medium text-slate-700">{result.id}</span>
         </div>
       </div>
 
@@ -172,7 +174,6 @@ export default function RefundReviewPage() {
       <section className="mt-5 overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]">
           <div className="border-b border-rose-100 bg-rose-50/50 px-5 py-4 sm:px-6">
             <h2 className="text-base font-semibold text-slate-800">整张票据订单处理</h2>
-            <p className="mt-1 text-xs text-slate-500">{isRejected ? "该结果已驳回，以下仅保留当时的匹配范围，所有订单继续保持原开票占用。" : "退款订单保留 refunded 占用；未退款订单红冲后删除占用，可在24个月有效期和其他开票规则内再次申请。"}</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-left text-sm">
@@ -183,14 +184,12 @@ export default function RefundReviewPage() {
                   <th className="px-5 py-3">订单日期</th>
                   <th className="px-5 py-3">认账字段</th>
                   <th className="px-5 py-3 text-right">开票金额</th>
-                  <th className="px-5 py-3">审核处理</th>
+                  <th className="px-5 py-3">处理结果</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {activeOrderAllocations.map((allocation) => {
-                  const isRefundedOrder = result.refundOrders.some((order) => (
-                    order.sourceType === allocation.sourceType && order.billDetailId === allocation.billDetailId
-                  ));
+                  const isRefundedOrder = isRefundedAllocation(allocation);
                   return <tr key={allocation.id}>
                     <td className="px-5 py-3 font-mono text-xs text-slate-500">{allocation.billDetailId}</td>
                     <td className="px-5 py-3 text-xs text-slate-600">
@@ -199,7 +198,7 @@ export default function RefundReviewPage() {
                     <td className="px-5 py-3 text-xs text-slate-500">{allocation.billDate}</td>
                     <td className="px-5 py-3 text-slate-600">{allocation.descriptionFieldName}：{allocation.description}</td>
                     <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-800">{formatAmount(allocation.invoicedAmount)}</td>
-                    <td className="px-5 py-3"><span className={`rounded-full px-2 py-1 text-xs ${isRejected ? "bg-slate-100 text-slate-600" : isRefundedOrder ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}`}>{isRejected ? "已驳回，保持原占用" : isRefundedOrder ? "通过后禁止再开票" : "通过后释放开票占用"}</span></td>
+                    <td className="px-5 py-3"><span title={isRejected ? "未执行退款红冲" : isRefundedOrder ? "无法再开票" : "可重新开票"} className={`rounded-full px-2 py-1 text-xs ${isRejected ? "bg-slate-100 text-slate-600" : isRefundedOrder ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}`}>{isRejected ? "已驳回，保持原占用" : isRefundedOrder ? "退款" : "正常"}</span></td>
                   </tr>;
                 })}
               </tbody>
@@ -217,7 +216,7 @@ export default function RefundReviewPage() {
       </section>
 
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(120,60,70,0.14)] backdrop-blur sm:px-6">
-        <p className="text-xs text-slate-400">{isRejected ? "该票据已驳回，未执行红冲，也未修改任何订单占用。" : "审核通过后保留原开票及分配历史；只删除未退款订单的 invoice_order_claims 占用记录。"}</p>
+        <p className="text-xs text-slate-400">{isRejected ? "该票据已驳回，未执行红冲，也未修改任何订单占用。" : approvalSummary}</p>
         {!isCompleted ? (
           <div className="ml-auto flex items-center gap-3">
             <Button
