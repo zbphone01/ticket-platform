@@ -3,12 +3,12 @@ import {
   CircleCheckBig,
   Clock3,
   LoaderCircle,
-  Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
+import { useRef } from "react";
 import { Link } from "react-router";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
@@ -253,6 +253,7 @@ function StatusBadge({
 }
 
 export default function InvoiceRecordsPage() {
+  const meituanDialog = useRef<HTMLDialogElement>(null);
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const listQuery = trpc.invoice.list.useQuery(undefined, {
@@ -301,14 +302,32 @@ export default function InvoiceRecordsPage() {
 
   return (
     <section aria-label="开票记录">
-      <div className="mb-4 flex justify-end">
+      <div className="mb-4 flex flex-wrap justify-start gap-3">
         <Button asChild className="h-10 rounded-lg bg-sky-600 px-4 text-white shadow-sm hover:bg-sky-700">
-          <Link to="/invoices/new">
-            <Plus className="size-4" aria-hidden="true" />
-            人工开票
-          </Link>
+          <Link to="/invoices/new">人工开票</Link>
+        </Button>
+        <Button type="button" variant="outline" className="h-10 rounded-lg" aria-haspopup="dialog" onClick={() => meituanDialog.current?.showModal()}>
+          美团统计开票
         </Button>
       </div>
+
+      <dialog
+        ref={meituanDialog}
+        aria-labelledby="meituan-invoice-title"
+        onClose={(event) => event.currentTarget.querySelector("form")?.reset()}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-sky-100 bg-white p-5 shadow-2xl backdrop:bg-slate-950/35"
+      >
+        <h2 id="meituan-invoice-title" className="text-lg font-semibold text-slate-900">美团统计开票</h2>
+        <form method="dialog" className="mt-4 space-y-5">
+          <label className="block text-sm font-medium text-slate-700">
+            选择美团统计文件
+            <input type="file" className="mt-2 block w-full rounded-lg border border-slate-200 p-2 text-sm file:mr-3 file:rounded-md file:bg-sky-50 file:px-3 file:py-1 file:text-sky-800" />
+          </label>
+          <div className="flex justify-end">
+            <Button type="submit" variant="outline">关闭</Button>
+          </div>
+        </form>
+      </dialog>
 
       {listQuery.error ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

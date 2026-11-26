@@ -12,6 +12,7 @@ import { Button } from "./components/ui/button";
 import { useAuth } from "./hooks/useAuth";
 import Login from "./Login";
 import DashboardPage from "./pages/DashboardPage";
+import MeituanMerchantsPage from "./pages/MeituanMerchantsPage";
 import InvoiceFlowConfirmationPage from "./pages/InvoiceFlowConfirmationPage";
 import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
 import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
@@ -140,6 +141,7 @@ export default function App() {
       <Route element={<RequireAuth><TicketLayout /></RequireAuth>}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard/meituan" element={<MeituanMerchantsPage />} />
         <Route path="/invoices" element={<InvoiceRecordsPage />} />
         <Route path="/invoices/new" element={<ManualInvoicePage />} />
         <Route path="/invoices/:invoiceId/request-confirmation" element={<InvoiceRequestConfirmationPage />} />

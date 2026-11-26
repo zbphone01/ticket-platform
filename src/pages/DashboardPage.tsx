@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import {
   CalendarDays,
   CheckCircle2,
@@ -12,6 +12,7 @@ import { trpc } from "../providers/trpc";
 
 type InvoiceSummary = {
   id?: string;
+  detailUrl?: string;
   name: string;
   incomeAmount: number;
   invoicedAmount: number;
@@ -29,6 +30,11 @@ const currentYear = Number(new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 }).format(new Date()));
 const availableYears = Array.from({ length: 5 }, (_, index) => currentYear - index);
+
+export function getDashboardYear(params: URLSearchParams) {
+  const year = Number(params.get("year"));
+  return availableYears.includes(year) ? year : currentYear;
+}
 
 const metricAccentStyles = {
   sky: {
@@ -127,8 +133,17 @@ function SummaryTable({
                 </td>
               </tr>
             ) : data.map((item) => (
-              <tr key={item.id || item.name} className="transition-colors hover:bg-sky-50/40">
-                <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-slate-700">{item.name}</td>
+              <tr key={item.id || item.name} className="relative transition-colors hover:bg-sky-50/40">
+                <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-slate-700">
+                  {item.detailUrl ? (
+                    <Link
+                      to={item.detailUrl}
+                      className="text-inherit no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-sky-600"
+                    >
+                      {item.name}
+                    </Link>
+                  ) : item.name}
+                </td>
                 <td className="whitespace-nowrap px-5 py-4 text-right text-sm tabular-nums text-slate-600">
                   {formatAmount(item.incomeAmount)}
                 </td>
@@ -168,7 +183,8 @@ function SummaryTable({
 }
 
 export default function DashboardPage() {
-  const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [params, setParams] = useSearchParams();
+  const selectedYear = getDashboardYear(params);
   const summaryMetricsQuery = trpc.dashboard.summaryMetrics.useQuery({
     year: selectedYear,
   });
@@ -180,6 +196,7 @@ export default function DashboardPage() {
   });
   const publicPlatformData: InvoiceSummary[] = (publicPlatformSummaryQuery.data?.items || []).map((item) => ({
     id: item.platformId,
+    detailUrl: item.name.trim() === "美团公益" ? `/dashboard/meituan?year=${selectedYear}` : undefined,
     name: item.name,
     incomeAmount: item.incomeAmount,
     invoicedAmount: item.invoicedAmount,
@@ -260,7 +277,7 @@ export default function DashboardPage() {
               <select
                 className="cursor-pointer appearance-none bg-transparent py-1 pr-5 font-semibold text-sky-700 outline-none"
                 value={selectedYear}
-                onChange={(event) => setSelectedYear(Number(event.target.value))}
+                onChange={(event) => setParams({ year: event.target.value }, { replace: true })}
               >
                 {availableYears.map((year) => (
                   <option key={year} value={year}>{year} 年</option>
