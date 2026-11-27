@@ -1,17 +1,9 @@
 import { ArrowLeft, CircleCheckBig } from "lucide-react";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInformation";
-import {
-  InvoiceTicketPreview,
-  type InvoicePreviewData,
-} from "../components/InvoicePreviewModal";
+import { InvoicePreviewSection } from "../components/InvoicePreviewSection";
 import { Button } from "../components/ui/button";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
-import {
-  buildInvoiceTicketInformation,
-  resolveInvoiceTicketIdentity,
-} from "../lib/invoiceTicketInformation";
-import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
 function formatDonationDate(transactionTime: string | null | undefined) {
@@ -20,7 +12,7 @@ function formatDonationDate(transactionTime: string | null | undefined) {
 
 export default function InvoiceSuccessPage() {
   const navigate = useNavigate();
-  const { invoiceId } = useParams();
+  const { invoiceId, meituanId } = useParams();
   const requestId = Number(invoiceId);
   const detailQuery = trpc.invoice.detail.useQuery(
     { id: requestId },
@@ -59,51 +51,14 @@ export default function InvoiceSuccessPage() {
   const invoicedOrderAllocations = invoice.invoiceMethod === "order"
     ? invoice.orderAllocations.filter((allocation) => allocation.status === "invoiced")
     : [];
-  const invoiceAmount = invoice.invoiceAmount > 0
-    ? invoice.invoiceAmount
-    : invoice.requestedAmount;
   const donationDate = invoice.invoiceMethod === "order"
     ? formatOrderDonationDateRange(invoicedOrderAllocations.map((allocation) => allocation.billDate))
     : formatDonationDate(selectedFlow?.transactionTime || invoice.selectedTransactionTime);
-  const ticketInformation = buildInvoiceTicketInformation({
-    autoFillProjectInfo: invoice.autoFillProjectInfoSnapshot,
-    autoFillDonationDate: invoice.autoFillDonationDateSnapshot,
-    recognitionProjectNames: invoice.recognitionProjectNames,
-    donationDate,
-  });
-  const ticketIdentity = resolveInvoiceTicketIdentity({
-    ticketCodeSnapshot: invoice.ticketCodeSnapshot,
-    reviewerModeSnapshot: invoice.reviewerModeSnapshot,
-    customReviewerSnapshot: invoice.customReviewerSnapshot,
-    payeeSnapshot: invoice.payeeSnapshot,
-    reviewerAccount: invoice.reviewerAccount,
-    legacyTicketCode: "xxxxxxxx",
-    legacyReviewer: "已审核",
-    legacyPayee: invoice.applicantName,
-  });
-  const preview: InvoicePreviewData = {
-    ticketCode: ticketIdentity.ticketCode,
-    payerCreditCode: invoice.taxNo || "-",
-    payerName: invoice.title || "-",
-    ticketNo: invoice.invoiceNo || "-",
-    verificationCode: "xxxxxx",
-    invoiceDate: invoice.invoicedAt?.slice(0, 10) || "-",
-    items: [{
-      projectCode: "997001",
-      projectName: "公益性捐赠款",
-      unit: "元",
-      quantity: "1",
-      standard: invoiceAmount.toFixed(2),
-      amount: invoiceAmount.toFixed(2),
-      remarks: ticketInformation.remarks,
-    }],
-    amountUppercase: formatRmbUppercase(invoiceAmount),
-    amountLowercase: invoiceAmount.toFixed(2),
-    otherInfo: ticketInformation.otherInfo,
-    receivingUnit: "北京市企业家环保基金会",
-    reviewer: ticketIdentity.reviewer,
-    payee: ticketIdentity.payee,
-  };
+
+  const line = invoice.meituanLines?.find(item => item.invoiceId === meituanId);
+  const batchUrl = `/invoices/${requestId}/success`;
+  if (meituanId && !line) return <Navigate to={batchUrl} replace />;
+  const showList = Boolean(invoice.meituanLines && !line);
 
   return (
     <section className="mx-auto max-w-[1280px]" aria-labelledby="invoice-success-title">
@@ -114,8 +69,8 @@ export default function InvoiceSuccessPage() {
             variant="ghost"
             size="icon"
             className="rounded-lg text-slate-500 hover:bg-white hover:text-sky-700"
-            onClick={() => navigate("/invoices")}
-            aria-label="返回开票记录"
+            onClick={() => navigate(line ? batchUrl : "/invoices")}
+            aria-label={line ? "返回美团发票列表" : "返回开票记录"}
           >
             <ArrowLeft className="size-4" />
           </Button>
@@ -132,7 +87,9 @@ export default function InvoiceSuccessPage() {
                 开票成功
               </span>
             </div>
-            <p className="mt-1 text-sm text-slate-500">查看已开票票据和申请人信息。</p>
+            <p className="mt-1 text-sm text-slate-500">
+              {showList ? "本页所列为本次开票请求的票据列表，点击可查看票据详情" : "查看已开票票据和申请人信息。"}
+            </p>
           </div>
         </div>
         <div className="rounded-lg border border-sky-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
@@ -141,27 +98,39 @@ export default function InvoiceSuccessPage() {
         </div>
       </div>
 
-      <section
-        className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]"
-        aria-labelledby="ticket-preview-heading"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
-          <div>
-            <h2 id="ticket-preview-heading" className="text-base font-semibold text-slate-800">
-              票据预览
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">展示已记录的票据号码、开票日期和实际开票金额。</p>
-          </div>
-          <span className="inline-flex items-center rounded-full bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 ring-1 ring-inset ring-sky-200">
-            查看真票
-          </span>
-        </div>
-        <div className="overflow-x-auto p-4 sm:p-6">
-          <InvoiceTicketPreview data={preview} maskIdentifiers={false} />
-        </div>
-      </section>
+      {showList && invoice.meituanLines ? (
+        <section className="overflow-x-auto rounded-2xl border border-sky-100 bg-white" aria-label="美团开票明细">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-sky-50 text-slate-600"><tr>
+              {["美团发票ID", "门店ID", "捐款人/单位", "开票金额", "纳税人识别号", "项目", "状态"].map(label =>
+                <th key={label} scope="col" className="whitespace-nowrap px-4 py-3">{label}</th>)}
+            </tr></thead>
+            <tbody>{invoice.meituanLines.map(line => (
+              <tr key={line.invoiceId} className="relative border-t border-sky-100 hover:bg-sky-50 focus-within:bg-sky-50">
+                <td className="px-4 py-3">
+                  <Link to={`${batchUrl}/meituan/${encodeURIComponent(line.invoiceId)}`}
+                    aria-label={`查看美团发票 ${line.invoiceId} 的票据详情`}
+                    className="after:absolute after:inset-0 focus-visible:outline-sky-600">
+                    {line.invoiceId}
+                  </Link>
+                </td>
+                <td className="whitespace-pre-line px-4 py-3">{line.storeIds.join("\n") || "-"}</td>
+                <td className="px-4 py-3">{line.donor || "-"}</td>
+                <td className="px-4 py-3 tabular-nums">¥{line.amount}</td>
+                <td className="px-4 py-3">{line.taxNo || "-"}</td>
+                <td className="px-4 py-3">{line.project || "-"}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-green-700">开票成功</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </section>
+      ) : (
+      <InvoicePreviewSection stage="success" invoice={invoice} line={line} donationDate={donationDate} />
+      )}
 
-      <InvoiceApplicantInformation
+
+
+      {!showList && <InvoiceApplicantInformation
         requestId={requestId}
         applicantId={invoice.applicantId}
         applicantName={invoice.applicantName}
@@ -170,7 +139,7 @@ export default function InvoiceSuccessPage() {
         mailingAddress={invoice.mailingAddress}
         remarks={invoice.remarks}
         className="mt-5"
-      />
+      />}
     </section>
   );
 }

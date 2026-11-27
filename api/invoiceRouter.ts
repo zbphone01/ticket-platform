@@ -1,3 +1,4 @@
+import { issueMeituanInvoice, getMeituanLines, listMeituanUploads, uploadMeituanFile } from "./lib/meituanUploads";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -152,6 +153,9 @@ function businessError(error: unknown): never {
 }
 
 export const invoiceRouter = createRouter({
+  issueMeituanInvoice,
+  listMeituanUploads,
+  uploadMeituanFile,
   create: authedQuery
     .input(createInput)
     .mutation(async ({ input, ctx }) => {
@@ -194,7 +198,7 @@ export const invoiceRouter = createRouter({
         ? await getInvoiceOrderRequestDetail(input.id)
         : await getInvoiceRequestDetail(input.id);
       if (!detail) throw new TRPCError({ code: "NOT_FOUND", message: "开票申请不存在" });
-      return detail;
+      return { ...detail, meituanLines: method === "meituan" ? await getMeituanLines(input.id) : null };
     }),
 
   confirmFlow: authedQuery

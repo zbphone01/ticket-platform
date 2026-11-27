@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
-import { useRef } from "react";
 import { Link } from "react-router";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
@@ -30,7 +29,7 @@ type DisplayRecord = {
   id: number;
   requestTime: string;
   source: string;
-  method: "流水开票" | "订单开票";
+  method: "流水开票" | "订单开票" | "美团统计开票";
   flowInfo: {
     bankName: string;
     referenceNo: string;
@@ -43,7 +42,7 @@ type DisplayRecord = {
   status: InvoiceStatus;
   amountMode: "specified" | "full_available" | "unspecified";
   applicantId: number;
-  invoiceMethod: "bank_flow" | "order";
+  invoiceMethod: "bank_flow" | "order" | "meituan";
   refundResultId: number | null;
 };
 
@@ -253,7 +252,6 @@ function StatusBadge({
 }
 
 export default function InvoiceRecordsPage() {
-  const meituanDialog = useRef<HTMLDialogElement>(null);
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const listQuery = trpc.invoice.list.useQuery(undefined, {
@@ -281,13 +279,13 @@ export default function InvoiceRecordsPage() {
     id: record.id,
     requestTime: record.submittedAt,
     source: "人工开票",
-    method: record.invoiceMethod === "order" ? "订单开票" : "流水开票",
-    flowInfo: record.invoiceMethod === "order" ? null : {
+    method: record.invoiceMethod === "meituan" ? "美团统计开票" : record.invoiceMethod === "order" ? "订单开票" : "流水开票",
+    flowInfo: record.invoiceMethod !== "bank_flow" ? null : {
       bankName: record.bankName || "-",
       referenceNo: record.referenceNo || "-",
       accountName: record.selectedCounterpartyName || record.accountName || "-",
     },
-    orderNo: record.invoiceMethod === "order" ? record.orderNos.join("\n") || "-" : "-",
+    orderNo: record.invoiceMethod === "meituan" ? `美团统计开票文件${record.meituanOrderCount}条订单` : record.invoiceMethod === "order" ? record.orderNos.join("\n") || "-" : "-",
     amount: record.status === "invoice_success" && record.invoiceAmount > 0
       ? record.invoiceAmount
       : record.requestedAmount,
@@ -306,28 +304,12 @@ export default function InvoiceRecordsPage() {
         <Button asChild className="h-10 rounded-lg bg-sky-600 px-4 text-white shadow-sm hover:bg-sky-700">
           <Link to="/invoices/new">人工开票</Link>
         </Button>
-        <Button type="button" variant="outline" className="h-10 rounded-lg" aria-haspopup="dialog" onClick={() => meituanDialog.current?.showModal()}>
-          美团统计开票
+        <Button asChild className="h-10 rounded-lg bg-sky-600 px-4 text-white shadow-sm hover:bg-sky-700">
+          <Link to="/invoices/meituan">美团统计开票</Link>
         </Button>
       </div>
 
-      <dialog
-        ref={meituanDialog}
-        aria-labelledby="meituan-invoice-title"
-        onClose={(event) => event.currentTarget.querySelector("form")?.reset()}
-        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-sky-100 bg-white p-5 shadow-2xl backdrop:bg-slate-950/35"
-      >
-        <h2 id="meituan-invoice-title" className="text-lg font-semibold text-slate-900">美团统计开票</h2>
-        <form method="dialog" className="mt-4 space-y-5">
-          <label className="block text-sm font-medium text-slate-700">
-            选择美团统计文件
-            <input type="file" className="mt-2 block w-full rounded-lg border border-slate-200 p-2 text-sm file:mr-3 file:rounded-md file:bg-sky-50 file:px-3 file:py-1 file:text-sky-800" />
-          </label>
-          <div className="flex justify-end">
-            <Button type="submit" variant="outline">关闭</Button>
-          </div>
-        </form>
-      </dialog>
+
 
       {listQuery.error ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

@@ -112,7 +112,7 @@ test("开票记录列表合并展示流水信息并只保留订单号列", () =>
   assert.match(recordsPageSource, />流水号<\/th>/);
   assert.match(recordsPageSource, />订单号<\/th>/);
   assert.match(recordsPageSource, /record\.selectedCounterpartyName \|\| record\.accountName \|\| "-"/);
-  assert.match(recordsPageSource, /record\.invoiceMethod === "order" \? null/);
+  assert.match(recordsPageSource, /flowInfo: record\.invoiceMethod !== "bank_flow" \? null/);
 });
 
 test("开票成功状态进入只包含票据预览和申请人信息的成功页", () => {
@@ -136,11 +136,13 @@ test("开票成功状态进入只包含票据预览和申请人信息的成功�
   assert.match(recordsPageSource, /record\.status === "invoice_success"/);
   assert.match(recordsPageSource, /\/invoices\/\$\{record\.id\}\/success/);
   assert.match(appSource, /path="\/invoices\/:invoiceId\/success" element=\{<InvoiceSuccessPage \/>\}/);
-  assert.match(successPageSource, />\s*票据预览\s*</);
-  assert.match(successPageSource, /<span[^>]*>\s*查看真票\s*<\/span>/);
+  const previewSection = readFileSync(new URL("../../src/components/InvoicePreviewSection.tsx", import.meta.url), "utf8");
+  assert.match(successPageSource, /<InvoicePreviewSection stage="success"/);
+  assert.match(previewSection, />\s*票据预览\s*</);
+  assert.match(previewSection, /<span[^>]*>\s*查看真票\s*<\/span>/);
   assert.doesNotMatch(successPageSource, />\s*实际开票金额\s*</);
   assert.match(successPageSource, /<InvoiceApplicantInformation/);
-  assert.match(successPageSource, /maskIdentifiers=\{false\}/);
+  assert.match(previewSection, /maskIdentifiers=\{pending\}/);
   assert.doesNotMatch(successPageSource, /InvoiceRequestMatchResult/);
   assert.doesNotMatch(successPageSource, /驳回开票|确认开票/);
   for (const label of ["申请人姓名", "申请人手机号", "申请人邮箱", "邮寄地址", "备注", "支付凭证"]) {
@@ -169,7 +171,7 @@ test("待审核页在票据预览下方展示共用申请人信息", () => {
     "utf8",
   );
 
-  const previewPosition = reviewPageSource.indexOf("<InvoiceTicketPreview data={preview} />");
+  const previewPosition = reviewPageSource.indexOf('<InvoicePreviewSection stage="review"');
   const applicantPosition = reviewPageSource.indexOf("<InvoiceApplicantInformation");
   const actionsPosition = reviewPageSource.indexOf('className="sticky bottom-4');
   assert.ok(previewPosition >= 0 && applicantPosition > previewPosition && actionsPosition > applicantPosition);

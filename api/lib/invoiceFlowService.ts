@@ -79,7 +79,7 @@ type InvoiceRequestRow = RowDataPacket & {
   id: number;
   requestNo: string;
   idempotencyKey: string;
-  invoiceMethod?: "bank_flow" | "order";
+  invoiceMethod?: "bank_flow" | "order" | "meituan";
   lookupMode: LookupMode;
   lookupMethod: StoredLookupMethod;
   arrivalDate: string | null;
@@ -687,12 +687,14 @@ export async function listInvoiceRequests() {
          selected_candidate.reference_no AS selectedReferenceNo,
          selected_candidate.transaction_time AS selectedTransactionTime,
          selected_candidate.counterparty_name AS selectedCounterpartyName,
+         mu.donation_count AS meituanOrderCount,
          refund.id AS refundResultId,
          refund.red_flushed_at AS redFlushedAt
        FROM invoice_requests ir
        LEFT JOIN invoice_flow_candidates selected_candidate
          ON selected_candidate.request_id = ir.id
         AND selected_candidate.is_selected = 1
+       LEFT JOIN meituan_invoice_uploads mu ON mu.invoice_request_id = ir.id
        LEFT JOIN invoice_refund_results refund
          ON refund.invoice_request_id = ir.id
         AND refund.status = 'red_flushed'
@@ -701,7 +703,8 @@ export async function listInvoiceRequests() {
     );
     const publicRows = rows.map((row) => ({
       ...publicRequest(row),
-      invoiceMethod: row.invoiceMethod === "order" ? "order" as const : "bank_flow" as const,
+      invoiceMethod: row.invoiceMethod ?? "bank_flow",
+      ...(row.invoiceMethod === "meituan" ? { meituanOrderCount: Number(row.meituanOrderCount) } : {}),
     }));
     const orderRequestIds = publicRows
       .filter((row) => row.invoiceMethod === "order")

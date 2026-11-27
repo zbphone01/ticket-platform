@@ -6,21 +6,13 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
-import {
-  InvoiceTicketPreview,
-  type InvoicePreviewData,
-} from "../components/InvoicePreviewModal";
+import { InvoicePreviewSection } from "../components/InvoicePreviewSection";
 import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInformation";
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useAuth } from "../hooks/useAuth";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
-import {
-  buildInvoiceTicketInformation,
-  resolveInvoiceTicketIdentity,
-} from "../lib/invoiceTicketInformation";
-import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
 function formatAmount(amount: number) {
@@ -136,46 +128,6 @@ export default function InvoiceReviewPage() {
   const donationDate = review.invoiceMethod === "order"
     ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
     : formatDonationDate(selectedCandidate!.transactionTime);
-  const ticketInformation = buildInvoiceTicketInformation({
-    autoFillProjectInfo: review.autoFillProjectInfoSnapshot,
-    autoFillDonationDate: review.autoFillDonationDateSnapshot,
-    recognitionProjectNames: review.recognitionProjectNames,
-    donationDate,
-  });
-  const ticketIdentity = resolveInvoiceTicketIdentity({
-    ticketCodeSnapshot: review.ticketCodeSnapshot,
-    reviewerModeSnapshot: review.reviewerModeSnapshot,
-    customReviewerSnapshot: review.customReviewerSnapshot,
-    payeeSnapshot: review.payeeSnapshot,
-    reviewerAccount: review.reviewerAccount,
-    currentReviewerAccount: canIssue ? user?.username : null,
-    legacyTicketCode: "xxxxxxxx",
-    legacyReviewer: "待审核",
-    legacyPayee: review.applicantName,
-  });
-  const preview: InvoicePreviewData = {
-    ticketCode: ticketIdentity.ticketCode,
-    payerCreditCode: review.taxNo || "-",
-    payerName: review.title || "-",
-    ticketNo: "xxxxxxxxxx",
-    verificationCode: "xxxxxx",
-    invoiceDate: "xxxx-xx-xx",
-    items: [{
-      projectCode: "997001",
-      projectName: "公益性捐赠款",
-      unit: "元",
-      quantity: "1",
-      standard: previewAmount.toFixed(2),
-      amount: previewAmount.toFixed(2),
-      remarks: ticketInformation.remarks,
-    }],
-    amountUppercase: formatRmbUppercase(previewAmount),
-    amountLowercase: previewAmount.toFixed(2),
-    otherInfo: ticketInformation.otherInfo,
-    receivingUnit: "北京市企业家环保基金会",
-    reviewer: ticketIdentity.reviewer,
-    payee: ticketIdentity.payee,
-  };
 
   return (
     <section className="mx-auto max-w-[1280px]" aria-labelledby="invoice-review-title">
@@ -322,28 +274,7 @@ export default function InvoiceReviewPage() {
         </div>
       </section>
 
-      <section
-        className="mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]"
-        aria-labelledby="ticket-preview-heading"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
-          <div>
-            <h2 id="ticket-preview-heading" className="text-base font-semibold text-slate-800">
-              票据预览
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">票据号码等字段将在实际开票后生成。</p>
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-2 text-sm text-slate-600">
-            <span>本次实际开票金额</span>
-            <span className="inline-flex h-9 min-w-40 items-center justify-end rounded-md border border-sky-100 bg-slate-50 px-3 font-semibold tabular-nums text-slate-700">
-              {formatAmount(review.requestedAmount)}
-            </span>
-          </div>
-        </div>
-        <div className="overflow-x-auto p-4 sm:p-6">
-          <InvoiceTicketPreview data={preview} />
-        </div>
-      </section>
+      <InvoicePreviewSection stage="review" invoice={review} currentReviewerAccount={canIssue ? user?.username : null} donationDate={donationDate} />
 
       <InvoiceApplicantInformation
         requestId={requestId}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, FileCheck2, LoaderCircle, LockKeyhole } from "lucide-react";
+import { AlertCircle, LoaderCircle, LockKeyhole } from "lucide-react";
 import { useNavigate } from "react-router";
 import { Alert, AlertDescription } from "./components/ui/alert";
 import { Button } from "./components/ui/button";
@@ -62,9 +62,6 @@ export default function Login() {
     <div className="ticket-login-bg flex min-h-screen items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <span className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-white text-sky-700 shadow-sm ring-1 ring-inset ring-sky-200">
-            <FileCheck2 className="size-6" aria-hidden="true" />
-          </span>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">票据管理系统</h1>
           <p className="mt-2 text-sm text-sky-800/55">Invoice Management System</p>
         </div>

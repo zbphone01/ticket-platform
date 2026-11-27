@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS meituan_invoice_uploads (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_key CHAR(36) NOT NULL UNIQUE,
+  uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  invoice_count INT UNSIGNED NOT NULL,
+  invoice_amount DECIMAL(18,2) NOT NULL,
+  donation_count INT UNSIGNED NOT NULL,
+  donation_amount DECIMAL(18,2) NOT NULL
+);

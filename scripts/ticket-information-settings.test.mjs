@@ -84,13 +84,12 @@ test("待审、成功和红冲票据预览统一使用申请快照", () => {
     "src/pages/RefundReviewPage.tsx",
   ]) {
     const page = readFileSync(pagePath, "utf8");
-    assert.match(page, /buildInvoiceTicketInformation/);
-    assert.match(page, /autoFillProjectInfoSnapshot/);
-    assert.match(page, /autoFillDonationDateSnapshot/);
-    assert.match(page, /resolveInvoiceTicketIdentity/);
-    assert.match(page, /ticketCodeSnapshot/);
-    assert.match(page, /reviewerModeSnapshot/);
-    assert.match(page, /payeeSnapshot/);
+    assert.match(page, /<InvoicePreviewSection /);
+  }
+  const section = readFileSync("src/components/InvoicePreviewSection.tsx", "utf8");
+  for (const rule of ["buildInvoiceTicketInformation", "autoFillProjectInfoSnapshot", "autoFillDonationDateSnapshot",
+    "resolveInvoiceTicketIdentity", "ticketCodeSnapshot", "reviewerModeSnapshot", "payeeSnapshot"]) {
+    assert.ok(section.includes(rule), rule);
   }
   assert.match(invoiceRouter, /ctx\.user\.username/);
   assert.match(flowService, /reviewer_account = \?/);

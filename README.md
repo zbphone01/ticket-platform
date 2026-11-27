@@ -112,3 +112,9 @@ chmod +x deploy-update-optimized-vX-local.sh
 测试服务器1和测试服务器2的环境准备、上传、部署、验证及回退命令分别维护在当前版本部署说明中，不在 README 重复。测试服务器1固定使用本机 `/Users/zhangbin/Documents/测试服务器1密钥/codex.pem`：部署说明中的上传命令使用 `scp -i`，登录命令使用 `ssh -i`；私钥只留在本机，不进入仓库、发布包或上传清单。共享表或票据业务表结构发生变化时，必须同步更新显式 SQL 迁移、`db/schema.ts` 和项目 Skill。
 
 目标 Ubuntu 服务器除 Node.js、npm 和 PM2 外，还需提供 `timeout`、`nice` 和 `ionice`。数据库检查从 `.env` 读取连接信息，不要求在命令行输入或显示密码；正式部署会在切换代码前复查数据库，并核对发布包文件名、包清单版本和线上入口资源一致。部署脚本只在生产依赖实际变化、服务器缺少 `node_modules` 或显式设置 `FORCE_NPM_INSTALL=1` 时执行 `npm ci`；安装前默认要求至少 512 MB 可用内存、1024 MB 应用盘空间和 10000 个可用 inode，并通过低优先级、Node 堆上限和总超时保护同机服务。完整阈值和临时覆盖方式见当前部署说明。
+
+### 美团统计开票上传
+
+使用此功能前，在目标业务库执行根目录的 `migrate-v0.1.29-meituan-invoice-uploads.sql`。服务端使用与认账系统一致的 ExcelJS 4.4.0 解析 XLSX，部署时按锁文件安装运行依赖。
+
+启用美团批次开票还需在上传汇总表建成后执行一次 `migrate-v0.1.29-meituan-uploads-issue.sql`。升级保留既有上传记录，历史明细需从对应原文件补齐后才能开票。

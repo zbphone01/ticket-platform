@@ -202,13 +202,14 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
   requestNo: varchar("request_no", { length: 40 }).notNull(),
   idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
   source: mysqlEnum("source", ["manual"]).default("manual").notNull(),
-  invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order"]).default("bank_flow").notNull(),
+  invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order", "meituan"]).default("bank_flow").notNull(),
   lookupMode: mysqlEnum("lookup_mode", ["exact", "fuzzy"]).default("exact").notNull(),
   lookupMethod: mysqlEnum("lookup_method", [
     "account_name_date",
     "bank_reference",
     "account_name_month_keyword",
     "order_numbers",
+    "meituan_file",
   ]).notNull(),
   arrivalDate: date("arrival_date", { mode: "string" }),
   arrivalMonth: varchar("arrival_month", { length: 7 }),
@@ -490,3 +491,24 @@ export const invoiceStatusEvents = mysqlTable("invoice_status_events", {
 }, (table) => ({
   requestCreatedIdx: index("ise_request_created_idx").on(table.requestId, table.createdAt, table.id),
 }));
+
+export type MeituanInvoiceLine = {
+  invoiceId: string;
+  storeIds: string[];
+  donor: string;
+  amount: string;
+  taxNo: string;
+  project: string;
+};
+
+export const meituanInvoiceUploads = mysqlTable("meituan_invoice_uploads", {
+  id: serial("id").primaryKey(),
+  details: json("details").$type<MeituanInvoiceLine[]>(),
+  invoiceRequestId: bigint("invoice_request_id", { mode: "number", unsigned: true }).unique("miu_request_unique").references(() => invoiceRequests.id),
+  requestKey: char("request_key", { length: 36 }).notNull().unique(),
+  uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
+  invoiceCount: int("invoice_count", { unsigned: true }).notNull(),
+  invoiceAmount: decimal("invoice_amount", { precision: 18, scale: 2 }).notNull(),
+  donationCount: int("donation_count", { unsigned: true }).notNull(),
+  donationAmount: decimal("donation_amount", { precision: 18, scale: 2 }).notNull(),
+});

@@ -1,15 +1,10 @@
 import { ArrowLeft, CheckCircle2, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
-import { InvoiceTicketPreview, type InvoicePreviewData } from "../components/InvoicePreviewModal";
+import { InvoicePreviewSection } from "../components/InvoicePreviewSection";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
-import {
-  buildInvoiceTicketInformation,
-  resolveInvoiceTicketIdentity,
-} from "../lib/invoiceTicketInformation";
-import { formatRmbUppercase } from "../lib/rmbUppercase";
 import { trpc } from "../providers/trpc";
 
 function formatAmount(amount: number) {
@@ -89,45 +84,6 @@ export default function RefundReviewPage() {
     : `审核通过后，该票据红冲，${normalOrderCount}条订单为正常状态，24个月内仍可开票。`;
   const invoiceAmount = invoice.invoiceAmount > 0 ? invoice.invoiceAmount : invoice.requestedAmount;
   const donationDate = formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate));
-  const ticketInformation = buildInvoiceTicketInformation({
-    autoFillProjectInfo: invoice.autoFillProjectInfoSnapshot,
-    autoFillDonationDate: invoice.autoFillDonationDateSnapshot,
-    recognitionProjectNames: invoice.recognitionProjectNames,
-    donationDate,
-  });
-  const ticketIdentity = resolveInvoiceTicketIdentity({
-    ticketCodeSnapshot: invoice.ticketCodeSnapshot,
-    reviewerModeSnapshot: invoice.reviewerModeSnapshot,
-    customReviewerSnapshot: invoice.customReviewerSnapshot,
-    payeeSnapshot: invoice.payeeSnapshot,
-    reviewerAccount: invoice.reviewerAccount,
-    legacyTicketCode: "xxxxxxxx",
-    legacyReviewer: result.reviewerAccount || "待审核",
-    legacyPayee: invoice.applicantName,
-  });
-  const preview: InvoicePreviewData = {
-    ticketCode: ticketIdentity.ticketCode,
-    payerCreditCode: invoice.taxNo || "-",
-    payerName: invoice.title || "-",
-    ticketNo: invoice.invoiceNo || result.invoiceNo || "-",
-    verificationCode: "xxxxxx",
-    invoiceDate: invoice.invoicedAt?.slice(0, 10) || "xxxx-xx-xx",
-    items: [{
-      projectCode: "997001",
-      projectName: "公益性捐赠款",
-      unit: "元",
-      quantity: "1",
-      standard: invoiceAmount.toFixed(2),
-      amount: invoiceAmount.toFixed(2),
-      remarks: ticketInformation.remarks,
-    }],
-    amountUppercase: formatRmbUppercase(invoiceAmount),
-    amountLowercase: invoiceAmount.toFixed(2),
-    otherInfo: ticketInformation.otherInfo,
-    receivingUnit: "北京市企业家环保基金会",
-    reviewer: ticketIdentity.reviewer,
-    payee: ticketIdentity.payee,
-  };
 
   return (
     <section className="mx-auto max-w-[1280px]" aria-labelledby="refund-review-title">
@@ -206,14 +162,7 @@ export default function RefundReviewPage() {
           </div>
       </section>
 
-      <section className="mt-5 overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]">
-        <div className="border-b border-rose-100 bg-rose-50/50 px-5 py-4 sm:px-6">
-          <h2 className="text-base font-semibold text-slate-800">票据预览</h2>
-        </div>
-        <div className="overflow-x-auto p-4 sm:p-6">
-          <InvoiceTicketPreview data={preview} maskIdentifiers={false} />
-        </div>
-      </section>
+      <InvoicePreviewSection stage="refund" invoice={invoice} refundInvoiceNo={result.invoiceNo} refundReviewer={result.reviewerAccount} donationDate={donationDate} />
 
       <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(120,60,70,0.14)] backdrop-blur sm:px-6">
         <p className="text-xs text-slate-400">{isRejected ? "该票据已驳回，未执行红冲，也未修改任何订单占用。" : approvalSummary}</p>

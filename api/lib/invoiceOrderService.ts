@@ -1006,7 +1006,7 @@ async function reserveSelections(
 export async function getInvoiceRequestMethod(requestId: number) {
   const connection = await createMysqlConnection();
   try {
-    const [rows] = await connection.query<Array<RowDataPacket & { invoiceMethod: "bank_flow" | "order" }>>(
+    const [rows] = await connection.query<Array<RowDataPacket & { invoiceMethod: "bank_flow" | "order" | "meituan" }>>(
       `SELECT invoice_method AS invoiceMethod FROM invoice_requests WHERE id = ? LIMIT 1`,
       [requestId],
     );
