@@ -118,3 +118,5 @@ chmod +x deploy-update-optimized-vX-local.sh
 使用此功能前，在目标业务库执行根目录的 `migrate-v0.1.29-meituan-invoice-uploads.sql`。服务端使用与认账系统一致的 ExcelJS 4.4.0 解析 XLSX，部署时按锁文件安装运行依赖。
 
 启用美团批次开票还需在上传汇总表建成后执行一次 `migrate-v0.1.29-meituan-uploads-issue.sql`。升级保留既有上传记录，历史明细需从对应原文件补齐后才能开票。
+
+启用美团年度余额校验和待确认、待审核流程前，在上述两次美团迁移完成后执行一次 `migrate-v0.1.29-meituan-review.sql`。历史未开票批次需按实际年度重新上传原文件。

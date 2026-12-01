@@ -173,7 +173,7 @@ test("待审核页在票据预览下方展示共用申请人信息", () => {
 
   const previewPosition = reviewPageSource.indexOf('<InvoicePreviewSection stage="review"');
   const applicantPosition = reviewPageSource.indexOf("<InvoiceApplicantInformation");
-  const actionsPosition = reviewPageSource.indexOf('className="sticky bottom-4');
+  const actionsPosition = reviewPageSource.search(/<InvoiceReviewActions\b/);
   assert.ok(previewPosition >= 0 && applicantPosition > previewPosition && actionsPosition > applicantPosition);
   assert.match(reviewPageSource, /requestId=\{requestId\}/);
   assert.match(reviewPageSource, /applicantId=\{review\.applicantId\}/);

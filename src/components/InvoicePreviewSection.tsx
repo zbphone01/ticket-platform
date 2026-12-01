@@ -60,20 +60,20 @@ export function InvoicePreviewSection({
     receivingUnit: "北京市企业家环保基金会",
   };
   return (
-    <section aria-label="票据预览" className={`overflow-hidden rounded-2xl border bg-white shadow-sm ${refund ? "mt-5 border-rose-100" : pending ? "mt-5 border-sky-100" : "border-sky-100"}`}>
-      <div className={`flex flex-wrap items-center justify-between gap-4 border-b px-5 py-4 sm:px-6 ${refund ? "border-rose-100 bg-rose-50/50" : "border-sky-100 bg-sky-50/50"}`}>
+    <section aria-label="票据预览" className={`invoice-preview-section-section ${refund ? "ui-mt-5-border-rose-100" : pending ? "ui-mt-5-border-sky-100" : "ui-border-sky-100"}`}>
+      <div className={`invoice-preview-section-row ${refund ? "ui-border-rose-100-bg-rose-50-50" : "ui-border-sky-100-bg-sky-50-50"}`}>
         <div>
-          <h2 className="text-base font-semibold text-slate-800">票据预览</h2>
-          {!refund && <p className="mt-1 text-xs text-slate-500">{pending ? "票据号码等字段将在实际开票后生成。" : "展示已记录的票据号码、开票日期和实际开票金额。"}</p>}
+          <h2 className="section-title">票据预览</h2>
+          {!refund && <p className="invoice-applicant-information-p">{pending ? "票据号码等字段将在实际开票后生成。" : "展示已记录的票据号码、开票日期和实际开票金额。"}</p>}
         </div>
-        {pending && <div className="flex items-center gap-2 text-sm text-slate-600">本次实际开票金额
-          <span className="rounded-md border border-sky-100 bg-slate-50 px-3 py-2 font-semibold">
+        {pending && <div className="invoice-preview-section-row-flex">本次实际开票金额
+          <span className="invoice-preview-section-label">
             {Number(amount).toLocaleString("zh-CN", { style: "currency", currency: "CNY" })}
           </span>
         </div>}
-        {stage === "success" && <span className="rounded-full bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700">查看真票</span>}
+        {stage === "success" && <span className="invoice-preview-section-badge">查看真票</span>}
       </div>
-      <div className="overflow-x-auto p-4 sm:p-6">
+      <div className="invoice-preview-modal-table-frame">
         <InvoiceTicketPreview data={preview} maskIdentifiers={pending} />
       </div>
     </section>

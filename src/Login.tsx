@@ -59,31 +59,31 @@ export default function Login() {
   };
 
   return (
-    <div className="ticket-login-bg flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md">
-        <div className="mb-8 text-center">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">票据管理系统</h1>
-          <p className="mt-2 text-sm text-sky-800/55">Invoice Management System</p>
+    <div className="ticket-login-bg login-row">
+      <div className="ui-w-full-max-w-md">
+        <div className="ui-mb-8-text-center">
+          <h1 className="page-title">票据管理系统</h1>
+          <p className="login-p">Invoice Management System</p>
         </div>
 
-        <Card className="gap-5 border-sky-100 bg-white/95 shadow-[0_20px_60px_rgba(71,133,170,0.14)] backdrop-blur">
+        <Card className="login-card">
           <CardHeader>
-            <CardTitle className="text-lg text-slate-800">系统登录</CardTitle>
+            <CardTitle className="ui-text-lg-text-slate-800">系统登录</CardTitle>
             <CardDescription>
               {requiresTwoFactor ? "请输入验证器 App 中的动态验证码" : "使用认账平台账号登录"}
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="ui-space-y-4">
               {error && (
-                <Alert variant="destructive" className="border-red-100 bg-red-50/70">
-                  <AlertCircle className="size-4" />
+                <Alert variant="destructive" className="ui-border-red-100-bg-red-50-70">
+                  <AlertCircle className="icon-small" />
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
 
               {requiresTwoFactor ? (
-                <div className="space-y-2">
+                <div className="ui-space-y-2">
                   <Label htmlFor="ticket-two-factor-code">动态验证码</Label>
                   <Input
                     id="ticket-two-factor-code"
@@ -92,25 +92,25 @@ export default function Login() {
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     placeholder="6 位验证码"
-                    className="border-sky-100 focus-visible:border-sky-400 focus-visible:ring-sky-200"
+                    className="login-input"
                     required
                     autoFocus
                   />
                 </div>
               ) : (
                 <>
-                  <div className="space-y-2">
+                  <div className="ui-space-y-2">
                     <Label htmlFor="ticket-username">用户名</Label>
                     <Input
                       id="ticket-username"
                       value={username}
                       onChange={(event) => setUsername(event.target.value)}
                       autoComplete="username"
-                      className="border-sky-100 focus-visible:border-sky-400 focus-visible:ring-sky-200"
+                      className="login-input"
                       required
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="ui-space-y-2">
                     <Label htmlFor="ticket-password">密码</Label>
                     <Input
                       id="ticket-password"
@@ -118,7 +118,7 @@ export default function Login() {
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
                       autoComplete="current-password"
-                      className="border-sky-100 focus-visible:border-sky-400 focus-visible:ring-sky-200"
+                      className="login-input"
                       required
                     />
                   </div>
@@ -127,15 +127,15 @@ export default function Login() {
 
               <Button
                 type="submit"
-                className="w-full bg-sky-600 text-white hover:bg-sky-700 focus-visible:ring-sky-300"
+                className="login-button"
                 disabled={waiting}
               >
-                {waiting ? <LoaderCircle className="size-4 animate-spin" /> : <LockKeyhole className="size-4" />}
+                {waiting ? <LoaderCircle className="ui-size-4-animate-spin" /> : <LockKeyhole className="icon-small" />}
                 {isSubmitting ? "登录中..." : requiresTwoFactor ? "验证并登录" : "登录"}
               </Button>
 
               {requiresTwoFactor && (
-                <Button type="button" variant="ghost" className="w-full text-slate-500" onClick={resetTwoFactorStep} disabled={waiting}>
+                <Button type="button" variant="ghost" className="ui-w-full-text-slate-500" onClick={resetTwoFactorStep} disabled={waiting}>
                   返回账号密码登录
                 </Button>
               )}
@@ -143,7 +143,7 @@ export default function Login() {
           </CardContent>
         </Card>
 
-        <p className="mt-6 text-center text-xs text-sky-900/40">账号、密码及登录安全策略与认账平台共享</p>
+        <p className="login-p-mt-6">账号、密码及登录安全策略与认账平台共享</p>
       </div>
     </div>
   );

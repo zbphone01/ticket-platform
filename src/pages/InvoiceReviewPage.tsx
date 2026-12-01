@@ -1,8 +1,6 @@
 import {
   ArrowLeft,
-  CheckCircle2,
   ShieldCheck,
-  Undo2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
@@ -11,6 +9,7 @@ import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInfor
 import { InvoiceRequestMatchResult } from "../components/InvoiceRequestMatchResult";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { InvoiceReviewActions } from "../components/InvoiceReviewActions";
 import { useAuth } from "../hooks/useAuth";
 import { formatOrderDonationDateRange } from "../lib/invoiceDonationDate";
 import { trpc } from "../providers/trpc";
@@ -67,6 +66,7 @@ export default function InvoiceReviewPage() {
   if (!Number.isInteger(requestId) || requestId <= 0) {
     return <Navigate to="/invoices" replace />;
   }
+  if (review?.meituanLines) return <Navigate to={`/invoices/${requestId}/meituan-review`} replace />;
   if (review?.status === "pending_confirmation") {
     return <Navigate to={review.invoiceMethod === "order"
       ? `/invoices/${requestId}/order-confirm`
@@ -76,7 +76,7 @@ export default function InvoiceReviewPage() {
     return <Navigate to="/invoices" replace />;
   }
   if (detailQuery.isLoading) {
-    return <div className="py-16 text-center text-sm text-slate-500">正在加载开票审核信息...</div>;
+    return <div className="feedback-loading">正在加载开票审核信息...</div>;
   }
   if (
     detailQuery.error
@@ -85,14 +85,13 @@ export default function InvoiceReviewPage() {
     || (review.invoiceMethod === "order" && review.orderAllocations.filter((item) => item.status !== "released").length === 0)
   ) {
     return (
-      <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700">
+      <div className="feedback-error">
         审核信息加载失败：{detailQuery.error?.message || "申请尚未完成明细预占"}
       </div>
     );
   }
 
   const canIssue = user?.role === "finance" || user?.role === "admin";
-  const mutationIsPending = markIssuedMutation.isPending || rejectReviewMutation.isPending;
   const previewAmount = review.requestedAmount;
   const fundraisingPlatformOptions = review.fundraisingPlatformOptions || [];
   const platformAllocationTotalCents = fundraisingPlatformOptions.length > 1
@@ -130,40 +129,38 @@ export default function InvoiceReviewPage() {
     : formatDonationDate(selectedCandidate!.transactionTime);
 
   return (
-    <section className="mx-auto max-w-[1280px]" aria-labelledby="invoice-review-title">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="invoice-review-title">
+      <div className="invoice-flow-confirmation-row">
+        <div className="page-heading">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="rounded-lg text-slate-500 hover:bg-white hover:text-sky-700"
+            className="invoice-flow-confirmation-button"
             onClick={() => navigate("/invoices")}
             aria-label="返回开票记录"
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="icon-small" />
           </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1
-                id="invoice-review-title"
-                className="text-xl font-semibold tracking-tight text-slate-900"
-              >
-                开票审核
-              </h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                <ShieldCheck className="size-3.5" aria-hidden="true" />
-                待审核
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-slate-500">
-              核对票据内容、{review.invoiceMethod === "order" ? "订单明细" : "流水余额"}和本次实际开票金额。
-            </p>
+          <div className="page-heading-title-row">
+            <h1
+              id="invoice-review-title"
+              className="page-title"
+            >
+              开票审核
+            </h1>
+            <span className="status-pending-review invoice-review-badge">
+              <ShieldCheck className="ui-size-3-5" aria-hidden="true" />
+              待审核
+            </span>
           </div>
+          <p className="page-heading-description">
+            核对票据内容、{review.invoiceMethod === "order" ? "订单明细" : "流水余额"}和本次实际开票金额。
+          </p>
         </div>
-        <div className="rounded-lg border border-sky-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
+        <div className="invoice-flow-confirmation-container-rounded-lg">
           审核单号：
-          <span className="ml-1 font-mono font-medium text-slate-700">{review.requestNo}</span>
+          <span className="invoice-flow-confirmation-label-ml-1">{review.requestNo}</span>
         </div>
       </div>
 
@@ -174,37 +171,37 @@ export default function InvoiceReviewPage() {
           mode="review"
         />
       ) : (
-        <section className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
+        <section className="invoice-applicant-information-section">
+          <div className="invoice-flow-confirmation-row-flex-flex-wrap">
             <div>
-              <h2 className="text-base font-semibold text-slate-800">订单明细</h2>
-              <p className="mt-1 text-xs text-slate-500">以下明细已被本申请唯一占用，金额由系统按订单事实汇总。</p>
+              <h2 className="section-title">订单明细</h2>
+              <p className="invoice-applicant-information-p">以下明细已被本申请唯一占用，金额由系统按订单事实汇总。</p>
             </div>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
+            <span className="invoice-review-badge-rounded-full">
               共 {activeOrderAllocations.length} 条唯一明细
             </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="border-b border-slate-100 bg-slate-50/70 text-xs text-slate-500">
+          <div className="table-scroll">
+            <table className="invoice-review-table">
+              <thead className="table-heading ui-border-b-border-slate-100">
                 <tr>
-                  <th className="px-5 py-3">明细 ID</th>
-                  <th className="px-5 py-3">账单日期</th>
-                  <th className="px-5 py-3">账单号</th>
-                  <th className="px-5 py-3">平台项目名称</th>
-                  <th className="px-5 py-3 text-right">开票金额</th>
+                  <th className="table-cell">明细 ID</th>
+                  <th className="table-cell">账单日期</th>
+                  <th className="table-cell">账单号</th>
+                  <th className="table-cell">平台项目名称</th>
+                  <th className="invoice-review-th">开票金额</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="ui-divide-y-divide-slate-100">
                 {activeOrderAllocations.map((allocation) => (
-                  <tr key={allocation.id} className="text-slate-600">
-                    <td className="px-5 py-3 font-mono text-xs">{allocation.billDetailId}</td>
-                    <td className="px-5 py-3 tabular-nums">{allocation.billDate}</td>
-                    <td className="px-5 py-3 font-mono text-xs">{allocation.billNo || "-"}</td>
-                    <td className="max-w-md px-5 py-3">
+                  <tr key={allocation.id} className="ui-text-slate-600">
+                    <td className="table-cell-id table-cell">{allocation.billDetailId}</td>
+                    <td className="table-date table-cell">{allocation.billDate}</td>
+                    <td className="table-cell-id table-cell">{allocation.billNo || "-"}</td>
+                    <td className="invoice-review-td">
                       {orderCandidateByBillDetailId.get(allocation.billDetailId)?.platformProjectNames.join("、") || "-"}
                     </td>
-                    <td className="px-5 py-3 text-right font-semibold tabular-nums text-slate-800">
+                    <td className="table-value table-cell">
                       {formatAmount(allocation.reservedAmount)}
                     </td>
                   </tr>
@@ -215,42 +212,42 @@ export default function InvoiceReviewPage() {
         </section>
       )}
 
-      <section className="mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
-        <div className="border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
-          <h2 className="text-base font-semibold text-slate-800">公益平台归属</h2>
-          <p className="mt-1 text-xs text-slate-500">
+      <section className="invoice-flow-confirmation-section">
+        <div className="invoice-applicant-information-container">
+          <h2 className="section-title">公益平台归属</h2>
+          <p className="invoice-applicant-information-p">
             用于数据面板按公益平台汇总已开票金额；未识别到公益平台的银行直捐不会计入公益平台统计。
           </p>
         </div>
-        <div className="px-5 py-4 sm:px-6">
+        <div className="invoice-review-container">
           {fundraisingPlatformOptions.length === 0 ? (
-            <p className="text-sm text-slate-500">本次开票没有可归属的公益平台。</p>
+            <p className="ui-text-sm-text-slate-500">本次开票没有可归属的公益平台。</p>
           ) : fundraisingPlatformOptions.length === 1 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50/50 px-4 py-3">
+            <div className="invoice-review-row">
               <div>
-                <p className="text-sm font-medium text-slate-700">{fundraisingPlatformOptions[0].name}</p>
-                <p className="mt-0.5 font-mono text-xs text-slate-400">{fundraisingPlatformOptions[0].platformId}</p>
+                <p className="table-name">{fundraisingPlatformOptions[0].name}</p>
+                <p className="help-text ui-mt-0-5-font-mono">{fundraisingPlatformOptions[0].platformId}</p>
               </div>
-              <span className="font-semibold tabular-nums text-emerald-700">{formatAmount(previewAmount)}</span>
+              <span className="invoice-review-label">{formatAmount(previewAmount)}</span>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="ui-space-y-3">
               {fundraisingPlatformOptions.map((platform) => (
                 <label
                   key={platform.platformId}
-                  className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-100 px-4 py-3 sm:flex-nowrap"
+                  className="invoice-review-label-flex"
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-slate-700">{platform.name}</span>
-                    <span className="mt-0.5 block font-mono text-xs text-slate-400">{platform.platformId}</span>
+                  <span className="ui-min-w-0-flex-1">
+                    <span className="invoice-review-label-block">{platform.name}</span>
+                    <span className="invoice-review-label-mt-0-5">{platform.platformId}</span>
                   </span>
-                  <span className="text-sm text-slate-400">¥</span>
+                  <span className="ui-text-sm-text-slate-400">¥</span>
                   <Input
                     type="number"
                     min="0"
                     step="0.01"
                     inputMode="decimal"
-                    className="w-40 text-right tabular-nums"
+                    className="invoice-review-input"
                     value={platformAmounts[platform.platformId] || ""}
                     onChange={(event) => setPlatformAmounts((current) => ({
                       ...current,
@@ -260,14 +257,14 @@ export default function InvoiceReviewPage() {
                   />
                 </label>
               ))}
-              <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
-                <span className="text-slate-500">归属合计</span>
-                <span className={platformAllocationReady ? "font-semibold text-emerald-700" : "font-semibold text-rose-600"}>
+              <div className="invoice-review-row-flex">
+                <span className="ui-text-slate-500">归属合计</span>
+                <span className={platformAllocationReady ? "ui-font-semibold-text-emerald-700" : "ui-font-semibold-text-rose-600"}>
                   {formatAmount(platformAllocationTotalCents / 100)} / {formatAmount(previewAmount)}
                 </span>
               </div>
               {!platformAllocationReady ? (
-                <p className="text-right text-xs text-rose-600">各公益平台归属金额合计必须等于本次实际开票金额。</p>
+                <p className="invoice-review-p">各公益平台归属金额合计必须等于本次实际开票金额。</p>
               ) : null}
             </div>
           )}
@@ -284,51 +281,19 @@ export default function InvoiceReviewPage() {
         applicantEmail={review.applicantEmail}
         mailingAddress={review.mailingAddress}
         remarks={review.remarks}
-        className="mt-5"
+        className="ui-mt-5"
       />
 
-      <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6">
-        <p className="text-xs text-slate-400">
-          驳回后将释放当前{review.invoiceMethod === "order" ? "订单明细占用" : "流水预占"}并返回待确认；开票成功后将永久记录实际开票金额。
-        </p>
-        <div className="ml-auto flex items-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!canIssue || mutationIsPending}
-            title={canIssue ? undefined : "只有财务人员或管理员可以驳回开票"}
-            className="h-10 min-w-28 border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-            onClick={() => rejectReviewMutation.mutate({ requestId })}
-          >
-            <Undo2 className="size-4" aria-hidden="true" />
-            {rejectReviewMutation.isPending ? "驳回中..." : "驳回开票"}
-          </Button>
-          <Button
-            type="button"
-            disabled={!canIssue || mutationIsPending || !platformAllocationReady}
-            title={!canIssue
-              ? "只有财务人员或管理员可以确认开票"
-              : !platformAllocationReady
-                ? "公益平台归属金额合计必须等于本次开票金额"
-                : undefined}
-            onClick={() => markIssuedMutation.mutate({
-              requestId,
-              platformAllocations: buildPlatformAllocations(),
-            })}
-            className="h-10 min-w-28 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
-          >
-            <CheckCircle2 className="size-4" aria-hidden="true" />
-            {markIssuedMutation.isPending ? "提交中..." : "确认开票"}
-          </Button>
-        </div>
-        {rejectReviewMutation.error || markIssuedMutation.error ? (
-          <p className="w-full text-right text-xs text-rose-600">
-            {rejectReviewMutation.error?.message || markIssuedMutation.error?.message}
-          </p>
-        ) : !canIssue ? (
-          <p className="w-full text-right text-xs text-amber-600">当前账号无确认开票权限。</p>
-        ) : null}
-      </div>
+      <InvoiceReviewActions
+        description={`驳回后将释放当前${review.invoiceMethod === "order" ? "订单明细占用" : "流水预占"}并返回待确认；开票成功后将永久记录实际开票金额。`}
+        canIssue={canIssue}
+        rejecting={rejectReviewMutation.isPending}
+        issuing={markIssuedMutation.isPending}
+        issueDisabledReason={platformAllocationReady ? undefined : "公益平台归属金额合计必须等于本次开票金额"}
+        error={rejectReviewMutation.error?.message || markIssuedMutation.error?.message}
+        onReject={() => rejectReviewMutation.mutate({ requestId })}
+        onIssue={() => markIssuedMutation.mutate({ requestId, platformAllocations: buildPlatformAllocations() })}
+      />
     </section>
   );
 }

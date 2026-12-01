@@ -1,3 +1,4 @@
+import { LIST_PAGE_SIZE } from "../../src/lib/listPagination";
 import type { RowDataPacket } from "mysql2";
 import { createMysqlConnection } from "../queries/connection";
 import {
@@ -131,6 +132,48 @@ export async function getPublicPlatformSummary(year: number) {
   }
 }
 
+type MeituanMerchantRow = RowDataPacket & {
+  merchantId: string;
+  merchantName: string | null;
+  income: string;
+  invoicedAmount: string;
+};
+
+export async function getMeituanMerchantSummary({ year, search, page, sort }: {
+  year: number;
+  search: string;
+  page: number;
+  sort?: { field: "income" | "invoicedAmount"; direction: "asc" | "desc" };
+}) {
+  const orderBy = sort
+    ? `${sort.field === "income" ? "income" : "invoiced_amount"} ${sort.direction === "asc" ? "ASC" : "DESC"}, merchant_id`
+    : "merchant_id";
+  const connection = await createMysqlConnection();
+  try {
+    const filter = search
+      ? "recognition_year = ? AND (LOCATE(?, merchant_id) > 0 OR LOCATE(?, merchant_name) > 0)"
+      : "recognition_year = ?";
+    const values = search ? [year, search, search] : [year];
+    const [[count]] = await connection.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total FROM meituan_invoice_summaries WHERE ${filter}`, values,
+    );
+    const [rows] = await connection.query<MeituanMerchantRow[]>(
+      `SELECT merchant_id AS merchantId, merchant_name AS merchantName,
+              income, invoiced_amount AS invoicedAmount
+         FROM meituan_invoice_summaries
+        WHERE ${filter}
+        ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+      [...values, LIST_PAGE_SIZE, (page - 1) * LIST_PAGE_SIZE],
+    );
+    const items = rows.map(({ merchantId, merchantName, income, invoicedAmount }) => ({
+      merchantId, merchantName, income, invoicedAmount,
+    }));
+    return { items, total: Number(count.total) };
+  } finally {
+    await connection.end();
+  }
+}
+
 export async function getBankDonationSummary(year: number) {
   const connection = await createMysqlConnection();
   try {
@@ -187,6 +230,40 @@ export async function getBankDonationSummary(year: number) {
         invoicedCount: Number(unmapped?.invoicedCount || 0),
         invoicedAmount: toCents(unmapped?.invoicedAmount || 0) / 100,
       },
+    };
+  } finally {
+    await connection.end();
+  }
+}
+
+type MerchantChange = RowDataPacket & {
+  id: string;
+  detailId: string;
+  bankArrivalDate: string | null;
+  amount: string;
+  kind: "recognize" | "reverse";
+};
+
+export async function getMeituanMerchantChanges(input: { year: number; merchantId: string; page: number }) {
+  const connection = await createMysqlConnection();
+  try {
+    const filter = "c.recognition_year = ? AND c.merchant_id = ?";
+    const values = [input.year, input.merchantId];
+    const [[count]] = await connection.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total FROM meituan_invoice_income_changes c WHERE ${filter}`, values,
+    );
+    const [rows] = await connection.query<MerchantChange[]>(
+      `SELECT CAST(c.id AS CHAR) AS id, CAST(c.bill_detail_id AS CHAR) AS detailId,
+              NULLIF(TRIM(m.entry_time), '') AS bankArrivalDate, c.income_delta AS amount, c.change_type AS kind
+         FROM meituan_invoice_income_changes c
+         LEFT JOIN match_results m ON m.id = c.match_result_id
+        WHERE ${filter}
+        ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+      [...values, LIST_PAGE_SIZE, (input.page - 1) * LIST_PAGE_SIZE],
+    );
+    return {
+      total: Number(count.total),
+      items: rows.map(({ id, bankArrivalDate, detailId, amount, kind }) => ({ id, bankArrivalDate, detailId, amount, kind })),
     };
   } finally {
     await connection.end();

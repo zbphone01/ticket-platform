@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowLeft,
   Clock3,
   Trash2,
@@ -66,15 +67,16 @@ export default function InvoiceRequestConfirmationPage() {
   if (request?.status === "pending_review" || request?.status === "invoicing") {
     return <Navigate to={`/invoices/${requestId}/review`} replace />;
   }
-  if (request && request.status !== "waiting_recognition") {
+  const failed = request?.status === "match_failed";
+  if (request && !failed && request.status !== "waiting_recognition") {
     return <Navigate to="/invoices" replace />;
   }
   if (detailQuery.isLoading) {
-    return <div className="py-16 text-center text-sm text-slate-500">正在加载开票请求...</div>;
+    return <div className="feedback-loading">正在加载开票请求...</div>;
   }
   if (detailQuery.error || !request) {
     return (
-      <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700">
+      <div className="feedback-error">
         开票请求加载失败：{detailQuery.error?.message || "开票申请不存在"}
       </div>
     );
@@ -82,50 +84,48 @@ export default function InvoiceRequestConfirmationPage() {
 
   const canManage = Number(user?.id) === request.applicantId;
   return (
-    <section className="mx-auto max-w-[1280px]" aria-labelledby="request-confirmation-title">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="request-confirmation-title">
+      <div className="invoice-flow-confirmation-row">
+        <div className="page-heading">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="rounded-lg text-slate-500 hover:bg-white hover:text-sky-700"
+            className="invoice-flow-confirmation-button"
             onClick={() => navigate("/invoices")}
             aria-label="返回开票记录"
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="icon-small" />
           </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1
-                id="request-confirmation-title"
-                className="text-xl font-semibold tracking-tight text-slate-900"
-              >
-                开票请求确认
-              </h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
-                <Clock3 className="size-3.5" aria-hidden="true" />
-                等待认账
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-slate-500">
-              查看当前匹配问题；如需复查，请返回开票记录点击“等待认账”状态图标。
-            </p>
+          <div className="page-heading-title-row">
+            <h1
+              id="request-confirmation-title"
+              className="page-title"
+            >
+              {failed ? "匹配失败详情" : "开票请求确认"}
+            </h1>
+            {failed ? <span className="invoice-request-confirmation-badge"><AlertCircle className="ui-size-3-5" />匹配失败</span> : <span className="invoice-request-confirmation-badge-inline-flex">
+              <Clock3 className="ui-size-3-5" aria-hidden="true" />
+              等待认账
+            </span>}
           </div>
+          <p className="page-heading-description">
+            {failed ? request.failureMessage || "暂无匹配失败原因" : "查看当前匹配问题；如需复查，请返回开票记录点击“等待认账”状态图标。"}
+          </p>
         </div>
-        <div className="rounded-lg border border-sky-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
+        <div className="invoice-flow-confirmation-container-rounded-lg">
           请求单号：
-          <span className="ml-1 font-mono font-medium text-slate-700">{request.requestNo}</span>
+          <span className="invoice-flow-confirmation-label-ml-1">{request.requestNo}</span>
         </div>
       </div>
 
-      <InvoiceRequestMatchResult
+      {!failed && <InvoiceRequestMatchResult
         request={request}
         candidates={request.selectedBankFlowId
           ? request.candidates.filter((candidate) => candidate.isSelected)
           : request.candidates}
         mode="waiting"
-      />
+      />}
 
       <InvoiceApplicantInformation
         requestId={requestId}
@@ -135,23 +135,23 @@ export default function InvoiceRequestConfirmationPage() {
         applicantEmail={request.applicantEmail}
         mailingAddress={request.mailingAddress}
         remarks={request.remarks}
-        className="mt-5"
+        className="ui-mt-5"
       />
 
-      <div className="sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6">
+      {!failed && <div className="review-actions">
         <div>
-          <p className="text-xs text-slate-400">
+          <p className="help-text">
             系统不会自动复查；请在开票记录中点击“等待认账”状态图标手动启动。
           </p>
           {!canManage ? (
-            <p className="mt-1 text-xs text-amber-600">只有该请求的申请人可以执行操作。</p>
+            <p className="invoice-request-confirmation-p">只有该请求的申请人可以执行操作。</p>
           ) : request.candidates.length === 0 ? (
-            <p className="mt-1 text-xs text-amber-600">
+            <p className="invoice-request-confirmation-p">
               当前没有已定位流水，手动复查时会继续按原申请条件查找。
             </p>
           ) : null}
         </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+        <div className="invoice-request-confirmation-row">
           <Button
             type="button"
             disabled={!canManage || cancelMutation.isPending}
@@ -159,17 +159,17 @@ export default function InvoiceRequestConfirmationPage() {
               setCancelErrorMessage("");
               setShowCancelConfirmation(true);
             }}
-            className="h-10 min-w-36 bg-rose-600 text-white shadow-sm hover:bg-rose-700 disabled:bg-rose-300"
+            className="invoice-request-confirmation-button"
           >
-            <Trash2 className="size-4" aria-hidden="true" />
+            <Trash2 className="icon-small" aria-hidden="true" />
             取消开票请求
           </Button>
         </div>
-      </div>
+      </div>}
 
       {showCancelConfirmation ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[1px]"
+          className="invoice-flow-confirmation-row-fixed"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !cancelMutation.isPending) {
               setShowCancelConfirmation(false);
@@ -182,33 +182,33 @@ export default function InvoiceRequestConfirmationPage() {
             aria-modal="true"
             aria-labelledby="cancel-invoice-request-title"
             aria-describedby="cancel-invoice-request-description"
-            className="w-full max-w-md rounded-2xl border border-rose-100 bg-white p-6 shadow-[0_24px_70px_rgba(15,23,42,0.22)]"
+            className="invoice-flow-confirmation-container-w-full"
           >
-            <div className="flex items-start gap-4">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200">
-                <Trash2 className="size-5" aria-hidden="true" />
+            <div className="invoice-flow-confirmation-row-flex-items-start">
+              <span className="invoice-flow-confirmation-badge-flex">
+                <Trash2 className="icon-medium" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
+              <div className="ui-min-w-0">
                 <h2
                   id="cancel-invoice-request-title"
-                  className="text-base font-semibold text-slate-900"
+                  className="section-title"
                 >
                   取消开票请求
                 </h2>
                 <p
                   id="cancel-invoice-request-description"
-                  className="mt-2 text-sm leading-6 text-slate-600"
+                  className="invoice-flow-confirmation-p-mt-2"
                 >
                   是否确认取消本次开票请求？取消后该请求将停止等待认账，且不能继续开票。
                 </p>
               </div>
             </div>
             {cancelErrorMessage ? (
-              <p className="mt-4 rounded-lg border border-rose-100 bg-rose-50 px-3 py-2.5 text-sm text-rose-700">
+              <p className="invoice-flow-confirmation-p-mt-4">
                 {cancelErrorMessage}
               </p>
             ) : null}
-            <div className="mt-6 flex justify-end gap-3">
+            <div className="invoice-flow-confirmation-row-mt-6">
               <Button
                 type="button"
                 variant="outline"
@@ -218,7 +218,7 @@ export default function InvoiceRequestConfirmationPage() {
                   setShowCancelConfirmation(false);
                   setCancelErrorMessage("");
                 }}
-                className="h-10 min-w-24 border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                className="invoice-flow-confirmation-button-h-10"
               >
                 暂不取消
               </Button>
@@ -226,9 +226,9 @@ export default function InvoiceRequestConfirmationPage() {
                 type="button"
                 disabled={cancelMutation.isPending}
                 onClick={() => cancelMutation.mutate({ requestId })}
-                className="h-10 min-w-24 bg-rose-600 text-white hover:bg-rose-700"
+                className="invoice-flow-confirmation-button-h-10-min-w-24"
               >
-                <Trash2 className="size-4" aria-hidden="true" />
+                <Trash2 className="icon-small" aria-hidden="true" />
                 {cancelMutation.isPending ? "取消中..." : "确认取消"}
               </Button>
             </div>

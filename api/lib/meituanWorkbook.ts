@@ -1,4 +1,5 @@
 import type { MeituanInvoiceLine } from "../../db/schema";
+import { cents, decimal } from "./meituanEligibility";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { Readable } from "node:stream";
@@ -68,21 +69,26 @@ export async function parseMeituanWorkbook(data: Buffer) {
   }
 
   const lines = new Map<string, MeituanInvoiceLine>();
-  const stores = new Map<string, Set<string>>();
+  const stores = new Map<string, Map<string, bigint>>();
   const invoice = summarize(workbook, "申请开票明细", "合计金额(元)",
     ["发票ID", "捐款人/单位", "纳税人识别号", "项目"], (row, amount) => {
       const invoiceId = row["发票ID"];
       if (lines.has(invoiceId)) throw new Error(`申请开票明细存在重复发票ID：${invoiceId}`);
       lines.set(invoiceId, { invoiceId, storeIds: [], donor: row["捐款人/单位"],
         taxNo: row["纳税人识别号"], project: row["项目"], amount });
-      stores.set(invoiceId, new Set());
+      stores.set(invoiceId, new Map());
     });
-  const donation = summarize(workbook, "捐赠账单明细", "金额(元)", ["发票ID", "门店ID"], row => {
+  const donation = summarize(workbook, "捐赠账单明细", "金额(元)", ["发票ID", "门店ID"], (row, amount) => {
     const ids = stores.get(row["发票ID"]);
     if (!ids) throw new Error(`捐赠账单的发票ID在申请开票明细中不存在：${row["发票ID"]}`);
-    if (row["门店ID"]) ids.add(row["门店ID"]);
+    const id = row["门店ID"];
+    ids.set(id, (ids.get(id) ?? 0n) + cents(amount));
   });
-  const details = Array.from(lines.values(), line => ({ ...line, storeIds: [...stores.get(line.invoiceId)!] }));
+  if (!lines.size) throw new Error("文件中没有开票请求");
+  const details = Array.from(lines.values(), line => {
+    const shares = Array.from(stores.get(line.invoiceId)!, ([storeId, value]) => ({ storeId, amount: decimal(value) }));
+    return { ...line, storeIds: shares.map(s => s.storeId).filter(Boolean), shares };
+  });
   return { invoiceCount: invoice.count, invoiceAmount: invoice.amount, details,
     donationCount: donation.count, donationAmount: donation.amount };
 }

@@ -1,3 +1,4 @@
+import { LIST_PAGE_SIZE } from "../../src/lib/listPagination";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
 import { runWithCrossAppDbHeavyLock } from "./crossAppDbHeavyLock";
@@ -454,11 +455,13 @@ export async function createRefundTask(input: CreateRefundInput) {
   }
 }
 
-export async function listRefundTasks() {
+export async function listRefundTasks(page: number) {
   const connection = await createMysqlConnection();
   try {
+    const [[count]] = await connection.query<RowDataPacket[]>("SELECT COUNT(*) AS total FROM invoice_refund_tasks");
     const [rows] = await connection.query<RefundTaskRow[]>(
-      `SELECT ${TASK_SELECT} FROM invoice_refund_tasks ORDER BY id DESC LIMIT 500`,
+      `SELECT ${TASK_SELECT} FROM invoice_refund_tasks ORDER BY id DESC LIMIT ? OFFSET ?`,
+      [LIST_PAGE_SIZE, (page - 1) * LIST_PAGE_SIZE],
     );
     const taskIds = rows.map((row) => Number(row.id));
     const [results, matchedInputCounts] = await Promise.all([
@@ -471,11 +474,12 @@ export async function listRefundTasks() {
       values.push(publicResult(result));
       byTask.set(Number(result.taskId), values);
     }
-    return rows.map((row) => ({
+    const items = rows.map((row) => ({
       ...publicTask(row),
       matchedInputCount: matchedInputCounts.get(Number(row.id)) ?? 0,
       results: byTask.get(Number(row.id)) ?? [],
     }));
+    return { items, total: Number(count.total) };
   } finally {
     await connection.end();
   }

@@ -201,7 +201,7 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
   id: serial("id").primaryKey(),
   requestNo: varchar("request_no", { length: 40 }).notNull(),
   idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
-  source: mysqlEnum("source", ["manual"]).default("manual").notNull(),
+  source: mysqlEnum("source", ["manual", "platform"]).default("manual").notNull(),
   invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order", "meituan"]).default("bank_flow").notNull(),
   lookupMode: mysqlEnum("lookup_mode", ["exact", "fuzzy"]).default("exact").notNull(),
   lookupMethod: mysqlEnum("lookup_method", [
@@ -493,6 +493,9 @@ export const invoiceStatusEvents = mysqlTable("invoice_status_events", {
 }));
 
 export type MeituanInvoiceLine = {
+  shares?: { storeId: string; amount: string }[];
+  reason?: string;
+  excluded?: boolean;
   invoiceId: string;
   storeIds: string[];
   donor: string;
@@ -503,6 +506,7 @@ export type MeituanInvoiceLine = {
 
 export const meituanInvoiceUploads = mysqlTable("meituan_invoice_uploads", {
   id: serial("id").primaryKey(),
+  invoiceYear: int("invoice_year", { unsigned: true }),
   details: json("details").$type<MeituanInvoiceLine[]>(),
   invoiceRequestId: bigint("invoice_request_id", { mode: "number", unsigned: true }).unique("miu_request_unique").references(() => invoiceRequests.id),
   requestKey: char("request_key", { length: 36 }).notNull().unique(),

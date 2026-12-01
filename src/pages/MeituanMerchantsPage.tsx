@@ -1,35 +1,100 @@
+import { useState } from "react";
+import ListPagination from "../components/ListPagination";
 import { Link, useSearchParams } from "react-router";
-import { Button } from "../components/ui/button";
-import { getDashboardYear } from "./DashboardPage";
+import { trpc } from "../providers/trpc";
+import { ArrowLeft } from "lucide-react";
+import { DashboardYearSelect, getDashboardYear } from "../components/DashboardYearSelect";
+
+const amountColumns = { income: "收入金额", invoicedAmount: "已开票金额" } as const;
+type AmountSort = { field: keyof typeof amountColumns; direction: "asc" | "desc" };
 
 export default function MeituanMerchantsPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const year = getDashboardYear(params);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<AmountSort>();
+  const merchants = trpc.dashboard.meituanMerchantSummary.useQuery({ year, page, search: search.trim(), sort });
+  let status = search.trim() ? "未找到匹配的门店" : "暂无门店数据";
+  if (merchants.isLoading) status = "正在加载商户数据…";
+  if (merchants.isError) status = "商户数据加载失败";
 
   return (
-    <section aria-labelledby="meituan-merchants-title" className="space-y-4">
-      <header className="flex flex-wrap items-center gap-3">
-        <h1 id="meituan-merchants-title" className="text-2xl font-semibold tracking-tight text-slate-900">美团公益</h1>
-        <span className="text-sm text-slate-500">{year} 年度</span>
-        <Button asChild variant="outline" className="ml-auto">
-          <Link to={`/dashboard?year=${year}`}>返回数据面板</Link>
-        </Button>
+    <section aria-labelledby="meituan-merchants-title" className="ui-space-y-4">
+      <header className="meituan-merchants-header">
+        <div className="page-heading">
+          <Link
+            to={`/dashboard?year=${year}`}
+            aria-label="返回数据面板"
+            className="meituan-merchants-link"
+          >
+            <ArrowLeft className="icon-medium" aria-hidden="true" />
+          </Link>
+          <h1 id="meituan-merchants-title" className="page-title">美团公益</h1>
+        </div>
+        <div className="ui-ml-auto">
+          <DashboardYearSelect selectedYear={year} onYearChange={(year) => { setPage(1); setParams({ year }, { replace: true }); }} />
+        </div>
       </header>
-      <div className="overflow-x-auto rounded-2xl border border-sky-100 bg-white shadow-sm">
-        <table aria-label="美团公益商户列表" className="w-full min-w-[560px] border-collapse text-left text-sm">
-          <thead className="border-b border-slate-100 bg-slate-50 text-slate-600">
+      <input
+        type="search"
+        aria-label="搜索门店ID或捐款人/单位"
+        placeholder="搜索门店ID或捐款人/单位"
+        maxLength={255}
+        value={search}
+        onChange={(event) => { setSearch(event.target.value); setPage(1); }}
+        className="meituan-merchants-input"
+      />
+      <div className="meituan-merchant-detail-table-frame">
+        <table aria-label="美团公益商户列表" className="meituan-merchants-table">
+          <colgroup>
+            <col className="merchant-id-column" />
+            <col className="merchant-name-column" />
+            <col className="merchant-amount-column" />
+            <col className="merchant-amount-column" />
+          </colgroup>
+          <thead className="table-heading ui-border-b-border-slate-100">
             <tr>
-              <th scope="col" className="px-5 py-4 font-medium">商户ID</th>
-              <th scope="col" className="px-5 py-4 font-medium">商户名称</th>
-              <th scope="col" className="px-5 py-4 text-right font-medium">收入金额</th>
-              <th scope="col" className="px-5 py-4 text-right font-medium">已开票金额</th>
+              <th scope="col" className="list-cell">门店ID</th>
+              <th scope="col" className="list-cell">捐款人/单位</th>
+              {(["income", "invoicedAmount"] as const).map((field) => {
+                const direction = sort?.field === field ? sort.direction : undefined;
+                return (
+                  <th key={field} scope="col" className="invoice-records-th"
+                    aria-sort={direction && (direction === "asc" ? "ascending" : "descending")}>
+                    <button type="button" className="meituan-merchants-button"
+                      onClick={() => {
+                        setSort({ field, direction: direction === "desc" ? "asc" : "desc" });
+                        setPage(1);
+                      }}>
+                      {amountColumns[field]} <span aria-hidden="true">{direction === "desc" ? "↓" : direction === "asc" ? "↑" : "↕"}</span>
+                    </button>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
-            <tr><td colSpan={4} className="px-5 py-8 text-center text-slate-500">暂无商户数据</td></tr>
+            {merchants.isSuccess && merchants.data.items.length > 0 ? (
+              merchants.data.items.map((merchant) => (
+                <tr key={merchant.merchantId} className="meituan-merchants-tr">
+                  <td className="table-cell-id meituan-merchant-detail-td"><Link
+                    to={`/dashboard/meituan/detail?${new URLSearchParams({ year: String(year), merchantId: merchant.merchantId })}`}
+                    aria-label={`查看门店 ${merchant.merchantId} 的认账明细`}
+                    className="meituan-merchants-link-text-sky-700"
+                  >{merchant.merchantId}</Link></td>
+                  <td className="meituan-merchants-td">{merchant.merchantName?.trim() || "—"}</td>
+                  <td className="table-value list-cell">{merchant.income.replace(/\B(?=(\d{3})+\.)/g, ',')}</td>
+                  <td className="table-value list-cell">{merchant.invoicedAmount.replace(/\B(?=(\d{3})+\.)/g, ',')}</td>
+                </tr>
+              ))
+            ) : (
+              <tr><td colSpan={4} className="meituan-merchant-detail-td-px-5">{status}</td></tr>
+            )}
           </tbody>
         </table>
       </div>
+      <ListPagination page={page} total={merchants.data?.total} loading={merchants.isLoading} onPageChange={setPage} />
     </section>
   );
 }

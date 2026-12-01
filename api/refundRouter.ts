@@ -39,7 +39,7 @@ export const refundRouter = createRouter({
       }
     }),
 
-  list: authedQuery.query(() => listRefundTasks()),
+  list: authedQuery.input(z.object({ page: z.number().int().positive().max(2147483647) })).query(({ input }) => listRefundTasks(input.page)),
 
   taskDetail: authedQuery
     .input(z.object({ id: z.number().int().positive() }))

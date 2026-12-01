@@ -53,51 +53,51 @@ export function InvoiceApplicantInformation({
 
   return (
     <section
-      className={`overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)] ${className}`}
+      className={`invoice-applicant-information-section ${className}`}
       aria-labelledby="applicant-information-heading"
     >
-      <div className="border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
+      <div className="invoice-applicant-information-container">
         <h2
           id="applicant-information-heading"
-          className="flex items-center gap-2 text-base font-semibold text-slate-800"
+          className="section-title invoice-applicant-information-h2"
         >
-          <UserRound className="size-4 text-sky-600" aria-hidden="true" />
+          <UserRound className="ui-size-4-text-sky-600" aria-hidden="true" />
           申请人信息
         </h2>
-        <p className="mt-1 text-xs text-slate-500">以下为提交开票请求时填写的联系人信息。</p>
+        <p className="invoice-applicant-information-p">以下为提交开票请求时填写的联系人信息。</p>
       </div>
-      <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3">
+      <dl className="invoice-applicant-information-dl">
         {applicantDetails.map((item) => {
           const Icon = item.icon;
           return (
             <div
-              className={item.label === "邮寄地址" || item.label === "备注" ? "sm:col-span-2 lg:col-span-3" : ""}
+              className={item.label === "邮寄地址" || item.label === "备注" ? "ui-sm-col-span-2-lg-col-span-3" : ""}
               key={item.label}
             >
-              <dt className="flex items-center gap-1.5 text-xs text-slate-400">
-                <Icon className="size-3.5" aria-hidden="true" />
+              <dt className="invoice-applicant-information-dt">
+                <Icon className="ui-size-3-5" aria-hidden="true" />
                 {item.label}
               </dt>
-              <dd className="mt-1.5 whitespace-pre-wrap break-words text-sm text-slate-700">
+              <dd className="invoice-applicant-information-dd">
                 {item.value}
               </dd>
             </div>
           );
         })}
-        <div className="sm:col-span-2 lg:col-span-3">
-          <dt className="flex items-center gap-1.5 text-xs text-slate-400">
-            <FileImage className="size-3.5" aria-hidden="true" />
+        <div className="ui-sm-col-span-2-lg-col-span-3">
+          <dt className="invoice-applicant-information-dt">
+            <FileImage className="ui-size-3-5" aria-hidden="true" />
             支付凭证
           </dt>
-          <dd className="mt-2 text-sm text-slate-700">
+          <dd className="invoice-applicant-information-dd-mt-2">
             {!canViewPaymentVoucher ? (
-              <span className="text-slate-400">无查看权限</span>
+              <span className="ui-text-slate-400">无查看权限</span>
             ) : paymentVoucherState === "unavailable" ? (
               <span>-</span>
             ) : (
               <>
                 {paymentVoucherState === "loading" ? (
-                  <div className="flex h-28 w-full max-w-sm items-center justify-center rounded-xl border border-dashed border-sky-100 bg-sky-50/40 text-xs text-slate-400">
+                  <div className="invoice-applicant-information-row">
                     正在加载支付凭证...
                   </div>
                 ) : null}
@@ -106,18 +106,18 @@ export function InvoiceApplicantInformation({
                   target="_blank"
                   rel="noreferrer"
                   className={paymentVoucherState === "loaded"
-                    ? "group block w-fit max-w-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                    : "hidden"}
+                    ? "group invoice-applicant-information-a"
+                    : "ui-hidden"}
                   aria-label="查看支付凭证"
                 >
                   <img
                     src={paymentVoucherUrl}
                     alt="支付凭证"
-                    className="max-h-72 max-w-full rounded-xl border border-sky-100 bg-slate-50 object-contain shadow-sm transition-shadow group-hover:shadow-md"
+                    className="invoice-applicant-information-img"
                     onLoad={() => setPaymentVoucherState("loaded")}
                     onError={() => setPaymentVoucherState("unavailable")}
                   />
-                  <span className="mt-2 block text-xs text-sky-600">点击查看凭证</span>
+                  <span className="invoice-applicant-information-label">点击查看凭证</span>
                 </a>
               </>
             )}

@@ -1,3 +1,4 @@
+import { LIST_PAGE_SIZE } from "../../src/lib/listPagination";
 import { randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
@@ -633,10 +634,12 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
   }
 }
 
-export async function listInvoiceRequests() {
+export async function listInvoiceRequests(page: number) {
   const connection = await createMysqlConnection();
   try {
+    const [[count]] = await connection.query<RowDataPacket[]>("SELECT COUNT(*) AS total FROM invoice_requests");
     const [rows] = await connection.query<Array<InvoiceRequestRow & RowDataPacket & {
+      source: "manual" | "platform";
       selectedBankName: string | null;
       selectedReferenceNo: string | null;
       selectedTransactionTime: string | null;
@@ -646,6 +649,7 @@ export async function listInvoiceRequests() {
     }>>(
       `SELECT
          ir.id,
+         ir.source,
          ir.request_no AS requestNo,
          ir.idempotency_key AS idempotencyKey,
          ir.invoice_method AS invoiceMethod,
@@ -699,10 +703,12 @@ export async function listInvoiceRequests() {
          ON refund.invoice_request_id = ir.id
         AND refund.status = 'red_flushed'
        ORDER BY ir.id DESC
-       LIMIT 500`,
+       LIMIT ? OFFSET ?`,
+      [LIST_PAGE_SIZE, (page - 1) * LIST_PAGE_SIZE],
     );
     const publicRows = rows.map((row) => ({
       ...publicRequest(row),
+      source: row.source,
       invoiceMethod: row.invoiceMethod ?? "bank_flow",
       ...(row.invoiceMethod === "meituan" ? { meituanOrderCount: Number(row.meituanOrderCount) } : {}),
     }));
@@ -728,10 +734,11 @@ export async function listInvoiceRequests() {
         orderNosByRequest.set(Number(input.requestId), values);
       }
     }
-    return publicRows.map((row) => ({
+    const items = publicRows.map((row) => ({
       ...row,
       orderNos: orderNosByRequest.get(row.id) ?? [],
     }));
+    return { items, total: Number(count.total) };
   } finally {
     await connection.end();
   }

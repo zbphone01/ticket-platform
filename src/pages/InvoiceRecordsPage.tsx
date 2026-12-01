@@ -1,3 +1,5 @@
+import { useState } from "react";
+import ListPagination from "../components/ListPagination";
 import {
   AlertCircle,
   CircleCheckBig,
@@ -54,52 +56,52 @@ const statusStyles: Record<InvoiceStatus, {
   queued: {
     label: "排队中",
     icon: Clock3,
-    className: "bg-slate-100 text-slate-600 ring-slate-200",
+    className: "invoice-records-class-name",
   },
   waiting_recognition: {
     label: "等待认账",
     icon: Clock3,
-    className: "bg-amber-50 text-amber-700 ring-amber-200",
+    className: "status-pending-review",
   },
   matching: {
     label: "排队中",
     icon: Clock3,
-    className: "bg-slate-100 text-slate-600 ring-slate-200",
+    className: "invoice-records-class-name",
   },
   pending_confirmation: {
     label: "待确认",
     icon: ShieldQuestion,
-    className: "bg-violet-50 text-violet-700 ring-violet-200",
+    className: "invoice-order-confirmation-label",
   },
   pending_review: {
     label: "待审核",
     icon: ShieldCheck,
-    className: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    className: "invoice-flow-confirmation-label-bg-emerald-50",
   },
   invoicing: {
     label: "开票中",
     icon: LoaderCircle,
-    className: "bg-indigo-50 text-indigo-700 ring-indigo-200",
+    className: "invoice-records-class-name-bg-indigo-50",
   },
   invoice_success: {
     label: "开票成功",
     icon: CircleCheckBig,
-    className: "bg-green-50 text-green-700 ring-green-200",
+    className: "invoice-records-class-name-bg-green-50",
   },
   match_failed: {
     label: "匹配失败",
     icon: AlertCircle,
-    className: "bg-rose-50 text-rose-700 ring-rose-200",
+    className: "invoice-flow-confirmation-label-bg-rose-50",
   },
   cancelled: {
     label: "已取消",
     icon: AlertCircle,
-    className: "bg-slate-100 text-slate-500 ring-slate-200",
+    className: "invoice-flow-confirmation-label-bg-slate-100",
   },
   red_flushed: {
     label: "已红冲",
     icon: RotateCcw,
-    className: "bg-rose-50 text-rose-700 ring-rose-200",
+    className: "invoice-flow-confirmation-label-bg-rose-50",
   },
 };
 
@@ -109,6 +111,23 @@ function formatAmount(amount: number) {
     currency: "CNY",
     minimumFractionDigits: 2,
   }).format(amount);
+}
+
+function recordDestination(record: DisplayRecord) {
+  if (record.status === "match_failed" && record.invoiceMethod === "order") return `/invoices/${record.id}/order-confirm`;
+  if (record.status === "match_failed" || record.status === "waiting_recognition") return `/invoices/${record.id}/request-confirmation`;
+  const meituan = record.invoiceMethod === "meituan";
+  return record.status === "pending_confirmation"
+    ? record.invoiceMethod === "order"
+      ? `/invoices/${record.id}/order-confirm`
+      : `/invoices/${record.id}/${meituan ? "meituan-confirm" : "confirm"}`
+    : record.status === "pending_review"
+      ? `/invoices/${record.id}/${meituan ? "meituan-review" : "review"}`
+      : record.status === "invoice_success"
+        ? `/invoices/${record.id}/success`
+      : record.status === "red_flushed" && record.refundResultId
+        ? `/refunds/results/${record.refundResultId}/review`
+      : undefined;
 }
 
 function StatusBadge({
@@ -133,7 +152,7 @@ function StatusBadge({
   const content = (
     <>
       <Icon
-        className={`size-3.5 shrink-0 ${record.status === "invoicing" ? "animate-spin" : ""}`}
+        className={`ui-size-3-5-shrink-0 ${record.status === "invoicing" ? "ui-animate-spin" : ""}`}
         aria-hidden="true"
       />
       {config.label}
@@ -144,7 +163,7 @@ function StatusBadge({
     const waitingContent = (
       <>
         <RecognitionIcon
-          className={`size-3.5 shrink-0 ${recheckPending ? "animate-spin" : ""}`}
+          className={`ui-size-3-5-shrink-0 ${recheckPending ? "ui-animate-spin" : ""}`}
           aria-hidden="true"
         />
         {recheckPending ? "启动复查中" : config.label}
@@ -157,7 +176,7 @@ function StatusBadge({
           aria-label={recheckPending ? "正在启动认账复查" : "等待认账，点击启动认账复查"}
           disabled={recheckPending}
           onClick={onRecheckRecognition}
-          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
+          className={`invoice-records-button ${config.className}`}
           title={recheckPending ? "正在启动认账复查" : "点击启动认账复查"}
         >
           {waitingContent}
@@ -166,7 +185,7 @@ function StatusBadge({
     }
     return (
       <span
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+        className={`invoice-records-badge ${config.className}`}
         title="等待申请人手动复查"
       >
         {waitingContent}
@@ -179,7 +198,7 @@ function StatusBadge({
     const failedContent = (
       <>
         <RetryIcon
-          className={`size-3.5 shrink-0 ${retryPending ? "animate-spin" : ""}`}
+          className={`ui-size-3-5-shrink-0 ${retryPending ? "ui-animate-spin" : ""}`}
           aria-hidden="true"
         />
         {retryPending ? "重新入队中" : config.label}
@@ -192,7 +211,7 @@ function StatusBadge({
           aria-label={retryPending ? "正在重新进入查找队列" : "匹配失败，点击进行重试"}
           disabled={retryPending}
           onClick={onRetryMatch}
-          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70 ${config.className}`}
+          className={`invoice-records-button ${config.className}`}
           title={retryPending ? "正在重新进入查找队列" : "点击进行重试"}
         >
           {failedContent}
@@ -201,7 +220,7 @@ function StatusBadge({
     }
     return (
       <span
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+        className={`invoice-records-badge ${config.className}`}
         title={config.label}
       >
         {failedContent}
@@ -209,41 +228,10 @@ function StatusBadge({
     );
   }
 
-  const to = record.status === "pending_confirmation"
-    ? record.invoiceMethod === "order"
-      ? `/invoices/${record.id}/order-confirm`
-      : `/invoices/${record.id}/confirm`
-    : record.status === "pending_review"
-      ? `/invoices/${record.id}/review`
-      : record.status === "invoice_success"
-        ? `/invoices/${record.id}/success`
-      : record.status === "red_flushed" && record.refundResultId
-        ? `/refunds/results/${record.refundResultId}/review`
-      : undefined;
-  const destinationLabel = record.status === "pending_confirmation"
-    ? "确认页"
-    : record.status === "invoice_success"
-      ? "开票成功页"
-    : record.status === "red_flushed"
-      ? "红冲详情页"
-      : "审核页";
-
-  if (to) {
-    return (
-      <Link
-        aria-label={`${config.label}，点击进入${destinationLabel}`}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${config.className}`}
-        title={config.label}
-        to={to}
-      >
-        {content}
-      </Link>
-    );
-  }
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${config.className}`}
+      className={`invoice-records-badge-inline-flex ${config.className}`}
       title={config.label}
     >
       {content}
@@ -254,8 +242,9 @@ function StatusBadge({
 export default function InvoiceRecordsPage() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
-  const listQuery = trpc.invoice.list.useQuery(undefined, {
-    refetchInterval: (query) => query.state.data?.some((record) =>
+  const [page, setPage] = useState(1);
+  const listQuery = trpc.invoice.list.useQuery({ page }, {
+    refetchInterval: (query) => query.state.data?.items.some((record) =>
       ["queued", "matching"].includes(record.status),
     ) ? 3_000 : false,
   });
@@ -275,10 +264,10 @@ export default function InvoiceRecordsPage() {
       ]);
     },
   });
-  const records: DisplayRecord[] = (listQuery.data ?? []).map((record) => ({
+  const records: DisplayRecord[] = (listQuery.data?.items ?? []).map((record) => ({
     id: record.id,
     requestTime: record.submittedAt,
-    source: "人工开票",
+    source: record.source === "platform" ? "平台操作" : "人工开票",
     method: record.invoiceMethod === "meituan" ? "美团统计开票" : record.invoiceMethod === "order" ? "订单开票" : "流水开票",
     flowInfo: record.invoiceMethod !== "bank_flow" ? null : {
       bankName: record.bankName || "-",
@@ -299,12 +288,12 @@ export default function InvoiceRecordsPage() {
   }));
 
   return (
-    <section aria-label="开票记录">
-      <div className="mb-4 flex flex-wrap justify-start gap-3">
-        <Button asChild className="h-10 rounded-lg bg-sky-600 px-4 text-white shadow-sm hover:bg-sky-700">
+    <section className="invoice-records-page" aria-label="开票记录">
+      <div className="invoice-records-row">
+        <Button asChild className="invoice-records-button-h-10">
           <Link to="/invoices/new">人工开票</Link>
         </Button>
-        <Button asChild className="h-10 rounded-lg bg-sky-600 px-4 text-white shadow-sm hover:bg-sky-700">
+        <Button asChild className="invoice-records-button-h-10">
           <Link to="/invoices/meituan">美团统计开票</Link>
         </Button>
       </div>
@@ -312,125 +301,116 @@ export default function InvoiceRecordsPage() {
 
 
       {listQuery.error ? (
-        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div className="invoice-records-container">
           开票记录加载失败：{listQuery.error.message}
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1380px] border-collapse text-left">
-            <thead>
-              <tr className="border-b border-sky-100 bg-sky-50/70 text-xs font-semibold text-slate-500">
-                <th className="px-5 py-4">ID</th>
-                <th className="px-5 py-4">请求时间</th>
-                <th className="px-5 py-4">开票来源</th>
-                <th className="px-5 py-4">开票方式</th>
-                <th className="px-5 py-4">流水号</th>
-                <th className="px-5 py-4">订单号</th>
-                <th className="px-5 py-4 text-right">开票金额</th>
-                <th className="px-5 py-4">开票信息</th>
-                <th className="px-5 py-4 text-center">状态</th>
+      <div className="invoice-applicant-information-section">
+        <table className="invoice-records-table">
+          <thead>
+            <tr className="table-heading ui-border-b-border-sky-100">
+              <th className="list-cell">ID</th>
+              <th className="list-cell">请求时间</th>
+              <th className="list-cell">开票来源</th>
+              <th className="list-cell">开票方式</th>
+              <th className="list-cell">流水号</th>
+              <th className="list-cell">订单号</th>
+              <th className="invoice-records-th">开票金额</th>
+              <th className="list-cell">开票信息</th>
+              <th className="invoice-records-th-px-5">状态</th>
+            </tr>
+          </thead>
+          <tbody className="ui-divide-y-divide-slate-100">
+            {records.map((record, index) => {
+              const destination = recordDestination(record);
+              return (
+              <tr
+                key={`${record.id}-${index}`}
+                className="invoice-records-tr"
+              >
+                <td className="table-cell-id summary-number-cell">
+                  {destination ? (
+                    <Link to={destination} aria-label={`查看开票记录 ${record.id} 的${statusStyles[record.status].label}详情`}
+                      className="ui-after-absolute-after-inset-0">{record.id}</Link>
+                  ) : record.id}
+                </td>
+                <td className="table-date record-time-cell">
+                  {record.requestTime}
+                </td>
+                <td className="summary-number-cell">{record.source}</td>
+                <td className="summary-number-cell">{record.method}</td>
+                <td className="invoice-records-td-px-5">
+                  {record.flowInfo ? (
+                    <div className="ui-space-y-1-leading-5">
+                      <p>{record.flowInfo.bankName}</p>
+                      <p className="ui-font-mono">{record.flowInfo.referenceNo}</p>
+                      <p>{record.flowInfo.accountName}</p>
+                    </div>
+                  ) : "-"}
+                </td>
+                <td className="invoice-records-td-px-5">
+                  <span className="invoice-records-label">{record.orderNo}</span>
+                </td>
+                <td className="table-value summary-number-cell">
+                  {record.amountMode === "unspecified"
+                    ? "-"
+                    : record.amountMode === "full_available" && record.amount <= 0
+                    ? "到账可开票全额"
+                    : formatAmount(record.amount)}
+                </td>
+                <td className="list-cell">
+                  <p className="ui-font-medium-text-slate-700">{record.title}</p>
+                  <p className="help-text ui-mt-1-font-mono">{record.taxNo}</p>
+                </td>
+                <td className="invoice-records-th-px-5">
+                  <StatusBadge
+                    record={record}
+                    canRecheckRecognition={record.applicantId === user?.id}
+                    recheckPending={recognitionRecheckMutation.isPending
+                      && recognitionRecheckMutation.variables?.requestId === record.id}
+                    onRecheckRecognition={() => recognitionRecheckMutation.mutate({ requestId: record.id })}
+                    canRetryMatch={record.applicantId === user?.id}
+                    retryPending={retryMutation.isPending
+                      && retryMutation.variables?.requestId === record.id}
+                    onRetryMatch={() => retryMutation.mutate({ requestId: record.id })}
+                  />
+                  {record.status === "waiting_recognition"
+                    && recognitionRecheckMutation.error
+                    && recognitionRecheckMutation.variables?.requestId === record.id ? (
+                      <p className="invoice-records-p">
+                        {recognitionRecheckMutation.error.message}
+                      </p>
+                    ) : null}
+                  {record.status === "match_failed"
+                    && retryMutation.error
+                    && retryMutation.variables?.requestId === record.id ? (
+                      <p className="invoice-records-p">
+                        {retryMutation.error.message}
+                      </p>
+                    ) : null}
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {records.map((record, index) => (
-                <tr
-                  key={`${record.id}-${index}`}
-                  className="text-sm text-slate-600 transition-colors hover:bg-sky-50/40"
-                >
-                  <td className="whitespace-nowrap px-5 py-4 font-mono text-xs text-slate-500">{record.id}</td>
-                  <td className="whitespace-nowrap px-5 py-4 text-xs tabular-nums text-slate-500">
-                    {record.requestTime}
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-4">{record.source}</td>
-                  <td className="whitespace-nowrap px-5 py-4">{record.method}</td>
-                  <td className="px-5 py-4 text-xs text-slate-500">
-                    {record.flowInfo ? (
-                      <div className="space-y-1 leading-5">
-                        <p>{record.flowInfo.bankName}</p>
-                        <p className="font-mono">{record.flowInfo.referenceNo}</p>
-                        <p>{record.flowInfo.accountName}</p>
-                      </div>
-                    ) : "-"}
-                  </td>
-                  <td className="px-5 py-4 text-xs text-slate-500">
-                    <span className="block whitespace-pre-line leading-5">{record.orderNo}</span>
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-4 text-right font-semibold tabular-nums text-slate-800">
-                    {record.amountMode === "unspecified"
-                      ? "-"
-                      : record.amountMode === "full_available" && record.amount <= 0
-                      ? "到账可开票全额"
-                      : formatAmount(record.amount)}
-                  </td>
-                  <td className="px-5 py-4">
-                    <p className="font-medium text-slate-700">{record.title}</p>
-                    <p className="mt-1 font-mono text-xs text-slate-400">{record.taxNo}</p>
-                  </td>
-                  <td className="px-5 py-4 text-center">
-                    <StatusBadge
-                      record={record}
-                      canRecheckRecognition={record.applicantId === user?.id}
-                      recheckPending={recognitionRecheckMutation.isPending
-                        && recognitionRecheckMutation.variables?.requestId === record.id}
-                      onRecheckRecognition={() => recognitionRecheckMutation.mutate({ requestId: record.id })}
-                      canRetryMatch={record.applicantId === user?.id}
-                      retryPending={retryMutation.isPending
-                        && retryMutation.variables?.requestId === record.id}
-                      onRetryMatch={() => retryMutation.mutate({ requestId: record.id })}
-                    />
-                    {record.status === "waiting_recognition" ? (
-                      <Link
-                        to={`/invoices/${record.id}/request-confirmation`}
-                        className="mx-auto mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
-                      >
-                        查看详情
-                      </Link>
-                    ) : null}
-                    {record.status === "match_failed" && record.invoiceMethod === "order" ? (
-                      <Link
-                        to={`/invoices/${record.id}/order-confirm`}
-                        className="mx-auto mt-2 block w-fit text-xs font-medium text-sky-700 hover:text-sky-800"
-                      >
-                        查看详情
-                      </Link>
-                    ) : null}
-                    {record.status === "waiting_recognition"
-                      && recognitionRecheckMutation.error
-                      && recognitionRecheckMutation.variables?.requestId === record.id ? (
-                        <p className="mx-auto mt-2 max-w-64 text-xs leading-5 text-rose-600">
-                          {recognitionRecheckMutation.error.message}
-                        </p>
-                      ) : null}
-                    {record.status === "match_failed"
-                      && retryMutation.error
-                      && retryMutation.variables?.requestId === record.id ? (
-                        <p className="mx-auto mt-2 max-w-64 text-xs leading-5 text-rose-600">
-                          {retryMutation.error.message}
-                        </p>
-                      ) : null}
-                  </td>
-                </tr>
-              ))}
-              {!listQuery.isLoading && records.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-5 py-14 text-center text-sm text-slate-400">
-                    暂无开票申请
-                  </td>
-                </tr>
-              ) : null}
-              {listQuery.isLoading && records.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="px-5 py-14 text-center text-sm text-slate-400">
-                    正在加载开票记录...
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+              );
+            })}
+            {!listQuery.isLoading && records.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="invoice-records-td-px-5-py-14">
+                  暂无开票申请
+                </td>
+              </tr>
+            ) : null}
+            {listQuery.isLoading && records.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="invoice-records-td-px-5-py-14">
+                  正在加载开票记录...
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
       </div>
+      <ListPagination page={page} total={listQuery.data?.total} loading={listQuery.isLoading} onPageChange={setPage} />
     </section>
   );
 }

@@ -47,7 +47,7 @@ const detailColumns: Array<{
 ];
 
 const columnGridClass =
-  "grid-cols-[90px_minmax(220px,1fr)_70px_70px_100px_130px_minmax(220px,1fr)]";
+  "ticket-preview-columns";
 
 function maskInvoiceIdentifier(value: string) {
   return value.replace(/[a-zA-Z0-9]/g, "x");
@@ -62,44 +62,44 @@ export function InvoiceTicketPreview({
 }) {
   const displayIdentifier = (value: string) => maskIdentifiers ? maskInvoiceIdentifier(value) : value;
   return (
-    <div className="min-w-[920px] font-serif text-[13px] text-[#2f2722]">
-      <div className="grid grid-cols-2 gap-10 px-1 pb-2 leading-5">
+    <div className="invoice-preview-modal-container">
+      <div className="invoice-preview-modal-grid">
         <dl>
-          <div className="flex gap-1">
-            <dt className="text-[#a75f3b]">票据代码：</dt>
-            <dd className="tabular-nums">{data.ticketCode}</dd>
+          <div className="ui-flex-gap-1">
+            <dt className="ui-text--a75f3b">票据代码：</dt>
+            <dd className="ui-tabular-nums">{data.ticketCode}</dd>
           </div>
-          <div className="flex gap-1">
-            <dt className="text-[#a75f3b]">交款人统一社会信用代码：</dt>
+          <div className="ui-flex-gap-1">
+            <dt className="ui-text--a75f3b">交款人统一社会信用代码：</dt>
             <dd>{data.payerCreditCode}</dd>
           </div>
-          <div className="flex gap-1">
-            <dt className="text-[#a75f3b]">交款人：</dt>
+          <div className="ui-flex-gap-1">
+            <dt className="ui-text--a75f3b">交款人：</dt>
             <dd>{data.payerName}</dd>
           </div>
         </dl>
-        <dl className="min-w-[280px] justify-self-end">
-          <div className="flex gap-1">
-            <dt className="text-[#a75f3b]">票据号码：</dt>
-            <dd className="tabular-nums">{displayIdentifier(data.ticketNo)}</dd>
+        <dl className="ui-min-w--280px--justify-self-end">
+          <div className="ui-flex-gap-1">
+            <dt className="ui-text--a75f3b">票据号码：</dt>
+            <dd className="ui-tabular-nums">{displayIdentifier(data.ticketNo)}</dd>
           </div>
-          <div className="flex gap-1">
-            <dt className="text-[#a75f3b]">校验码：</dt>
+          <div className="ui-flex-gap-1">
+            <dt className="ui-text--a75f3b">校验码：</dt>
             <dd>{displayIdentifier(data.verificationCode)}</dd>
           </div>
-          <div className="flex gap-1">
-            <dt className="text-[#a75f3b]">开票日期：</dt>
-            <dd className="tabular-nums">{displayIdentifier(data.invoiceDate)}</dd>
+          <div className="ui-flex-gap-1">
+            <dt className="ui-text--a75f3b">开票日期：</dt>
+            <dd className="ui-tabular-nums">{displayIdentifier(data.invoiceDate)}</dd>
           </div>
         </dl>
       </div>
 
-      <div className="overflow-hidden border-2 border-[#b67855] bg-[#fffdf9] shadow-[0_8px_24px_rgba(110,72,47,0.08)]">
-        <div className={`grid ${columnGridClass} bg-[#fffaf4] text-center text-[#a75f3b]`}>
+      <div className="invoice-preview-modal-container-overflow-hidden">
+        <div className={`ui-grid ${columnGridClass} invoice-preview-modal-container-bg--fffaf4`}>
           {detailColumns.map((column, index) => (
             <div
-              className={`border-b border-[#c98c68] px-2 py-2 font-medium ${
-                index < detailColumns.length - 1 ? "border-r" : ""
+              className={`invoice-preview-modal-container-border-b ${
+                index < detailColumns.length - 1 ? "ui-border-r" : ""
               }`}
               key={column.key}
             >
@@ -108,18 +108,18 @@ export function InvoiceTicketPreview({
           ))}
         </div>
 
-        <div className={`grid min-h-[190px] ${columnGridClass}`}>
+        <div className={`ui-grid-min-h--190px ${columnGridClass}`}>
           {detailColumns.map((column, index) => (
             <div
-              className={index < detailColumns.length - 1 ? "border-r border-[#c98c68]" : ""}
+              className={index < detailColumns.length - 1 ? "ui-border-r-border--c98c68" : ""}
               key={column.key}
             >
               {data.items.map((item, rowIndex) => (
                 <div
-                  className={`px-2 py-2 ${
-                    column.align === "center" ? "text-center" : ""
-                  } ${column.align === "right" ? "text-right tabular-nums" : ""} ${
-                    column.key === "remarks" ? "break-all whitespace-normal leading-5" : ""
+                  className={`ui-px-2-py-2 ${
+                    column.align === "center" ? "ui-text-center" : ""
+                  } ${column.align === "right" ? "ui-text-right-tabular-nums" : ""} ${
+                    column.key === "remarks" ? "invoice-preview-modal-container-break-all" : ""
                   }`}
                   key={`${rowIndex}-${column.key}`}
                 >
@@ -130,38 +130,38 @@ export function InvoiceTicketPreview({
           ))}
         </div>
 
-        <div className="grid grid-cols-2 border-t border-[#c98c68]">
-          <div className="flex items-center gap-3 px-3 py-2">
-            <span className="shrink-0 text-[#a75f3b]">金额合计（大写）</span>
-            <span className="text-base">{data.amountUppercase}</span>
+        <div className="invoice-preview-modal-grid-grid">
+          <div className="invoice-preview-modal-row">
+            <span className="ui-shrink-0-text--a75f3b">金额合计（大写）</span>
+            <span className="ui-text-base">{data.amountUppercase}</span>
           </div>
-          <div className="flex items-center justify-center gap-2 px-3 py-2">
-            <span className="text-[#a75f3b]">（小写）</span>
-            <span className="text-base tabular-nums">{data.amountLowercase}</span>
+          <div className="invoice-preview-modal-row-flex">
+            <span className="ui-text--a75f3b">（小写）</span>
+            <span className="ui-text-base-tabular-nums">{data.amountLowercase}</span>
           </div>
         </div>
 
-        <div className="grid min-h-[150px] grid-cols-[56px_1fr] border-t border-[#c98c68]">
-          <div className="flex flex-col items-center justify-center gap-1 text-[#a75f3b]">
+        <div className="invoice-preview-modal-grid-grid-min-h--150px">
+          <div className="invoice-preview-modal-row-flex-flex-col">
             {"其他信息".split("").map((character) => (
               <span key={character}>{character}</span>
             ))}
           </div>
-          <div className="whitespace-pre-line px-5 py-3">{data.otherInfo}</div>
+          <div className="invoice-preview-modal-container-whitespace-pre-line">{data.otherInfo}</div>
         </div>
       </div>
 
-      <div className="grid grid-cols-[1.5fr_0.8fr_0.6fr] gap-8 px-1 pt-2">
+      <div className="invoice-preview-modal-grid-grid-grid-cols--1-5fr-0-8fr-0-6fr">
         <div>
-          <span className="text-[#a75f3b]">收款单位（章）：</span>
+          <span className="ui-text--a75f3b">收款单位（章）：</span>
           {data.receivingUnit}
         </div>
         <div>
-          <span className="text-[#a75f3b]">复核人：</span>
+          <span className="ui-text--a75f3b">复核人：</span>
           {data.reviewer}
         </div>
         <div>
-          <span className="text-[#a75f3b]">收款人：</span>
+          <span className="ui-text--a75f3b">收款人：</span>
           {data.payee}
         </div>
       </div>
@@ -192,7 +192,7 @@ export default function InvoicePreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
+      className="invoice-preview-modal-row-fixed"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -202,27 +202,27 @@ export default function InvoicePreviewModal({
       <section
         aria-labelledby="invoice-preview-title"
         aria-modal="true"
-        className="max-h-[calc(100vh-2rem)] w-full max-w-[1180px] overflow-y-auto rounded-2xl bg-white shadow-2xl"
+        className="invoice-preview-modal-section"
         role="dialog"
       >
-        <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
+        <div className="invoice-preview-modal-row-flex-items-start">
           <div>
-            <h2 id="invoice-preview-title" className="text-base font-semibold text-slate-800">
+            <h2 id="invoice-preview-title" className="invoice-preview-modal-h2">
               开票信息预览
             </h2>
           </div>
           <button
             aria-label="关闭开票信息预览"
             autoFocus
-            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            className="invoice-preview-modal-button"
             onClick={onClose}
             type="button"
           >
-            <X className="size-5" aria-hidden="true" />
+            <X className="icon-medium" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="overflow-x-auto p-4 sm:p-6">
+        <div className="invoice-preview-modal-table-frame">
           <InvoiceTicketPreview data={data} />
         </div>
       </section>

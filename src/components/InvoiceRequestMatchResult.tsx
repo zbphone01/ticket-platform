@@ -91,36 +91,36 @@ export function InvoiceRequestMatchResult({
 
   return (
     <section
-      className="overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]"
+      className="invoice-applicant-information-section"
       aria-labelledby="matching-result-heading"
     >
-      <div className="border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6">
+      <div className="invoice-applicant-information-container">
         <h2
           id="matching-result-heading"
-          className="flex items-center gap-2 text-base font-semibold text-slate-800"
+          className="section-title invoice-applicant-information-h2"
         >
-          <Link2 className="size-4 text-sky-600" aria-hidden="true" />
+          <Link2 className="ui-size-4-text-sky-600" aria-hidden="true" />
           申请与流水匹配结果
         </h2>
-        <p className="mt-1 text-xs text-slate-500">
+        <p className="invoice-applicant-information-p">
           {isWaiting
             ? "已保留当前匹配结果，待流水完成认账后才能继续开票。"
             : "本次申请金额已经在该流水的可开票余额中预占。"}
         </p>
       </div>
 
-      <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[0.9fr_1.1fr]">
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-          <div className="mb-4 flex items-center gap-2">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-white text-slate-500 ring-1 ring-inset ring-slate-200">
-              <ReceiptText className="size-4" aria-hidden="true" />
+      <div className="invoice-request-match-result-grid">
+        <div className="invoice-request-match-result-container">
+          <div className="invoice-request-match-result-row">
+            <span className="invoice-request-match-result-row-flex">
+              <ReceiptText className="icon-small" aria-hidden="true" />
             </span>
             <div>
-              <h3 className="text-sm font-semibold text-slate-800">票据申请信息</h3>
-              <p className="mt-0.5 text-xs text-slate-400">本次提交的原始开票内容</p>
+              <h3 className="invoice-request-match-result-h3">票据申请信息</h3>
+              <p className="help-text ui-mt-0-5">本次提交的原始开票内容</p>
             </div>
           </div>
-          <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+          <dl className="invoice-request-match-result-dl">
             {[
               { label: "申请时间", value: request.submittedAt },
               { label: "申请来源", value: "人工开票" },
@@ -131,10 +131,10 @@ export function InvoiceRequestMatchResult({
               { label: "申请开票金额", value: formatRequestedAmount(request), strong: true },
             ].map((item) => (
               <div key={item.label}>
-                <dt className="text-xs text-slate-400">{item.label}</dt>
-                <dd className={`mt-1 break-words text-slate-700 ${
-                  item.mono ? "font-mono text-xs" : "text-sm"
-                } ${item.strong ? "font-semibold tabular-nums text-slate-900" : ""}`}>
+                <dt className="ui-text-xs-text-slate-400">{item.label}</dt>
+                <dd className={`invoice-request-match-result-dd ${
+                  item.mono ? "ui-font-mono-text-xs" : "ui-text-sm"
+                } ${item.strong ? "invoice-request-match-result-dd-font-semibold" : ""}`}>
                   {item.value}
                 </dd>
               </div>
@@ -142,50 +142,50 @@ export function InvoiceRequestMatchResult({
           </dl>
         </div>
 
-        <div className={`overflow-hidden rounded-xl border ${
+        <div className={`invoice-request-match-result-container-overflow-hidden ${
           isWaiting
-            ? "border-amber-200 bg-amber-50/30"
-            : "border-emerald-200 bg-emerald-50/30"
+            ? "ui-border-amber-200-bg-amber-50-30"
+            : "ui-border-emerald-200-bg-emerald-50-30"
         }`}>
-          <div className={`flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 ${
+          <div className={`invoice-request-match-result-row-flex-items-center ${
             isWaiting
-              ? "border-amber-100 bg-amber-50"
-              : "border-emerald-100 bg-emerald-50"
+              ? "ui-border-amber-100-bg-amber-50"
+              : "ui-border-emerald-100-bg-emerald-50"
           }`}>
-            <div className="flex items-center gap-2">
+            <div className="invoice-applicant-information-h2">
               {isWaiting ? (
-                <Clock3 className="size-4 text-amber-600" aria-hidden="true" />
+                <Clock3 className="ui-size-4-text-amber-600" aria-hidden="true" />
               ) : (
-                <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
+                <CheckCircle2 className="ui-size-4-text-emerald-600" aria-hidden="true" />
               )}
-              <h3 className={`text-sm font-semibold ${isWaiting ? "text-amber-800" : "text-emerald-800"}`}>
+              <h3 className={`ui-text-sm-font-semibold ${isWaiting ? "ui-text-amber-800" : "ui-text-emerald-800"}`}>
                 {isWaiting ? "银行流水已匹配，等待认账" : "银行流水已匹配并预占"}
               </h3>
             </div>
-            <span className={`rounded-full bg-white px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
+            <span className={`invoice-request-match-result-badge ${
               isWaiting
-                ? "text-amber-700 ring-amber-200"
-                : "text-emerald-700 ring-emerald-200"
+                ? "ui-text-amber-700-ring-amber-200"
+                : "ui-text-emerald-700-ring-emerald-200"
             }`}>
               {isWaiting ? `${candidates.length} 条匹配结果` : "余额校验通过"}
             </span>
           </div>
 
           {candidates.length === 0 ? (
-            <div className="flex min-h-48 items-center justify-center p-5">
-              <div className="max-w-sm text-center">
-                <AlertTriangle className="mx-auto size-6 text-amber-500" aria-hidden="true" />
-                <p className="mt-3 text-sm font-medium text-amber-800">尚未定位到具体银行流水</p>
-                <p className="mt-1 text-xs leading-5 text-amber-700">
+            <div className="invoice-request-match-result-row-flex-min-h-48">
+              <div className="ui-max-w-sm-text-center">
+                <AlertTriangle className="invoice-request-match-result-alert-triangle" aria-hidden="true" />
+                <p className="invoice-request-match-result-p">尚未定位到具体银行流水</p>
+                <p className="invoice-request-match-result-p-mt-1">
                   手动启动认账复查后，系统会按原申请条件重新查找；当前尚无可核对的流水状态。
                 </p>
               </div>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="ui-divide-y-divide-slate-100">
               {candidates.map((candidate) => (
-                <div className="p-4 sm:p-5" key={candidate.id}>
-                  <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+                <div className="ui-p-4-sm-p-5" key={candidate.id}>
+                  <dl className="invoice-request-match-result-dl">
                     {[
                       { label: "银行", value: candidate.bankName, icon: Landmark, mono: false },
                       { label: "流水号", value: candidate.referenceNo, icon: Link2, mono: true },
@@ -200,18 +200,18 @@ export function InvoiceRequestMatchResult({
                     ].map((item) => {
                       const Icon = item.icon;
                       return (
-                        <div className="flex items-start gap-3" key={item.label}>
-                          <span className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-white ring-1 ring-inset ${
+                        <div className="invoice-request-match-result-row-flex-items-start" key={item.label}>
+                          <span className={`invoice-request-match-result-row-mt-0-5 ${
                             isWaiting
-                              ? "text-amber-600 ring-amber-100"
-                              : "text-emerald-600 ring-emerald-100"
+                              ? "ui-text-amber-600-ring-amber-100"
+                              : "ui-text-emerald-600-ring-emerald-100"
                           }`}>
-                            <Icon className="size-3.5" aria-hidden="true" />
+                            <Icon className="ui-size-3-5" aria-hidden="true" />
                           </span>
-                          <div className="min-w-0">
-                            <dt className="text-xs text-slate-400">{item.label}</dt>
-                            <dd className={`mt-1 break-words text-slate-700 ${
-                              item.mono ? "font-mono text-xs" : "text-sm"
+                          <div className="ui-min-w-0">
+                            <dt className="ui-text-xs-text-slate-400">{item.label}</dt>
+                            <dd className={`invoice-request-match-result-dd ${
+                              item.mono ? "ui-font-mono-text-xs" : "ui-text-sm"
                             }`}>
                               {item.value}
                             </dd>
@@ -222,8 +222,8 @@ export function InvoiceRequestMatchResult({
                   </dl>
 
                   {isWaiting ? (
-                    <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-white/80 px-3 py-2.5 text-xs leading-5 text-amber-800">
-                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                    <div className="invoice-request-match-result-row-mt-4">
+                      <AlertTriangle className="invoice-request-match-result-alert-triangle-mt-0-5" aria-hidden="true" />
                       <p>{waitingReason(candidate)}</p>
                     </div>
                   ) : null}
@@ -233,8 +233,8 @@ export function InvoiceRequestMatchResult({
           )}
 
           {titleMismatch && selectedCandidate ? (
-            <div className="mx-4 mb-4 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-800 sm:mx-5 sm:mb-5">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <div className="invoice-request-match-result-row-mx-4">
+              <AlertTriangle className="invoice-request-match-result-alert-triangle-mt-0-5-size-4" aria-hidden="true" />
               <p>
                 申请抬头“{request.title}”与到账户名“{selectedCandidate.counterpartyName}”不一致，
                 请在确认开票前复核。

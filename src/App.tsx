@@ -12,8 +12,10 @@ import { Button } from "./components/ui/button";
 import { useAuth } from "./hooks/useAuth";
 import Login from "./Login";
 import DashboardPage from "./pages/DashboardPage";
+import MeituanMerchantDetailPage from "./pages/MeituanMerchantDetailPage";
 import MeituanMerchantsPage from "./pages/MeituanMerchantsPage";
 import InvoiceFlowConfirmationPage from "./pages/InvoiceFlowConfirmationPage";
+import { MeituanConfirmationPage, MeituanReviewPage } from "./pages/MeituanReviewPages";
 import MeituanInvoiceUploadsPage from "./pages/MeituanInvoiceUploadsPage";
 import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
 import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
@@ -40,7 +42,7 @@ const roleLabels: Record<string, string> = {
 
 function LoadingScreen() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#f4f9fe] text-sm text-slate-500">
+    <div className="app-row">
       正在加载票据系统...
     </div>
   );
@@ -63,20 +65,20 @@ function TicketLayout() {
   const { user, logout } = useAuth();
 
   return (
-    <div className="min-h-screen bg-[#f4f9fe] text-slate-900">
-      <header className="sticky top-0 z-20 border-b border-sky-100 bg-white/95 shadow-[0_1px_12px_rgba(74,144,184,0.08)] backdrop-blur">
-        <div className="mx-auto flex min-h-16 max-w-[1600px] items-center gap-5 px-4 sm:px-6 lg:px-8">
-          <NavLink to="/dashboard" className="flex shrink-0 items-center gap-3" aria-label="返回数据面板">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-sky-100 text-sky-700 ring-1 ring-inset ring-sky-200">
-              <FileCheck2 className="size-5" aria-hidden="true" />
+    <div className="app-container">
+      <header className="app-header">
+        <div className="app-row-mx-auto">
+          <NavLink to="/dashboard" className="app-nav-link" aria-label="返回数据面板">
+            <span className="app-row-flex">
+              <FileCheck2 className="icon-medium" aria-hidden="true" />
             </span>
-            <span className="hidden min-w-0 sm:block">
-              <span className="block text-base font-semibold tracking-tight text-slate-900">票据管理系统</span>
-              <span className="block text-[11px] text-slate-400">Invoice Management</span>
+            <span className="app-label">
+              <span className="app-label-block">票据管理系统</span>
+              <span className="app-label-block-text--11px">Invoice Management</span>
             </span>
           </NavLink>
 
-          <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-2" aria-label="主导航">
+          <nav className="app-nav" aria-label="主导航">
             {navigation.map((item) => {
               const Icon = item.icon;
               return (
@@ -84,11 +86,11 @@ function TicketLayout() {
                   key={item.path}
                   to={item.path}
                   className={({ isActive }) => [
-                    "flex h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2",
-                    isActive ? "bg-sky-100 text-sky-800" : "text-slate-600 hover:bg-sky-50 hover:text-sky-700",
+                    "app-nav-link-flex",
+                    isActive ? "ui-bg-sky-100-text-sky-800" : "app-nav-link-text-slate-600",
                   ].join(" ")}
                 >
-                  <Icon className="size-4" aria-hidden="true" />
+                  <Icon className="icon-small" aria-hidden="true" />
                   {item.label}
                 </NavLink>
               );
@@ -99,36 +101,36 @@ function TicketLayout() {
             <NavLink
               to="/settings"
               className={({ isActive }) => [
-                "flex h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2",
-                isActive ? "bg-sky-100 text-sky-800" : "text-slate-600 hover:bg-sky-50 hover:text-sky-700",
+                "app-nav-link-flex",
+                isActive ? "ui-bg-sky-100-text-sky-800" : "app-nav-link-text-slate-600",
               ].join(" ")}
             >
-              <Settings className="size-4" aria-hidden="true" />
+              <Settings className="icon-small" aria-hidden="true" />
               系统设置
             </NavLink>
           ) : null}
 
-          <div className="flex shrink-0 items-center gap-2 border-l border-sky-100 pl-3 sm:gap-3 sm:pl-5">
-            <div className="hidden text-right md:block">
-              <p className="max-w-36 truncate text-sm font-medium text-slate-700">{user?.name || user?.username}</p>
-              <p className="text-xs text-slate-400">{roleLabels[user?.role || ""] || "系统用户"}</p>
+          <div className="app-row-flex-shrink-0">
+            <div className="app-container-hidden">
+              <p className="app-p">{user?.name || user?.username}</p>
+              <p className="help-text">{roleLabels[user?.role || ""] || "系统用户"}</p>
             </div>
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="text-slate-500 hover:bg-sky-50 hover:text-sky-700"
+              className="app-button"
               onClick={() => void logout()}
               aria-label="退出登录"
               title="退出登录"
             >
-              <LogOut className="size-4" />
+              <LogOut className="icon-small" />
             </Button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <main className="app-main">
         <Outlet />
       </main>
     </div>
@@ -142,8 +144,11 @@ export default function App() {
       <Route element={<RequireAuth><TicketLayout /></RequireAuth>}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard/meituan/detail" element={<MeituanMerchantDetailPage />} />
         <Route path="/dashboard/meituan" element={<MeituanMerchantsPage />} />
         <Route path="/invoices" element={<InvoiceRecordsPage />} />
+        <Route path="/invoices/:invoiceId/meituan-confirm" element={<MeituanConfirmationPage />} />
+        <Route path="/invoices/:invoiceId/meituan-review" element={<MeituanReviewPage />} />
         <Route path="/invoices/meituan" element={<MeituanInvoiceUploadsPage />} />
         <Route path="/invoices/new" element={<ManualInvoicePage />} />
         <Route path="/invoices/:invoiceId/request-confirmation" element={<InvoiceRequestConfirmationPage />} />

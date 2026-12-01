@@ -1,3 +1,4 @@
+import { LIST_PAGE_SIZE } from "../lib/listPagination";
 import { AlertCircle, ArrowLeft, Clock3, RotateCcw } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
@@ -24,10 +25,10 @@ export default function NewRefundRequestPage() {
     setDialogState("submitting");
     try {
       const created = await createMutation.mutateAsync(submission);
-      utils.refund.list.setData(undefined, (records) => [
-        { ...created, matchedInputCount: 0, results: [] },
-        ...(records ?? []).filter((record) => record.id !== created.id),
-      ].slice(0, 500));
+      utils.refund.list.setData({ page: 1 }, (previous) => previous && ({
+        total: previous.total + (previous.items.some((record) => record.id === created.id) ? 0 : 1),
+        items: [{ ...created, matchedInputCount: 0, results: [] }, ...previous.items.filter((record) => record.id !== created.id)].slice(0, LIST_PAGE_SIZE),
+      }));
       void utils.refund.list.invalidate();
       setDialogState("queued");
     } catch {
@@ -48,26 +49,24 @@ export default function NewRefundRequestPage() {
   };
 
   return (
-    <section className="mx-auto max-w-3xl" aria-labelledby="refund-request-title">
-      <div className="mb-5 flex items-center gap-3">
-        <Button type="button" variant="ghost" size="icon" className="rounded-lg text-slate-500 hover:bg-white hover:text-rose-700" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
-          <ArrowLeft className="size-4" />
+    <section className="ui-mx-auto-max-w-3xl" aria-labelledby="refund-request-title">
+      <div className="page-heading page-heading-spaced">
+        <Button type="button" variant="ghost" size="icon" className="new-refund-request-button" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
+          <ArrowLeft className="icon-small" />
         </Button>
-        <div>
-          <h1 id="refund-request-title" className="text-xl font-semibold tracking-tight text-slate-900">批量退款</h1>
-          <p className="mt-1 text-sm text-slate-500">单笔退款按只填写一个订单号的批量任务处理，查找完成后按匹配票据直接进入待审核。</p>
-        </div>
+        <h1 id="refund-request-title" className="page-title">批量退款</h1>
+        <p className="page-heading-description">单笔退款按只填写一个订单号的批量任务处理，查找完成后按匹配票据直接进入待审核。</p>
       </div>
 
-      <form onSubmit={submit} className="overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]">
-        <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-4 sm:px-6">
-          <h2 className="text-base font-semibold text-slate-800">退款订单号</h2>
+      <form onSubmit={submit} className="new-refund-request-form">
+        <div className="new-refund-request-container">
+          <h2 className="section-title">退款订单号</h2>
         </div>
-        <div className="space-y-5 p-5 sm:p-6">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
+        <div className="new-refund-request-container-space-y-5">
+          <div className="ui-space-y-2">
+            <div className="new-refund-request-row">
               <Label htmlFor="refundOrderNos">订单号（每行一个，也可用逗号或分号分隔）</Label>
-              <span className={`text-xs ${orderNos.length > 100 ? "text-rose-600" : "text-slate-400"}`}>{orderNos.length}/100</span>
+              <span className={`ui-text-xs ${orderNos.length > 100 ? "ui-text-rose-600" : "ui-text-slate-400"}`}>{orderNos.length}/100</span>
             </div>
             <textarea
               id="refundOrderNos"
@@ -77,23 +76,23 @@ export default function NewRefundRequestPage() {
               required
               autoComplete="off"
               placeholder={"订单号A\n订单号B\n订单号C"}
-              className="w-full resize-y rounded-lg border border-rose-100 bg-white px-3 py-3 font-mono text-sm outline-none transition focus:border-rose-300 focus:ring-2 focus:ring-rose-200"
+              className="new-refund-request-textarea"
             />
-            <p className="text-xs leading-5 text-slate-400">系统会去除空行和重复值；每个订单号最长100个字符。</p>
+            <p className="help-text">系统会去除空行和重复值；每个订单号最长100个字符。</p>
           </div>
 
           {orderNos.length > 100 || hasTooLongValue ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            <div className="new-refund-request-container-rounded-lg">
               {orderNos.length > 100 ? "单次最多提交100个不同订单号。" : "存在超过100个字符的订单号。"}
             </div>
           ) : null}
           {createMutation.error && dialogState === "idle" ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{createMutation.error.message}</div>
+            <div className="new-refund-request-container-rounded-lg">{createMutation.error.message}</div>
           ) : null}
 
-          <div className="flex justify-end">
-            <Button type="submit" disabled={createMutation.isPending || orderNos.length === 0 || orderNos.length > 100 || hasTooLongValue} className="h-10 min-w-32 bg-rose-600 text-white hover:bg-rose-700">
-              <RotateCcw className="size-4" aria-hidden="true" />
+          <div className="ui-flex-justify-end">
+            <Button type="submit" disabled={createMutation.isPending || orderNos.length === 0 || orderNos.length > 100 || hasTooLongValue} className="new-refund-request-button-h-10">
+              <RotateCcw className="icon-small" aria-hidden="true" />
               {createMutation.isPending ? "提交中..." : `提交 ${orderNos.length || ""} 个订单`}
             </Button>
           </div>
@@ -101,15 +100,15 @@ export default function NewRefundRequestPage() {
       </form>
 
       {dialogState !== "idle" ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4" role="dialog" aria-modal="true" aria-labelledby="refund-queued-title">
-          <div className="w-full max-w-md rounded-2xl border border-rose-100 bg-white p-6 shadow-2xl">
-            <span className={`flex size-11 items-center justify-center rounded-full ring-1 ring-inset ${dialogState === "error" ? "bg-rose-100 text-rose-700 ring-rose-200" : "bg-rose-50 text-rose-600 ring-rose-100"}`}>
-              {dialogState === "error" ? <AlertCircle className="size-5" aria-hidden="true" /> : <Clock3 className={`size-5 ${dialogState === "submitting" ? "animate-pulse" : ""}`} aria-hidden="true" />}
+        <div className="new-refund-request-row-fixed" role="dialog" aria-modal="true" aria-labelledby="refund-queued-title">
+          <div className="new-refund-request-container-w-full">
+            <span className={`new-refund-request-badge ${dialogState === "error" ? "dashboard-icon-bg-rose-100" : "new-refund-request-label"}`}>
+              {dialogState === "error" ? <AlertCircle className="icon-medium" aria-hidden="true" /> : <Clock3 className={`icon-medium ${dialogState === "submitting" ? "ui-animate-pulse" : ""}`} aria-hidden="true" />}
             </span>
-            <h2 id="refund-queued-title" className="mt-4 text-lg font-semibold text-slate-900">
+            <h2 id="refund-queued-title" className="section-title ui-mt-4">
               {dialogState === "submitting" ? "正在提交退款任务" : dialogState === "queued" ? "退款任务已排队" : "退款任务提交失败"}
             </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-500">
+            <p className="new-refund-request-p">
               {dialogState === "submitting"
                 ? "请稍候，系统正在保存任务并确认已进入查找队列。"
                 : dialogState === "queued"
@@ -117,14 +116,14 @@ export default function NewRefundRequestPage() {
                   : createMutation.error?.message || "提交过程中发生异常，请重试。"}
             </p>
             {dialogState === "queued" ? (
-              <div className="mt-6 flex justify-end">
-                <Button type="button" className="bg-rose-600 text-white hover:bg-rose-700" onClick={() => navigate("/refunds", { replace: true })}>确认</Button>
+              <div className="invoice-flow-confirmation-row-mt-6-flex">
+                <Button type="button" className="new-refund-request-button-bg-rose-600" onClick={() => navigate("/refunds", { replace: true })}>确认</Button>
               </div>
             ) : null}
             {dialogState === "error" ? (
-              <div className="mt-6 flex justify-end gap-3">
+              <div className="invoice-flow-confirmation-row-mt-6">
                 <Button type="button" variant="outline" onClick={() => setDialogState("idle")}>关闭</Button>
-                <Button type="button" disabled={!pendingSubmission || createMutation.isPending} className="bg-rose-600 text-white hover:bg-rose-700" onClick={() => pendingSubmission && void submitRequest(pendingSubmission)}>重试</Button>
+                <Button type="button" disabled={!pendingSubmission || createMutation.isPending} className="new-refund-request-button-bg-rose-600" onClick={() => pendingSubmission && void submitRequest(pendingSubmission)}>重试</Button>
               </div>
             ) : null}
           </div>

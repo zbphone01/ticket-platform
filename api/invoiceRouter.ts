@@ -1,4 +1,4 @@
-import { issueMeituanInvoice, getMeituanLines, listMeituanUploads, uploadMeituanFile } from "./lib/meituanUploads";
+import { processMeituanRequest, getMeituanLines, listMeituanUploads, uploadMeituanFile } from "./lib/meituanUploads";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -153,7 +153,7 @@ function businessError(error: unknown): never {
 }
 
 export const invoiceRouter = createRouter({
-  issueMeituanInvoice,
+  processMeituanRequest,
   listMeituanUploads,
   uploadMeituanFile,
   create: authedQuery
@@ -188,7 +188,7 @@ export const invoiceRouter = createRouter({
       }
     }),
 
-  list: authedQuery.query(() => listInvoiceRequests()),
+  list: authedQuery.input(z.object({ page: z.number().int().positive().max(2147483647) })).query(({ input }) => listInvoiceRequests(input.page)),
 
   detail: authedQuery
     .input(z.object({ id: z.number().int().positive() }))
@@ -198,7 +198,9 @@ export const invoiceRouter = createRouter({
         ? await getInvoiceOrderRequestDetail(input.id)
         : await getInvoiceRequestDetail(input.id);
       if (!detail) throw new TRPCError({ code: "NOT_FOUND", message: "开票申请不存在" });
-      return { ...detail, meituanLines: method === "meituan" ? await getMeituanLines(input.id) : null };
+      const lines = method === "meituan" ? await getMeituanLines(input.id) : null;
+      return { ...detail, meituanLines: detail.status === "invoice_success" && lines
+        ? lines.filter(line => !line.excluded && !line.reason) : lines };
     }),
 
   confirmFlow: authedQuery
@@ -209,7 +211,7 @@ export const invoiceRouter = createRouter({
     }))
     .mutation(async ({ input, ctx }) => {
       try {
-        if (await getInvoiceRequestMethod(input.requestId) === "order") {
+        if (await getInvoiceRequestMethod(input.requestId) !== "bank_flow") {
           throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不能确认银行流水");
         }
         const confirmed = await confirmInvoiceCandidate(
@@ -247,6 +249,7 @@ export const invoiceRouter = createRouter({
     .mutation(async ({ input, ctx }) => {
       try {
         const method = await getInvoiceRequestMethod(input.requestId);
+        if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "美团开票不使用匹配队列" });
         if (method === "order") {
           await retryInvoiceOrderMatch(input.requestId, Number(ctx.user.id));
           wakeInvoiceOrderLookupWorker();
@@ -279,7 +282,9 @@ export const invoiceRouter = createRouter({
     .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       try {
-        return await getInvoiceRequestMethod(input.requestId) === "order"
+        const method = await getInvoiceRequestMethod(input.requestId);
+        if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "请使用美团开票页面" });
+        return method === "order"
           ? await cancelInvoiceOrderRequest(input.requestId, Number(ctx.user.id))
           : await cancelInvoiceRequest(input.requestId, Number(ctx.user.id));
       } catch (error) {
@@ -294,7 +299,9 @@ export const invoiceRouter = createRouter({
         throw new TRPCError({ code: "FORBIDDEN", message: "只有财务人员或管理员可以驳回开票" });
       }
       try {
-        return await getInvoiceRequestMethod(input.requestId) === "order"
+        const method = await getInvoiceRequestMethod(input.requestId);
+        if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "请使用美团开票页面" });
+        return method === "order"
           ? await rejectInvoiceOrderReview(input.requestId, Number(ctx.user.id))
           : await rejectInvoiceReview(input.requestId, Number(ctx.user.id));
       } catch (error) {
@@ -315,7 +322,9 @@ export const invoiceRouter = createRouter({
         throw new TRPCError({ code: "FORBIDDEN", message: "只有财务人员或管理员可以确认开票" });
       }
       try {
-        return await getInvoiceRequestMethod(input.requestId) === "order"
+        const method = await getInvoiceRequestMethod(input.requestId);
+        if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "请使用美团开票页面" });
+        return method === "order"
           ? await markInvoiceOrderIssued(
             input.requestId,
             Number(ctx.user.id),

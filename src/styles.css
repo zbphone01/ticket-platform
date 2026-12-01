@@ -66,3 +66,654 @@ nav {
 nav::-webkit-scrollbar {
   display: none;
 }
+
+html {
+  scrollbar-gutter: stable;
+}
+
+@media (width < 1366px) {
+  html:has(.invoice-records-page),
+  body:has(.invoice-records-page),
+  .app-container:has(.invoice-records-page) { min-height: 0; }
+}
+
+/* 全站页面与组件样式 */
+@layer components {
+
+  /* 通用样式 */
+  .page-heading {
+    @apply grid min-w-0 max-w-full items-center gap-x-3;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .page-heading-spaced { @apply mb-5; }
+  .page-heading-title-row { @apply flex min-w-0 items-center gap-2; }
+  .page-heading-description { @apply col-start-2 mt-1 text-sm text-slate-500; }
+  .page-title { @apply text-xl font-semibold tracking-tight text-slate-900; }
+  .section-title { @apply text-base font-semibold tracking-tight text-slate-800; }
+  .table-heading { @apply bg-slate-50/80 text-xs font-medium text-slate-500; }
+  .table-value { @apply text-sm tabular-nums text-right text-slate-600; }
+  .table-name { @apply text-sm font-medium text-slate-700; }
+  .table-value-emphasis { @apply text-sm font-semibold tabular-nums text-right text-sky-700; }
+  .table-total { @apply text-sm font-semibold tabular-nums text-right text-slate-700; }
+  .table-cell-id { @apply font-mono text-xs text-slate-600; }
+  .help-text { @apply text-xs leading-5 text-slate-400; }
+  .panel { @apply overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_12px_34px_rgba(69,135,173,0.07)]; }
+  .status-pending-review { @apply bg-amber-50 text-amber-700 ring-amber-200; }
+  .icon-small { @apply size-4; }
+  .icon-medium { @apply size-5; }
+  .table-scroll { @apply overflow-x-auto; }
+  .review-actions { @apply sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(48,93,125,0.14)] backdrop-blur sm:px-6; }
+
+  /* src/components/ui/alert.tsx */
+  .alert-alert-variants { @apply relative w-full rounded-lg border px-4 py-3 text-sm grid has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current; }
+  .ui-bg-card-text-card-foreground { @apply bg-card text-card-foreground; }
+  .alert-destructive { @apply text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90; }
+  .alert-container { @apply col-start-2 line-clamp-1 min-h-4 font-medium tracking-tight; }
+  .alert-grid { @apply text-muted-foreground col-start-2 grid justify-items-start gap-1 text-sm [&_p]:leading-relaxed; }
+
+  /* src/components/ui/button.tsx */
+  .button-base { @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_:where(svg:not([class]))]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]; }
+  .button-default { @apply bg-primary text-primary-foreground hover:bg-primary/90; }
+  .button-destructive { @apply bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60; }
+  .button-outline { @apply border bg-background hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50; }
+  .button-secondary { @apply bg-secondary text-secondary-foreground hover:bg-secondary/80; }
+  .button-ghost { @apply hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50; }
+  .button-link { @apply text-primary underline-offset-4 hover:underline; }
+  .button-size-default { @apply h-9 px-4 py-2 has-[>svg]:px-3; }
+  .button-sm { @apply h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5; }
+  .button-lg { @apply h-10 rounded-md px-6 has-[>svg]:px-4; }
+  .ui-size-9 { @apply size-9; }
+  .ui-size-8 { @apply size-8; }
+  .ui-size-10 { @apply size-10; }
+
+  /* src/components/ui/card.tsx */
+  .card-row { @apply bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm; }
+  .card-grid { @apply grid auto-rows-min grid-rows-[auto_auto] items-start gap-2 px-6; }
+  .ui-leading-none-font-semibold { @apply leading-none font-semibold; }
+  .ui-text-muted-foreground-text-sm { @apply text-muted-foreground text-sm; }
+  .card-container { @apply col-start-2 row-span-2 row-start-1 self-start justify-self-end; }
+  .ui-px-6 { @apply px-6; }
+  .card-row-flex { @apply flex items-center px-6; }
+
+  /* src/components/ui/input.tsx */
+  .form-input { @apply file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm; }
+  .input-input-focus-visible-border-ring { @apply focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]; }
+
+  /* src/components/ui/label.tsx */
+  .label-label-primitive-root { @apply flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50; }
+
+  /* src/App.tsx */
+  .app-row { @apply flex min-h-screen items-center justify-center bg-[#f4f9fe] text-sm text-slate-500; }
+  .app-container { @apply min-h-screen bg-[#f4f9fe] text-slate-900; }
+  .app-header { @apply sticky top-0 z-20 border-b border-sky-100 bg-white/95 shadow-[0_1px_12px_rgba(74,144,184,0.08)] backdrop-blur; }
+  .app-row-mx-auto { @apply mx-auto flex min-h-16 max-w-[1600px] items-center gap-5 px-4 sm:px-6 lg:px-8; }
+  .app-nav-link { @apply flex shrink-0 items-center gap-3; }
+  .app-row-flex { @apply flex size-9 items-center justify-center rounded-xl bg-sky-100 text-sky-700 ring-1 ring-inset ring-sky-200; }
+  .app-label { @apply hidden min-w-0 sm:block; }
+  .app-label-block { @apply block text-base font-semibold tracking-tight text-slate-900; }
+  .app-label-block-text--11px { @apply block text-[11px] text-slate-400; }
+  .app-nav { @apply flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-2; }
+  .app-nav-link-flex { @apply flex h-10 shrink-0 items-center gap-2 rounded-lg px-3.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2; }
+  .ui-bg-sky-100-text-sky-800 { @apply bg-sky-100 text-sky-800; }
+  .app-nav-link-text-slate-600 { @apply text-slate-600 hover:bg-sky-50 hover:text-sky-700; }
+  .app-row-flex-shrink-0 { @apply flex shrink-0 items-center gap-2 border-l border-sky-100 pl-3 sm:gap-3 sm:pl-5; }
+  .app-container-hidden { @apply hidden text-right md:block; }
+  .app-p { @apply max-w-36 truncate text-sm font-medium text-slate-700; }
+  .app-button { @apply text-slate-500 hover:bg-sky-50 hover:text-sky-700; }
+  .app-main { @apply mx-auto max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8; }
+
+  /* src/components/DashboardYearSelect.tsx */
+  .dashboard-year-select-label { @apply flex h-8 items-center gap-2 rounded-full border border-sky-200 bg-white px-3 text-xs text-slate-600 shadow-sm; }
+  .ui-size-3-5-text-sky-600 { @apply size-3.5 text-sky-600; }
+  .ui-font-medium { @apply font-medium; }
+  .ui-relative { @apply relative; }
+  .dashboard-year-select-select { @apply cursor-pointer appearance-none bg-transparent py-1 pr-5 font-semibold text-sky-700 outline-none; }
+  .dashboard-year-select-chevron-down { @apply pointer-events-none absolute right-0 top-1/2 size-3 -translate-y-1/2 text-sky-500; }
+
+  /* src/components/InvoiceApplicantInformation.tsx */
+  .invoice-applicant-information-section { @apply overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]; }
+  .invoice-applicant-information-container { @apply border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6; }
+  .invoice-applicant-information-h2 { @apply flex items-center gap-2; }
+  .ui-size-4-text-sky-600 { @apply size-4 text-sky-600; }
+  .invoice-applicant-information-p { @apply mt-1 text-xs text-slate-500; }
+  .invoice-applicant-information-dl { @apply grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3; }
+  .ui-sm-col-span-2-lg-col-span-3 { @apply sm:col-span-2 lg:col-span-3; }
+  .invoice-applicant-information-dt { @apply flex items-center gap-1.5 text-xs text-slate-400; }
+  .ui-size-3-5 { @apply size-3.5; }
+  .invoice-applicant-information-dd { @apply mt-1.5 whitespace-pre-wrap break-words text-sm text-slate-700; }
+  .invoice-applicant-information-dd-mt-2 { @apply mt-2 text-sm text-slate-700; }
+  .ui-text-slate-400 { @apply text-slate-400; }
+  .invoice-applicant-information-row { @apply flex h-28 w-full max-w-sm items-center justify-center rounded-xl border border-dashed border-sky-100 bg-sky-50/40 text-xs text-slate-400; }
+  .invoice-applicant-information-a { @apply block w-fit max-w-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-sky-400; }
+  .ui-hidden { @apply hidden; }
+  .invoice-applicant-information-img { @apply max-h-72 max-w-full rounded-xl border border-sky-100 bg-slate-50 object-contain shadow-sm transition-shadow group-hover:shadow-md; }
+  .invoice-applicant-information-label { @apply mt-2 block text-xs text-sky-600; }
+
+  /* src/components/InvoicePreviewModal.tsx */
+  .ticket-preview-columns { @apply grid-cols-[90px_minmax(220px,1fr)_70px_70px_100px_130px_minmax(220px,1fr)]; }
+  .invoice-preview-modal-container { @apply min-w-[920px] font-serif text-[13px] text-[#2f2722]; }
+  .invoice-preview-modal-grid { @apply grid grid-cols-2 gap-10 px-1 pb-2 leading-5; }
+  .ui-flex-gap-1 { @apply flex gap-1; }
+  .ui-text--a75f3b { @apply text-[#a75f3b]; }
+  .ui-tabular-nums { @apply tabular-nums; }
+  .ui-min-w--280px--justify-self-end { @apply min-w-[280px] justify-self-end; }
+  .invoice-preview-modal-container-overflow-hidden { @apply overflow-hidden border-2 border-[#b67855] bg-[#fffdf9] shadow-[0_8px_24px_rgba(110,72,47,0.08)]; }
+  .ui-grid { @apply grid; }
+  .invoice-preview-modal-container-bg--fffaf4 { @apply bg-[#fffaf4] text-center text-[#a75f3b]; }
+  .invoice-preview-modal-container-border-b { @apply border-b border-[#c98c68] px-2 py-2 font-medium; }
+  .ui-border-r { @apply border-r; }
+  .ui-grid-min-h--190px { @apply grid min-h-[190px]; }
+  .ui-border-r-border--c98c68 { @apply border-r border-[#c98c68]; }
+  .ui-px-2-py-2 { @apply px-2 py-2; }
+  .ui-text-center { @apply text-center; }
+  .ui-text-right-tabular-nums { @apply text-right tabular-nums; }
+  .invoice-preview-modal-container-break-all { @apply break-all whitespace-normal leading-5; }
+  .invoice-preview-modal-grid-grid { @apply grid grid-cols-2 border-t border-[#c98c68]; }
+  .invoice-preview-modal-row { @apply flex items-center gap-3 px-3 py-2; }
+  .ui-shrink-0-text--a75f3b { @apply shrink-0 text-[#a75f3b]; }
+  .ui-text-base { @apply text-base; }
+  .invoice-preview-modal-row-flex { @apply flex items-center justify-center gap-2 px-3 py-2; }
+  .ui-text-base-tabular-nums { @apply text-base tabular-nums; }
+  .invoice-preview-modal-grid-grid-min-h--150px { @apply grid min-h-[150px] grid-cols-[56px_1fr] border-t border-[#c98c68]; }
+  .invoice-preview-modal-row-flex-flex-col { @apply flex flex-col items-center justify-center gap-1 text-[#a75f3b]; }
+  .invoice-preview-modal-container-whitespace-pre-line { @apply whitespace-pre-line px-5 py-3; }
+  .invoice-preview-modal-grid-grid-grid-cols--1-5fr-0-8fr-0-6fr { @apply grid grid-cols-[1.5fr_0.8fr_0.6fr] gap-8 px-1 pt-2; }
+  .invoice-preview-modal-row-fixed { @apply fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]; }
+  .invoice-preview-modal-section { @apply max-h-[calc(100vh-2rem)] w-full max-w-[1180px] overflow-y-auto rounded-2xl bg-white shadow-2xl; }
+  .invoice-preview-modal-row-flex-items-start { @apply flex items-start justify-between border-b border-slate-100 px-5 py-4; }
+  .invoice-preview-modal-h2 { @apply text-base font-semibold text-slate-800; }
+  .invoice-preview-modal-button { @apply rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500; }
+  .invoice-preview-modal-table-frame { @apply overflow-x-auto p-4 sm:p-6; }
+
+  /* src/components/InvoicePreviewSection.tsx */
+  .invoice-preview-section-section { @apply overflow-hidden rounded-2xl border bg-white shadow-sm; }
+  .ui-mt-5-border-rose-100 { @apply mt-5 border-rose-100; }
+  .ui-mt-5-border-sky-100 { @apply mt-5 border-sky-100; }
+  .ui-border-sky-100 { @apply border-sky-100; }
+  .invoice-preview-section-row { @apply flex flex-wrap items-center justify-between gap-4 border-b px-5 py-4 sm:px-6; }
+  .ui-border-rose-100-bg-rose-50-50 { @apply border-rose-100 bg-rose-50/50; }
+  .ui-border-sky-100-bg-sky-50-50 { @apply border-sky-100 bg-sky-50/50; }
+  .invoice-preview-section-row-flex { @apply flex items-center gap-2 text-sm text-slate-600; }
+  .invoice-preview-section-label { @apply rounded-md border border-sky-100 bg-slate-50 px-3 py-2 font-semibold; }
+  .invoice-preview-section-badge { @apply rounded-full bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700; }
+
+  /* src/components/InvoiceRequestMatchResult.tsx */
+  .invoice-request-match-result-grid { @apply grid gap-5 p-5 sm:p-6 lg:grid-cols-[0.9fr_1.1fr]; }
+  .invoice-request-match-result-container { @apply rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5; }
+  .invoice-request-match-result-row { @apply mb-4 flex items-center gap-2; }
+  .invoice-request-match-result-row-flex { @apply flex size-8 items-center justify-center rounded-lg bg-white text-slate-500 ring-1 ring-inset ring-slate-200; }
+  .invoice-request-match-result-h3 { @apply text-sm font-semibold text-slate-800; }
+  .ui-mt-0-5 { @apply mt-0.5; }
+  .invoice-request-match-result-dl { @apply grid gap-x-6 gap-y-4 sm:grid-cols-2; }
+  .ui-text-xs-text-slate-400 { @apply text-xs text-slate-400; }
+  .invoice-request-match-result-dd { @apply mt-1 break-words text-slate-700; }
+  .ui-font-mono-text-xs { @apply font-mono text-xs; }
+  .ui-text-sm { @apply text-sm; }
+  .invoice-request-match-result-dd-font-semibold { @apply font-semibold tabular-nums text-slate-900; }
+  .invoice-request-match-result-container-overflow-hidden { @apply overflow-hidden rounded-xl border; }
+  .ui-border-amber-200-bg-amber-50-30 { @apply border-amber-200 bg-amber-50/30; }
+  .ui-border-emerald-200-bg-emerald-50-30 { @apply border-emerald-200 bg-emerald-50/30; }
+  .invoice-request-match-result-row-flex-items-center { @apply flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-5; }
+  .ui-border-amber-100-bg-amber-50 { @apply border-amber-100 bg-amber-50; }
+  .ui-border-emerald-100-bg-emerald-50 { @apply border-emerald-100 bg-emerald-50; }
+  .ui-size-4-text-amber-600 { @apply size-4 text-amber-600; }
+  .ui-size-4-text-emerald-600 { @apply size-4 text-emerald-600; }
+  .ui-text-sm-font-semibold { @apply text-sm font-semibold; }
+  .ui-text-amber-800 { @apply text-amber-800; }
+  .ui-text-emerald-800 { @apply text-emerald-800; }
+  .invoice-request-match-result-badge { @apply rounded-full bg-white px-2.5 py-1 text-xs font-medium ring-1 ring-inset; }
+  .ui-text-amber-700-ring-amber-200 { @apply text-amber-700 ring-amber-200; }
+  .ui-text-emerald-700-ring-emerald-200 { @apply text-emerald-700 ring-emerald-200; }
+  .invoice-request-match-result-row-flex-min-h-48 { @apply flex min-h-48 items-center justify-center p-5; }
+  .ui-max-w-sm-text-center { @apply max-w-sm text-center; }
+  .invoice-request-match-result-alert-triangle { @apply mx-auto size-6 text-amber-500; }
+  .invoice-request-match-result-p { @apply mt-3 text-sm font-medium text-amber-800; }
+  .invoice-request-match-result-p-mt-1 { @apply mt-1 text-xs leading-5 text-amber-700; }
+  .ui-divide-y-divide-slate-100 { @apply divide-y divide-slate-100; }
+  .ui-p-4-sm-p-5 { @apply p-4 sm:p-5; }
+  .invoice-request-match-result-row-flex-items-start { @apply flex items-start gap-3; }
+  .invoice-request-match-result-row-mt-0-5 { @apply mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-white ring-1 ring-inset; }
+  .ui-text-amber-600-ring-amber-100 { @apply text-amber-600 ring-amber-100; }
+  .ui-text-emerald-600-ring-emerald-100 { @apply text-emerald-600 ring-emerald-100; }
+  .ui-min-w-0 { @apply min-w-0; }
+  .invoice-request-match-result-row-mt-4 { @apply mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-white/80 px-3 py-2.5 text-xs leading-5 text-amber-800; }
+  .invoice-request-match-result-alert-triangle-mt-0-5 { @apply mt-0.5 size-3.5 shrink-0 text-amber-600; }
+  .invoice-request-match-result-row-mx-4 { @apply mx-4 mb-4 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-800 sm:mx-5 sm:mb-5; }
+  .invoice-request-match-result-alert-triangle-mt-0-5-size-4 { @apply mt-0.5 size-4 shrink-0 text-amber-600; }
+
+  /* src/components/InvoiceReviewActions.tsx */
+  .invoice-review-actions-row { @apply ml-auto flex items-center gap-3; }
+  .invoice-review-actions-button { @apply h-10 min-w-28 border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:text-rose-700; }
+  .invoice-review-actions-button-h-10 { @apply h-10 min-w-28 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700; }
+  .invoice-review-actions-p { @apply w-full text-right text-xs text-rose-600; }
+  .invoice-review-actions-p-w-full { @apply w-full text-right text-xs text-amber-600; }
+
+  /* src/components/ListPagination.tsx */
+  .list-pagination-nav { @apply flex w-full flex-wrap items-center justify-between gap-2 p-2; }
+  :where(:not(.ui-space-y-4)) > .list-pagination-nav { @apply mt-4; }
+  .ui-text-sm-text-muted-foreground { @apply text-sm text-muted-foreground; }
+  .list-pagination-row { @apply ml-auto flex flex-wrap items-center justify-end gap-1; }
+
+  /* src/Login.tsx */
+  .login-row { @apply flex min-h-screen items-center justify-center px-4 py-10; }
+  .ui-w-full-max-w-md { @apply w-full max-w-md; }
+  .ui-mb-8-text-center { @apply mb-8 text-center; }
+  .login-p { @apply mt-2 text-sm text-sky-800/55; }
+  .login-card { @apply gap-5 border-sky-100 bg-white/95 shadow-[0_20px_60px_rgba(71,133,170,0.14)] backdrop-blur; }
+  .ui-text-lg-text-slate-800 { @apply text-lg text-slate-800; }
+  .ui-space-y-4 { @apply space-y-4; }
+  .ui-border-red-100-bg-red-50-70 { @apply border-red-100 bg-red-50/70; }
+  .ui-space-y-2 { @apply space-y-2; }
+  .login-input { @apply border-sky-100 focus-visible:border-sky-400 focus-visible:ring-sky-200; }
+  .login-button { @apply w-full bg-sky-600 text-white hover:bg-sky-700 focus-visible:ring-sky-300; }
+  .ui-size-4-animate-spin { @apply size-4 animate-spin; }
+  .ui-w-full-text-slate-500 { @apply w-full text-slate-500; }
+  .login-p-mt-6 { @apply mt-6 text-center text-xs text-sky-900/40; }
+
+  /* src/pages/DashboardPage.tsx */
+  .dashboard-icon { @apply bg-sky-100 text-sky-700 ring-sky-200; }
+  .ui-bg-sky-100 { @apply bg-sky-100; }
+  .ui-text-sky-950 { @apply text-sky-950; }
+  .dashboard-icon-bg-emerald-100 { @apply bg-emerald-100 text-emerald-700 ring-emerald-200; }
+  .ui-bg-emerald-100 { @apply bg-emerald-100; }
+  .ui-text-emerald-950 { @apply text-emerald-950; }
+  .dashboard-icon-bg-amber-100 { @apply bg-amber-100 text-amber-700 ring-amber-200; }
+  .ui-bg-amber-100 { @apply bg-amber-100; }
+  .ui-text-amber-950 { @apply text-amber-950; }
+  .dashboard-icon-bg-rose-100 { @apply bg-rose-100 text-rose-700 ring-rose-200; }
+  .ui-bg-rose-100 { @apply bg-rose-100; }
+  .ui-text-rose-950 { @apply text-rose-950; }
+  .dashboard-header { @apply flex items-start gap-3 border-b border-slate-100 px-5 py-5 sm:px-6; }
+  .dashboard-row { @apply flex size-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset; }
+  .ui-mt-1 { @apply mt-1; }
+  .dashboard-table { @apply w-full min-w-[760px] border-collapse text-left; }
+  .ui-px-6-py-3-5 { @apply px-6 py-3.5; }
+  .dashboard-th { @apply px-5 py-3.5 text-right; }
+  .dashboard-th-px-6 { @apply px-6 py-3.5 text-right; }
+  .dashboard-td { @apply px-6 py-8 text-center text-sm text-slate-400; }
+  .dashboard-tr { @apply relative transition-colors hover:bg-sky-50/40; }
+  .summary-end-cell { @apply whitespace-nowrap px-6 py-4; }
+  .dashboard-link { @apply text-inherit no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-sky-600; }
+  .summary-number-cell { @apply whitespace-nowrap px-5 py-4; }
+  .dashboard-tr-border-t { @apply border-t border-sky-100 bg-sky-50/60; }
+  .dashboard-td-px-6 { @apply px-6 py-4 text-sm font-semibold text-slate-700; }
+  .dashboard-row-mb-6 { @apply mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between; }
+  .dashboard-row-flex { @apply flex flex-wrap items-center gap-2 self-start sm:justify-end sm:self-auto; }
+  .dashboard-grid { @apply grid gap-4 md:grid-cols-3; }
+  .dashboard-article { @apply relative isolate overflow-hidden rounded-2xl border border-sky-100 bg-white px-5 py-5 shadow-[0_10px_30px_rgba(69,135,173,0.06)] sm:px-6; }
+  .dashboard-badge { @apply absolute -right-8 -top-10 -z-10 size-32 rounded-full opacity-45 blur-2xl; }
+  .dashboard-row-flex-items-start { @apply flex items-start justify-between gap-4; }
+  .dashboard-p { @apply text-sm font-medium text-slate-500; }
+  .dashboard-p-mt-3 { @apply mt-3 text-3xl font-semibold tracking-tight tabular-nums; }
+  .dashboard-label { @apply ml-1.5 text-sm font-medium text-slate-400; }
+  .ui-mt-3-text-xs { @apply mt-3 text-xs; }
+  .ui-text-rose-500 { @apply text-rose-500; }
+  .dashboard-row-flex-size-11 { @apply flex size-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset; }
+  .ui-mt-6-space-y-6 { @apply mt-6 space-y-6; }
+  .dashboard-summary-table { @apply bg-violet-50 text-violet-600 ring-violet-100; }
+  .dashboard-summary-table-bg-emerald-50 { @apply bg-emerald-50 text-emerald-600 ring-emerald-100; }
+
+  /* src/pages/InvoiceFlowConfirmationPage.tsx */
+  .invoice-flow-confirmation-field-class-name { @apply h-10 border-sky-100 bg-white focus-visible:border-sky-400 focus-visible:ring-sky-100; }
+  .ui-text-slate-700 { @apply text-slate-700; }
+  .invoice-flow-confirmation-label { @apply ml-1.5 text-xs font-normal text-slate-400; }
+  .feedback-loading { @apply py-16 text-center text-sm text-slate-500; }
+  .feedback-error { @apply rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700; }
+  .ui-mx-auto-max-w--1280px { @apply mx-auto max-w-[1280px]; }
+  .invoice-flow-confirmation-row { @apply mb-5 flex flex-wrap items-center justify-between gap-4; }
+  .invoice-flow-confirmation-row-flex { @apply flex items-center gap-3; }
+  .invoice-flow-confirmation-button { @apply rounded-lg text-slate-500 hover:bg-white hover:text-sky-700; }
+  .invoice-flow-confirmation-badge { @apply inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700 ring-1 ring-inset ring-violet-200; }
+  .invoice-flow-confirmation-p { @apply mt-1 text-sm text-slate-500; }
+  .invoice-flow-confirmation-container-rounded-lg { @apply rounded-lg border border-sky-100 bg-white px-3 py-2 text-xs text-slate-500 shadow-sm; }
+  .invoice-flow-confirmation-label-ml-1 { @apply ml-1 font-mono font-medium text-slate-700; }
+  .invoice-flow-confirmation-grid { @apply grid gap-5 p-5 sm:p-6 lg:grid-cols-2; }
+  .invoice-flow-confirmation-dd { @apply mt-1 text-sm text-slate-700; }
+  .invoice-flow-confirmation-container-rounded-xl-border { @apply rounded-xl border border-sky-200 bg-sky-50/40 p-4 sm:p-5; }
+  .invoice-flow-confirmation-row-mb-4 { @apply mb-4 flex flex-wrap items-center justify-between gap-2; }
+  .invoice-flow-confirmation-row-flex-size-8 { @apply flex size-8 items-center justify-center rounded-lg bg-white text-sky-600 ring-1 ring-inset ring-sky-100; }
+  .invoice-flow-confirmation-badge-rounded-full { @apply rounded-full bg-white px-2.5 py-1 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-200; }
+  .invoice-flow-confirmation-dd-mt-1 { @apply mt-1 font-mono text-xs text-slate-700; }
+  .invoice-flow-confirmation-row-mt-5 { @apply mt-5 flex items-start gap-2 rounded-lg border border-sky-200 bg-white/80 px-3 py-2.5 text-xs leading-5 text-sky-800; }
+  .invoice-flow-confirmation-alert-triangle { @apply mt-0.5 size-3.5 shrink-0 text-sky-600; }
+  .invoice-flow-confirmation-section { @apply mt-5 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-[0_10px_30px_rgba(69,135,173,0.06)]; }
+  .invoice-flow-confirmation-row-flex-flex-wrap { @apply flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6; }
+  .invoice-flow-confirmation-badge-rounded-full-bg-white { @apply rounded-full bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-sky-100; }
+  .invoice-flow-confirmation-fieldset { @apply space-y-3 p-5 sm:p-6; }
+  .ui-sr-only { @apply sr-only; }
+  .invoice-flow-confirmation-label-block { @apply block rounded-xl border p-4 transition sm:p-5; }
+  .invoice-flow-confirmation-label-cursor-pointer { @apply cursor-pointer border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/20 has-[:checked]:border-sky-500 has-[:checked]:bg-sky-50/60 has-[:checked]:shadow-[0_8px_24px_rgba(14,165,233,0.08)] has-[:checked]:ring-1 has-[:checked]:ring-sky-200; }
+  .invoice-flow-confirmation-label-cursor-not-allowed { @apply cursor-not-allowed border-slate-200 bg-slate-50/70 opacity-75; }
+  .invoice-flow-confirmation-row-flex-items-start { @apply flex items-start gap-4; }
+  .invoice-flow-confirmation-badge-mt-0-5 { @apply mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-slate-300 bg-white transition group-has-[:checked]:border-sky-600; }
+  .invoice-flow-confirmation-badge-size-2 { @apply size-2 rounded-full bg-sky-600 opacity-0 transition group-has-[:checked]:opacity-100; }
+  .ui-min-w-0-flex-1 { @apply min-w-0 flex-1; }
+  .invoice-flow-confirmation-row-flex-flex-wrap-items-start { @apply flex flex-wrap items-start justify-between gap-3; }
+  .invoice-flow-confirmation-row-flex-min-w-0 { @apply flex min-w-0 items-center gap-2; }
+  .invoice-flow-confirmation-row-flex-size-8-shrink-0 { @apply flex size-8 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-500 ring-1 ring-inset ring-slate-200 group-has-[:checked]:bg-sky-600 group-has-[:checked]:text-white group-has-[:checked]:ring-sky-600; }
+  .invoice-flow-confirmation-p-mt-0-5 { @apply mt-0.5 truncate font-mono; }
+  .invoice-flow-confirmation-badge-rounded-full-px-2-5 { @apply rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset; }
+  .invoice-flow-confirmation-label-bg-emerald-50 { @apply bg-emerald-50 text-emerald-700 ring-emerald-200; }
+  .invoice-flow-confirmation-label-bg-rose-50 { @apply bg-rose-50 text-rose-700 ring-rose-200; }
+  .invoice-flow-confirmation-label-bg-slate-100 { @apply bg-slate-100 text-slate-500 ring-slate-200; }
+  .invoice-flow-confirmation-dl { @apply mt-4 grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6; }
+  .invoice-flow-confirmation-dd-mt-1-text-sm { @apply mt-1 text-sm tabular-nums; }
+  .ui-font-semibold-text-slate-900 { @apply font-semibold text-slate-900; }
+  .invoice-flow-confirmation-grid-grid { @apply grid gap-5 p-5 sm:grid-cols-2 sm:p-6; }
+  .invoice-flow-confirmation-building2 { @apply pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400; }
+  .ui-pl-9 { @apply pl-9; }
+  .ui-uppercase { @apply uppercase; }
+  .invoice-flow-confirmation-input { @apply h-10 cursor-not-allowed border-slate-200 bg-slate-50 text-slate-500 focus-visible:border-slate-200 focus-visible:ring-0; }
+  .ui-sm-col-span-2 { @apply sm:col-span-2; }
+  .invoice-flow-confirmation-map-pin { @apply pointer-events-none absolute left-3 top-3 size-4 text-slate-400; }
+  .invoice-flow-confirmation-textarea { @apply w-full resize-y rounded-md border border-sky-100 bg-white py-2.5 pl-9 pr-3 text-sm leading-6 text-slate-700 outline-none transition-[color,box-shadow] placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100; }
+  .invoice-flow-confirmation-button-h-10 { @apply h-10 min-w-24 border-slate-200 bg-white text-slate-600 hover:bg-slate-50; }
+  .confirmation-submit { @apply h-10 min-w-32 bg-sky-600 text-white shadow-sm hover:bg-sky-700; }
+  .invoice-flow-confirmation-row-fixed { @apply fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[1px]; }
+  .invoice-flow-confirmation-container-w-full { @apply w-full max-w-md rounded-2xl border border-rose-100 bg-white p-6 shadow-[0_24px_70px_rgba(15,23,42,0.22)]; }
+  .invoice-flow-confirmation-badge-flex { @apply flex size-10 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200; }
+  .invoice-flow-confirmation-p-mt-2 { @apply mt-2 text-sm leading-6 text-slate-600; }
+  .invoice-flow-confirmation-p-mt-4 { @apply mt-4 rounded-lg border border-rose-100 bg-rose-50 px-3 py-2.5 text-sm text-rose-700; }
+  .invoice-flow-confirmation-row-mt-6 { @apply mt-6 flex justify-end gap-3; }
+  .invoice-flow-confirmation-button-h-10-min-w-24 { @apply h-10 min-w-24 bg-rose-600 text-white hover:bg-rose-700; }
+  .invoice-flow-confirmation-container-w-full-max-w-md { @apply w-full max-w-md rounded-2xl border border-amber-100 bg-white p-6 shadow-[0_24px_70px_rgba(15,23,42,0.22)]; }
+  .invoice-flow-confirmation-badge-flex-size-10 { @apply flex size-10 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200; }
+  .invoice-flow-confirmation-row-mt-6-flex { @apply mt-6 flex justify-end; }
+  .invoice-flow-confirmation-button-h-10-min-w-24-bg-sky-600 { @apply h-10 min-w-24 bg-sky-600 text-white hover:bg-sky-700; }
+
+  /* src/pages/InvoiceOrderConfirmationPage.tsx */
+  .ui-mx-auto-max-w-6xl { @apply mx-auto max-w-6xl; }
+  .invoice-order-confirmation-label { @apply bg-violet-50 text-violet-700 ring-violet-200; }
+  .invoice-order-confirmation-row { @apply mb-5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-700; }
+  .invoice-order-confirmation-circle-alert { @apply mt-1 size-4 shrink-0; }
+  .ui-space-y-5 { @apply space-y-5; }
+  .invoice-order-confirmation-row-flex { @apply flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50/60 px-5 py-4; }
+  .invoice-order-confirmation-p { @apply text-xs font-medium text-sky-700; }
+  .invoice-order-confirmation-p-mt-1 { @apply mt-1 font-mono text-sm font-semibold text-slate-800; }
+  .ui-text-xs-text-slate-500 { @apply text-xs text-slate-500; }
+  .ui-p-4 { @apply p-4; }
+  .invoice-order-confirmation-row-flex-items-start { @apply flex items-start gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm leading-6 text-slate-500; }
+  .invoice-order-confirmation-circle-alert-mt-1 { @apply mt-1 size-4 shrink-0 text-slate-400; }
+  .invoice-order-confirmation-grid { @apply grid gap-3 p-4 lg:grid-cols-2; }
+  .invoice-order-confirmation-label-relative { @apply relative rounded-xl border p-4 transition; }
+  .invoice-order-confirmation-label-cursor-not-allowed { @apply cursor-not-allowed border-slate-200 bg-slate-50 opacity-75; }
+  .invoice-order-confirmation-label-cursor-pointer { @apply cursor-pointer border-sky-400 bg-sky-50 ring-1 ring-sky-200; }
+  .invoice-order-confirmation-label-cursor-pointer-border-slate-200 { @apply cursor-pointer border-slate-200 hover:border-sky-200; }
+  .invoice-order-confirmation-input { @apply absolute right-4 top-4 size-4 accent-sky-600; }
+  .ui-pr-8 { @apply pr-8; }
+  .invoice-order-confirmation-row-flex-flex-wrap { @apply flex flex-wrap items-center gap-2; }
+  .ui-font-medium-text-slate-800 { @apply font-medium text-slate-800; }
+  .invoice-order-confirmation-badge { @apply inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700; }
+  .ui-size-3 { @apply size-3; }
+  .invoice-order-confirmation-badge-inline-flex { @apply inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700; }
+  .invoice-order-confirmation-badge-inline-flex-items-center { @apply inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-xs text-rose-700; }
+  .invoice-order-confirmation-p-mt-3 { @apply mt-3 text-lg font-semibold tabular-nums text-slate-900; }
+  .invoice-order-confirmation-dl { @apply mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2; }
+  .ui-inline-text-slate-400 { @apply inline text-slate-400; }
+  .ui-inline { @apply inline; }
+  .ui-inline-font-mono { @apply inline font-mono; }
+  .invoice-order-confirmation-container { @apply mt-3 space-y-1 rounded-lg bg-white/80 px-3 py-2 font-mono text-xs leading-5 text-slate-500; }
+  .invoice-order-confirmation-p-mt-3-flex { @apply mt-3 flex items-start gap-1.5 text-xs leading-5 text-rose-600; }
+  .invoice-order-confirmation-circle-alert-mt-0-5 { @apply mt-0.5 size-3.5 shrink-0; }
+  .confirmation-buttons { @apply ml-auto flex flex-wrap items-center justify-end gap-3; }
+  .ui-mr-auto { @apply mr-auto; }
+  .confirmation-amount { @apply mt-1 text-lg font-semibold tabular-nums text-slate-900; }
+  .invoice-order-confirmation-button { @apply h-10 min-w-24 border-slate-200 bg-white; }
+
+  /* src/pages/InvoiceRecordsPage.tsx */
+  .invoice-records-class-name { @apply bg-slate-100 text-slate-600 ring-slate-200; }
+  .invoice-records-class-name-bg-indigo-50 { @apply bg-indigo-50 text-indigo-700 ring-indigo-200; }
+  .invoice-records-class-name-bg-green-50 { @apply bg-green-50 text-green-700 ring-green-200; }
+  .ui-size-3-5-shrink-0 { @apply size-3.5 shrink-0; }
+  .ui-animate-spin { @apply animate-spin; }
+  .invoice-records-button { @apply relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70; }
+  .invoice-records-badge { @apply relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset; }
+  .invoice-records-badge-inline-flex { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset; }
+  .invoice-records-row { @apply mb-4 flex flex-wrap justify-start gap-3; }
+  .invoice-records-button-h-10 { @apply h-10 rounded-lg bg-sky-600 px-4 text-white shadow-sm hover:bg-sky-700; }
+  .invoice-records-container { @apply mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700; }
+  @media (width < 1366px) {
+    .app-container:has(.invoice-records-page) { min-width: 1366px; }
+  }
+  .invoice-records-table { @apply w-full border-collapse text-left; overflow-wrap: anywhere; }
+  .invoice-records-table :is(th, td) { @apply px-3; }
+  .ui-border-b-border-sky-100 { @apply border-b border-sky-100; }
+  .list-cell { @apply px-5 py-4; }
+  .invoice-records-th { @apply px-5 py-4 text-right; }
+  .invoice-records-th-px-5 { @apply px-5 py-4 text-center; }
+  .invoice-records-tr { @apply relative text-sm text-slate-600 transition-colors hover:bg-sky-50/40 focus-within:bg-sky-50/40; }
+  .ui-after-absolute-after-inset-0 { @apply after:absolute after:inset-0; }
+  .record-time-cell { @apply whitespace-nowrap px-5 py-4 text-xs; }
+  .invoice-records-td-px-5 { @apply px-5 py-4 text-xs text-slate-500; }
+  .ui-space-y-1-leading-5 { @apply space-y-1 leading-5; }
+  .ui-font-mono { @apply font-mono; }
+  .invoice-records-label { @apply block whitespace-pre-line leading-5; }
+  .ui-font-medium-text-slate-700 { @apply font-medium text-slate-700; }
+  .ui-mt-1-font-mono { @apply mt-1 font-mono; }
+  .invoice-records-p { @apply mx-auto mt-2 max-w-64 text-xs leading-5 text-rose-600; }
+  .invoice-records-td-px-5-py-14 { @apply px-5 py-14 text-center text-sm text-slate-400; }
+
+  /* src/pages/InvoiceRequestConfirmationPage.tsx */
+  .invoice-request-confirmation-badge { @apply inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs text-rose-700; }
+  .invoice-request-confirmation-badge-inline-flex { @apply inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200; }
+  .ui-mt-5 { @apply mt-5; }
+  .invoice-request-confirmation-p { @apply mt-1 text-xs text-amber-600; }
+  .invoice-request-confirmation-row { @apply ml-auto flex flex-wrap items-center justify-end gap-3; }
+  .invoice-request-confirmation-button { @apply h-10 min-w-36 bg-rose-600 text-white shadow-sm hover:bg-rose-700 disabled:bg-rose-300; }
+
+  /* src/pages/InvoiceReviewPage.tsx */
+  .invoice-review-badge { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset; }
+  .invoice-review-badge-rounded-full { @apply rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200; }
+  .invoice-review-table { @apply w-full min-w-[820px] text-left text-sm; }
+  .ui-border-b-border-slate-100 { @apply border-b border-slate-100; }
+  .table-cell { @apply px-5 py-3; }
+  .invoice-review-th { @apply px-5 py-3 text-right; }
+  .ui-text-slate-600 { @apply text-slate-600; }
+  .invoice-review-td { @apply max-w-md px-5 py-3; }
+  .invoice-review-container { @apply px-5 py-4 sm:px-6; }
+  .ui-text-sm-text-slate-500 { @apply text-sm text-slate-500; }
+  .invoice-review-row { @apply flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50/50 px-4 py-3; }
+  .ui-mt-0-5-font-mono { @apply mt-0.5 font-mono; }
+  .invoice-review-label { @apply font-semibold tabular-nums text-emerald-700; }
+  .ui-space-y-3 { @apply space-y-3; }
+  .invoice-review-label-flex { @apply flex flex-wrap items-center gap-3 rounded-xl border border-slate-100 px-4 py-3 sm:flex-nowrap; }
+  .invoice-review-label-block { @apply block text-sm font-medium text-slate-700; }
+  .invoice-review-label-mt-0-5 { @apply mt-0.5 block font-mono text-xs text-slate-400; }
+  .ui-text-sm-text-slate-400 { @apply text-sm text-slate-400; }
+  .invoice-review-input { @apply w-40 text-right tabular-nums; }
+  .invoice-review-row-flex { @apply flex flex-wrap items-center justify-end gap-2 text-sm; }
+  .ui-text-slate-500 { @apply text-slate-500; }
+  .ui-font-semibold-text-emerald-700 { @apply font-semibold text-emerald-700; }
+  .ui-font-semibold-text-rose-600 { @apply font-semibold text-rose-600; }
+  .invoice-review-p { @apply text-right text-xs text-rose-600; }
+
+  /* src/pages/InvoiceSuccessPage.tsx */
+  .invoice-success-badge { @apply inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-200; }
+  .invoice-success-section { @apply overflow-x-auto rounded-2xl border border-sky-100 bg-white; }
+  .detail-table { @apply w-full text-left text-sm; }
+  .detail-heading-cell { @apply whitespace-nowrap px-4 py-3; }
+  .invoice-success-tr { @apply relative border-t border-sky-100 hover:bg-sky-50 focus-within:bg-sky-50; }
+  .detail-cell { @apply px-4 py-3; }
+  .invoice-success-link { @apply after:absolute after:inset-0 focus-visible:outline-sky-600; }
+  .detail-cell-multiline { @apply whitespace-pre-line px-4 py-3; }
+  .invoice-success-td-whitespace-nowrap { @apply whitespace-nowrap px-4 py-3 text-green-700; }
+
+  /* src/pages/ManualInvoicePage.tsx */
+  .ui-mx-auto-max-w-5xl { @apply mx-auto max-w-5xl; }
+  .manual-invoice-row { @apply mb-5 flex items-center gap-3; }
+  .manual-invoice-container { @apply space-y-8 p-5 sm:p-7; }
+  .manual-invoice-legend { @apply mb-3 text-sm font-medium text-slate-700; }
+  .manual-invoice-grid { @apply grid gap-3 sm:grid-cols-2; }
+  .manual-invoice-button { @apply flex items-center gap-3 rounded-xl border p-4 text-left outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400; }
+  .manual-invoice-button-border-sky-400 { @apply border-sky-400 bg-sky-50 ring-1 ring-sky-200; }
+  .manual-invoice-button-border-slate-200 { @apply border-slate-200 bg-white hover:border-sky-200 hover:bg-sky-50/40; }
+  .manual-invoice-row-flex { @apply flex size-10 shrink-0 items-center justify-center rounded-lg; }
+  .ui-bg-sky-600-text-white { @apply bg-sky-600 text-white; }
+  .ui-bg-slate-100-text-slate-500 { @apply bg-slate-100 text-slate-500; }
+  .manual-invoice-label { @apply block text-sm font-semibold text-slate-800; }
+  .manual-invoice-label-mt-1 { @apply mt-1 block text-xs text-slate-500; }
+  .manual-invoice-grid-grid { @apply grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-2; }
+  .manual-invoice-button-flex { @apply flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400; }
+  .manual-invoice-button-border-sky-400-bg-sky-50 { @apply border-sky-400 bg-sky-50 text-sky-800 ring-1 ring-sky-200; }
+  .manual-invoice-button-border-slate-200-bg-white { @apply border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:bg-sky-50/40; }
+  .manual-invoice-select { @apply w-full rounded-md border px-3 text-sm text-slate-700 outline-none transition-shadow focus:border-sky-400 focus:ring-4 focus:ring-sky-100; }
+  .manual-invoice-textarea { @apply w-full resize-y rounded-md border border-sky-100 bg-white px-3 py-2.5 font-mono text-sm leading-6 text-slate-700 outline-none transition-[color,box-shadow] placeholder:font-sans placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100; }
+  .manual-invoice-input { @apply pl-9 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500 disabled:opacity-100; }
+  .manual-invoice-row-flex-flex-col { @apply flex flex-col gap-3 rounded-xl border border-sky-100 bg-sky-50/40 p-3 sm:flex-row sm:items-center; }
+  .manual-invoice-img { @apply h-28 w-full rounded-lg border border-white bg-white object-contain sm:w-44; }
+  .manual-invoice-p { @apply truncate text-sm font-medium text-slate-700; }
+  .manual-invoice-button-h-9 { @apply h-9 shrink-0 border-slate-200 bg-white text-slate-600; }
+  .manual-invoice-label-flex { @apply flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-sky-200 bg-sky-50/40 px-4 py-7 text-sm font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 focus-within:ring-2 focus-within:ring-sky-400; }
+  .manual-invoice-container-border-t { @apply border-t border-rose-100 bg-rose-50 px-5 py-3 text-sm text-rose-700 sm:px-7; }
+  .manual-invoice-row-flex-items-center { @apply flex items-center justify-end gap-3 border-t border-sky-100 bg-sky-50/40 px-5 py-4 sm:px-7; }
+  .manual-invoice-container-w-full { @apply w-full max-w-sm rounded-2xl border border-emerald-100 bg-white p-6 text-center shadow-2xl; }
+  .manual-invoice-badge { @apply mx-auto flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600; }
+  .ui-size-6 { @apply size-6; }
+  .ui-mt-4 { @apply mt-4; }
+  .manual-invoice-p-mt-2 { @apply mt-2 text-sm text-slate-500; }
+  .manual-invoice-button-mt-6 { @apply mt-6 h-10 w-full bg-sky-600 text-white hover:bg-sky-700; }
+
+  /* src/pages/MeituanInvoiceUploadsPage.tsx */
+  .meituan-invoice-uploads-row { @apply mb-4 flex justify-end; }
+  .meituan-confirm-dialog-actions { @apply mt-5 flex justify-end gap-3; }
+  .meituan-invoice-uploads-dialog { @apply m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-sky-100 bg-white p-5 shadow-2xl backdrop:bg-slate-950/35; }
+  .ui-mt-4-space-y-5 { @apply mt-4 space-y-5; }
+  .meituan-invoice-uploads-p { @apply mb-2 text-sm font-medium text-slate-700; }
+  .ui-relative-w-fit { @apply relative w-fit; }
+  .meituan-invoice-uploads-select { @apply h-9 w-28 cursor-pointer appearance-none rounded-md border border-slate-200 bg-white pl-3 pr-10 text-sm; }
+  .meituan-invoice-uploads-chevron-down { @apply pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-slate-500; }
+  .meituan-invoice-uploads-row-flex { @apply flex flex-col items-start gap-2; }
+  .ui-h-9-w-28 { @apply h-9 w-28; }
+  .meituan-invoice-uploads-label { @apply max-w-full break-all text-sm text-slate-600; }
+  .ui-text-sm-text-red-700 { @apply text-sm text-red-700; }
+  .meituan-invoice-uploads-row-flex-justify-end { @apply flex justify-end gap-2; }
+  .meituan-invoice-uploads-button { @apply border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:text-red-800; }
+  .meituan-invoice-uploads-table { @apply w-full whitespace-nowrap text-left text-sm; }
+  .ui-border-t-border-sky-100 { @apply border-t border-sky-100; }
+  .meituan-invoice-uploads-td { @apply px-5 py-3 text-green-700; }
+  .meituan-invoice-uploads-td-p-5 { @apply p-5 text-center text-slate-600; }
+
+  /* src/pages/MeituanMerchantDetailPage.tsx */
+  .meituan-merchant-detail-link { @apply rounded-full p-2 text-slate-600 hover:bg-slate-100; }
+  .merchant-detail-summary { @apply break-all border-b border-slate-100 px-5 py-3 text-left text-sm text-slate-600; }
+  .meituan-merchant-detail-table-frame { @apply overflow-x-auto rounded-2xl border border-sky-100 bg-white shadow-sm; }
+  .meituan-merchant-detail-table { @apply w-full min-w-[480px] text-left text-sm; }
+  .ui-border-t-border-slate-100 { @apply border-t border-slate-100; }
+  .meituan-merchant-detail-td { @apply break-all px-5 py-4; }
+  .meituan-merchant-detail-label { @apply mr-2 text-xs text-slate-500; }
+  .meituan-merchant-detail-td-px-5 { @apply px-5 py-8 text-center text-slate-500; }
+
+  /* src/pages/MeituanMerchantsPage.tsx */
+  .meituan-merchants-header { @apply flex flex-wrap items-center justify-between gap-3; }
+  .meituan-merchants-link { @apply inline-flex size-9 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 focus-visible:outline-sky-600; }
+  .ui-ml-auto { @apply ml-auto; }
+  .meituan-merchants-input { @apply block h-9 w-full max-w-sm rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-sky-500; }
+  .meituan-merchants-table { @apply w-full min-w-[760px] table-fixed border-collapse text-left text-sm; }
+  .merchant-id-column { width: calc(100% * 150 / 760); }
+  .merchant-name-column { width: calc(100% * 210 / 760); }
+  .merchant-amount-column { width: calc(100% * 200 / 760); }
+  .meituan-merchants-button { @apply rounded hover:text-sky-700 focus-visible:outline-sky-600; }
+  .meituan-merchants-tr { @apply relative border-t border-slate-100 hover:bg-sky-50 focus-within:bg-sky-50; }
+  .meituan-merchants-link-text-sky-700 { @apply text-sky-700 after:absolute after:inset-0; }
+  .meituan-merchants-td { @apply break-words px-5 py-4; }
+
+  /* src/pages/MeituanReviewPages.tsx */
+  .ui-w-full { @apply w-full; }
+  .meituan-review-row { @apply mb-3 flex flex-wrap items-center justify-between gap-3; }
+  .meituan-review-row-flex { @apply flex gap-1 rounded-lg bg-slate-100 p-1; }
+  .ui-flex-gap-2 { @apply flex gap-2; }
+  .meituan-review-td { @apply p-5 text-center text-slate-500; }
+
+  /* src/pages/NewRefundRequestPage.tsx */
+  .ui-mx-auto-max-w-3xl { @apply mx-auto max-w-3xl; }
+  .new-refund-request-button { @apply rounded-lg text-slate-500 hover:bg-white hover:text-rose-700; }
+  .new-refund-request-form { @apply overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]; }
+  .new-refund-request-container { @apply border-b border-rose-100 bg-rose-50/60 px-5 py-4 sm:px-6; }
+  .new-refund-request-container-space-y-5 { @apply space-y-5 p-5 sm:p-6; }
+  .new-refund-request-row { @apply flex items-center justify-between gap-3; }
+  .ui-text-xs { @apply text-xs; }
+  .ui-text-rose-600 { @apply text-rose-600; }
+  .new-refund-request-textarea { @apply w-full resize-y rounded-lg border border-rose-100 bg-white px-3 py-3 font-mono text-sm outline-none transition focus:border-rose-300 focus:ring-2 focus:ring-rose-200; }
+  .new-refund-request-container-rounded-lg { @apply rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700; }
+  .ui-flex-justify-end { @apply flex justify-end; }
+  .new-refund-request-button-h-10 { @apply h-10 min-w-32 bg-rose-600 text-white hover:bg-rose-700; }
+  .new-refund-request-row-fixed { @apply fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4; }
+  .new-refund-request-container-w-full { @apply w-full max-w-md rounded-2xl border border-rose-100 bg-white p-6 shadow-2xl; }
+  .new-refund-request-badge { @apply flex size-11 items-center justify-center rounded-full ring-1 ring-inset; }
+  .new-refund-request-label { @apply bg-rose-50 text-rose-600 ring-rose-100; }
+  .ui-animate-pulse { @apply animate-pulse; }
+  .new-refund-request-p { @apply mt-2 text-sm leading-6 text-slate-500; }
+  .new-refund-request-button-bg-rose-600 { @apply bg-rose-600 text-white hover:bg-rose-700; }
+
+  /* src/pages/RefundRecordsPage.tsx */
+  .refund-records-button { @apply h-10 rounded-lg bg-rose-600 px-4 text-white shadow-sm hover:bg-rose-700; }
+  .refund-records-table { @apply w-full min-w-[1120px] border-collapse text-left; }
+  .ui-border-b-border-rose-100 { @apply border-b border-rose-100; }
+  .ui-divide-y-divide-rose-50 { @apply divide-y divide-rose-50; }
+  .refund-records-tr { @apply align-top text-sm text-slate-600 transition-colors hover:bg-rose-50/40; }
+  .refund-records-td { @apply max-w-80 px-5 py-4 text-xs text-slate-600; }
+  .refund-records-container { @apply mt-1 space-y-1 font-mono text-slate-400; }
+  .ui-break-all { @apply break-all; }
+  .refund-records-button-block { @apply block text-base leading-4 text-sky-700 hover:text-sky-800; }
+  .refund-records-td-px-5 { @apply px-5 py-4 text-xs leading-6; }
+  .ui-text-amber-600 { @apply text-amber-600; }
+  .refund-records-link { @apply font-mono text-sky-700 hover:underline; }
+  .ui-ml-2-text-slate-400 { @apply ml-2 text-slate-400; }
+  .ui-ml-2 { @apply ml-2; }
+  .refund-records-td-px-5-py-4 { @apply px-5 py-4 text-xs leading-5 text-slate-500; }
+  .ui-tabular-nums-text-slate-400 { @apply tabular-nums text-slate-400; }
+  .refund-records-row { @apply flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-2xl; }
+  .refund-records-row-flex { @apply flex items-center justify-between gap-4 border-b border-rose-100 px-5 py-4; }
+  .refund-records-container-min-h-0 { @apply min-h-0 overflow-y-auto p-5; }
+  .refund-records-li { @apply flex gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs; }
+  .refund-records-label { @apply w-7 shrink-0 text-right tabular-nums text-slate-400; }
+  .refund-records-label-min-w-0 { @apply min-w-0 break-all font-mono text-slate-700; }
+
+  /* src/pages/RefundReviewPage.tsx */
+  .refund-review-container { @apply border-b border-rose-100 bg-rose-50/50 px-5 py-4 sm:px-6; }
+  .refund-review-dl { @apply grid gap-x-8 gap-y-4 p-5 text-sm sm:grid-cols-2 lg:grid-cols-4 sm:p-6; }
+  .refund-review-section { @apply mt-5 overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-[0_10px_30px_rgba(190,70,90,0.07)]; }
+  .refund-review-table { @apply w-full min-w-[920px] text-left text-sm; }
+  .refund-review-td { @apply px-5 py-3 text-xs text-slate-600; }
+  .refund-review-td-px-5 { @apply px-5 py-3 text-xs text-slate-500; }
+  .refund-review-td-px-5-py-3 { @apply px-5 py-3 text-slate-600; }
+  .refund-review-badge { @apply rounded-full px-2 py-1 text-xs; }
+  .ui-bg-slate-100-text-slate-600 { @apply bg-slate-100 text-slate-600; }
+  .ui-bg-rose-50-text-rose-700 { @apply bg-rose-50 text-rose-700; }
+  .ui-bg-sky-50-text-sky-700 { @apply bg-sky-50 text-sky-700; }
+  .refund-review-row { @apply sticky bottom-4 z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-100 bg-white/95 px-5 py-4 shadow-[0_12px_36px_rgba(120,60,70,0.14)] backdrop-blur sm:px-6; }
+  .refund-review-button { @apply h-10 min-w-28 border-slate-200 text-slate-600 hover:bg-slate-50; }
+  .refund-review-container-w-full { @apply w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl; }
+  .refund-review-badge-flex { @apply flex size-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200; }
+  .refund-review-button-bg-slate-700 { @apply bg-slate-700 text-white hover:bg-slate-800; }
+
+  /* src/pages/SettingsPage.tsx */
+  .ui-mx-auto-max-w-4xl { @apply mx-auto max-w-4xl; }
+  .settings-row { @apply flex size-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700 ring-1 ring-inset ring-sky-200; }
+  .settings-row-flex { @apply flex items-center gap-3 border-b border-sky-100 bg-sky-50/50 px-5 py-4 sm:px-6; }
+  .settings-row-flex-size-9 { @apply flex size-9 items-center justify-center rounded-lg bg-white text-sky-700 ring-1 ring-inset ring-sky-200; }
+  .settings-container { @apply px-5 py-10 text-center text-sm text-slate-500 sm:px-6; }
+  .settings-container-m-5 { @apply m-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 sm:m-6; }
+  .ui-p-5-sm-p-6 { @apply p-5 sm:p-6; }
+  .settings-container-divide-y { @apply divide-y divide-slate-100 rounded-xl border border-slate-200; }
+  .settings-grid { @apply grid gap-2 px-4 py-4 sm:grid-cols-[180px_1fr] sm:items-center; }
+  .settings-label { @apply text-sm font-medium text-slate-800; }
+  .settings-grid-grid { @apply grid gap-2 px-4 py-4 sm:grid-cols-[180px_1fr] sm:items-start; }
+  .settings-label-pt-2 { @apply pt-2 text-sm font-medium text-slate-800; }
+  .settings-select { @apply h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition-colors focus:border-sky-400 focus:ring-2 focus:ring-sky-100; }
+  .settings-p { @apply mt-1 text-xs text-rose-600; }
+  .settings-label-flex { @apply flex cursor-pointer items-start gap-3 px-4 py-4 hover:bg-slate-50/70; }
+  .settings-input { @apply mt-0.5 size-4 rounded border-slate-300 text-sky-600 accent-sky-600 focus:ring-sky-500; }
+  .settings-label-block { @apply block text-sm font-medium text-slate-800; }
+  .settings-label-mt-1 { @apply mt-1 block text-xs leading-5 text-slate-500; }
+  .settings-row-mt-5 { @apply mt-5 flex flex-wrap items-center justify-end gap-3; }
+  .ui-text-sm-text-emerald-600 { @apply text-sm text-emerald-600; }
+  .ui-text-sm-text-rose-600 { @apply text-sm text-rose-600; }
+  .settings-button { @apply min-w-28 bg-sky-600 text-white hover:bg-sky-700; }
+  .icon-settings { width: 1.125rem; height: 1.125rem; }
+  .table-date { @apply text-sm tabular-nums text-slate-600; }
+  .form-input[aria-invalid="true"] { @apply border-destructive ring-destructive/20; }
+  :where(main table) { @apply text-sm text-slate-600; }
+  .table-heading th { font-weight: 500; }
+  th[data-amount] { text-align: right; }
+}
