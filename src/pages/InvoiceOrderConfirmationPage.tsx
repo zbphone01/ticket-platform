@@ -160,11 +160,11 @@ export default function InvoiceOrderConfirmationPage() {
             type="button"
             variant="ghost"
             size="icon"
-            className="invoice-flow-confirmation-button"
+            className="page-back-button"
             onClick={() => navigate("/invoices")}
             aria-label="返回开票记录"
           >
-            <ArrowLeft className="icon-small" />
+            <ArrowLeft className="icon-small" aria-hidden="true" />
           </Button>
           <div className="page-heading-title-row">
             <h1 id="order-confirmation-title" className="page-title">

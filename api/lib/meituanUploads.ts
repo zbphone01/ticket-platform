@@ -8,6 +8,7 @@ import { authedQuery } from "../middleware";
 import { createMysqlConnection, getDb } from "../queries/connection";
 import { cents, classify, decimal } from "./meituanEligibility";
 import { saveInvoicePlatformAllocations } from "./invoicePlatformAllocations";
+import { allocateInvoiceRequestNo } from "./invoiceRequestNo";
 import { parseMeituanWorkbook } from "./meituanWorkbook";
 import { loadTicketInformationSettingsSnapshot } from "./ticketSettings";
 
@@ -91,7 +92,7 @@ export const uploadMeituanFile = authedQuery.input(z.object({
         requested_amount, applicant_id, applicant_name, status, auto_fill_project_info_snapshot,
         auto_fill_donation_date_snapshot, ticket_code_snapshot, reviewer_mode_snapshot, custom_reviewer_snapshot, payee_snapshot)
        VALUES (?, ?, 'platform', 'meituan', 'meituan_file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [`MT-${upload.insertId}`, `meituan-upload-${upload.insertId}`, summary.invoiceAmount,
+      [await allocateInvoiceRequestNo(db), `meituan-upload-${upload.insertId}`, summary.invoiceAmount,
         ctx.user.id, ctx.user.name || ctx.user.username, status, settings.autoFillProjectInfo, settings.autoFillDonationDate,
         settings.ticketCode, settings.reviewerMode, settings.customReviewer, settings.payee]);
     await db.execute("UPDATE meituan_invoice_uploads SET invoice_request_id = ?, details = ? WHERE id = ?",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const migration = readFileSync("migrate-v0.1.24-ticket-information-settings.sql", "utf8");
+const migration = readFileSync("db/migrations/migrate-v0.1.24-ticket-information-settings.sql", "utf8");
 const migrationRunner = readFileSync("scripts/migrate-v0.1.24.mjs", "utf8");
 const settingsService = readFileSync("api/lib/ticketSettings.ts", "utf8");
 const settingsRouter = readFileSync("api/settingsRouter.ts", "utf8");

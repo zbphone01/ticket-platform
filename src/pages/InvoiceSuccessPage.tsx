@@ -60,20 +60,21 @@ export default function InvoiceSuccessPage() {
   const batchUrl = `/invoices/${requestId}/success`;
   if (meituanId && !line) return <Navigate to={batchUrl} replace />;
   const showList = Boolean(invoice.meituanLines && !line);
+  const layoutClass = line ? "ui-mx-auto-max-w-5xl" : "ui-mx-auto-max-w--1280px";
 
   return (
-    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="invoice-success-title">
+    <section className={showList ? "page-horizontal-scroll" : layoutClass} aria-labelledby="invoice-success-title">
       <div className="invoice-flow-confirmation-row">
         <div className="page-heading">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="invoice-flow-confirmation-button"
+            className="page-back-button"
             onClick={() => navigate(line ? batchUrl : "/invoices")}
             aria-label={line ? "返回美团发票列表" : "返回开票记录"}
           >
-            <ArrowLeft className="icon-small" />
+            <ArrowLeft className="icon-small" aria-hidden="true" />
           </Button>
           <div className="page-heading-title-row">
             <h1
@@ -99,14 +100,19 @@ export default function InvoiceSuccessPage() {
 
       {showList && invoice.meituanLines ? (
         <section className="invoice-success-section" aria-label="美团开票明细">
-          <table className="detail-table">
+          <table className="detail-table business-list-table">
             <thead className="table-heading"><tr>
-              {["美团发票ID", "门店ID", "捐款人/单位", "开票金额", "纳税人识别号", "项目", "状态"].map(label =>
-                <th key={label} scope="col" className="detail-heading-cell">{label}</th>)}
+              <th scope="col" className="detail-heading-cell min-w-[125px]">美团发票ID</th>
+              <th scope="col" className="detail-heading-cell min-w-[80px]">门店ID</th>
+              <th scope="col" className="detail-heading-cell min-w-[125px]">捐款人/单位</th>
+              <th scope="col" className="detail-heading-cell min-w-[100px]">开票金额</th>
+              <th scope="col" className="detail-heading-cell min-w-[125px]">纳税人识别号</th>
+              <th scope="col" className="detail-heading-cell min-w-[125px]">项目</th>
+              <th scope="col" className="detail-heading-cell min-w-[80px]">状态</th>
             </tr></thead>
             <tbody>{invoice.meituanLines.map(line => (
               <tr key={line.invoiceId} className="invoice-success-tr">
-                <td className="detail-cell">
+                <td className="detail-cell text-xs [overflow-wrap:anywhere]">
                   <Link to={`${batchUrl}/meituan/${encodeURIComponent(line.invoiceId)}`}
                     aria-label={`查看美团发票 ${line.invoiceId} 的票据详情`}
                     className="invoice-success-link">
@@ -116,9 +122,9 @@ export default function InvoiceSuccessPage() {
                 <td className="detail-cell-multiline">{line.storeIds.join("\n") || "-"}</td>
                 <td className="detail-cell">{line.donor || "-"}</td>
                 <td className="table-value detail-cell">¥{line.amount}</td>
-                <td className="detail-cell">{line.taxNo || "-"}</td>
+                <td className="detail-cell text-xs [overflow-wrap:anywhere]">{line.taxNo || "-"}</td>
                 <td className="detail-cell">{line.project || "-"}</td>
-                <td className="invoice-success-td-whitespace-nowrap">开票成功</td>
+                <td className="invoice-success-td-whitespace-nowrap text-xs">开票成功</td>
               </tr>
             ))}</tbody>
           </table>

@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import { Save, Settings2, TicketCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router";
@@ -62,7 +63,7 @@ export default function SettingsPage() {
 
   return (
     <section className="ui-mx-auto-max-w-4xl" aria-labelledby="settings-title">
-      <div className="manual-invoice-row">
+      <div className="manual-invoice-row" style={{ flexWrap: "wrap" }}>
         <span className="settings-row">
           <Settings2 className="icon-medium" aria-hidden="true" />
         </span>
@@ -72,6 +73,7 @@ export default function SettingsPage() {
           </h1>
           <p className="invoice-flow-confirmation-p">设置仅对保存后新提交的开票申请生效。</p>
         </div>
+        <small style={{ marginInlineStart: "auto", alignSelf: "flex-start", whiteSpace: "nowrap" }}>当前版本 v{version}</small>
       </div>
 
       <section className="invoice-applicant-information-section" aria-labelledby="ticket-information-title">

@@ -59,10 +59,10 @@ export default function MeituanInvoiceUploadsPage() {
   }
 
   return (
-    <section aria-label="美团统计开票">
+    <section className="page-horizontal-scroll" aria-label="美团统计开票">
       <div className="page-heading page-heading-spaced">
-        <Button asChild variant="ghost" size="icon" className="invoice-flow-confirmation-button">
-          <Link to="/invoices" aria-label="返回开票记录"><ArrowLeft className="icon-small" /></Link>
+        <Button asChild variant="ghost" size="icon" className="page-back-button">
+          <Link to="/invoices" aria-label="返回开票记录"><ArrowLeft className="icon-small" aria-hidden="true" /></Link>
         </Button>
         <h1 className="page-title">美团统计开票</h1>
       </div>
@@ -103,7 +103,6 @@ export default function MeituanInvoiceUploadsPage() {
           </div>
           {error && <p role="alert" className="ui-text-sm-text-red-700">{error}</p>}
           <div className="meituan-invoice-uploads-row-flex-justify-end">
-            <Button type="submit" disabled={!file || busy}>{busy ? "上传中…" : "上传"}</Button>
             <Button
               type="button" disabled={busy} onClick={() => dialog.current?.close()}
               variant="outline"
@@ -111,24 +110,28 @@ export default function MeituanInvoiceUploadsPage() {
             >
               关闭
             </Button>
+            <Button type="submit" disabled={!file || busy}>{busy ? "上传中…" : "上传"}</Button>
           </div>
         </form>
       </dialog>
       <div className="invoice-success-section">
-        <table className="meituan-invoice-uploads-table">
+        <table className="meituan-invoice-uploads-table business-list-table">
           <thead className="table-heading"><tr>
-            {["上传时间", "申请开票明细数", "申请开票金额", "捐赠账单明细数", "捐赠账单金额", "上传状态"].map(
-              title => <th scope="col" key={title} className="table-cell">{title}</th>
-            )}
+            <th scope="col" className="table-cell min-w-[140px]">上传时间</th>
+            <th scope="col" className="table-cell min-w-[100px] text-center">申请开票明细数</th>
+            <th scope="col" className="table-cell min-w-[160px] text-center">申请开票金额</th>
+            <th scope="col" className="table-cell min-w-[100px] text-center">捐赠账单明细数</th>
+            <th scope="col" className="table-cell min-w-[160px] text-center">捐赠账单金额</th>
+            <th scope="col" className="table-cell min-w-[100px] text-center">上传状态</th>
           </tr></thead>
           <tbody>
             {list.data?.items.map(row => <tr key={row.id} className="ui-border-t-border-sky-100">
-              <td className="table-cell">{row.uploadedAt.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}</td>
-              <td className="table-cell">{row.invoiceCount}</td>
-              <td className="table-cell">¥{row.invoiceAmount}</td>
-              <td className="table-cell">{row.donationCount}</td>
-              <td className="table-cell">¥{row.donationAmount}</td>
-              <td className="meituan-invoice-uploads-td">上传成功</td>
+              <td className="table-cell text-xs">{row.uploadedAt.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}</td>
+              <td className="table-cell text-center">{row.invoiceCount}</td>
+              <td className="table-cell text-center">¥{row.invoiceAmount}</td>
+              <td className="table-cell text-center">{row.donationCount}</td>
+              <td className="table-cell text-center">¥{row.donationAmount}</td>
+              <td className="meituan-invoice-uploads-td text-center">上传成功</td>
             </tr>)}
             {(list.error || !list.data?.items.length) && <tr><td colSpan={6} className="meituan-invoice-uploads-td-p-5">
               {list.error ? "加载失败：" + list.error.message : list.isLoading ? "正在加载…" : "暂无上传记录"}

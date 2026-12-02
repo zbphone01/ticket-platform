@@ -52,7 +52,7 @@ cp deploy-update-optimized.sh "$DEPLOY_SCRIPT_PATH"
 chmod 755 "$DEPLOY_SCRIPT_PATH"
 
 shopt -s nullglob
-MIGRATION_FILES=(migrate-v*.sql)
+MIGRATION_FILES=(db/migrations/migrate-*.sql)
 shopt -u nullglob
 VERSION_MIGRATION_RUNNER="scripts/migrate-v${VERSION}.mjs"
 EXTRA_REQUIRED_ENTRIES=("${MIGRATION_FILES[@]}")
@@ -78,7 +78,6 @@ PACKAGE_ENTRIES=(
   tailwind.config.cjs
   tsconfig.json
   vite.config.ts
-  "${MIGRATION_FILES[@]}"
 )
 
 COPYFILE_DISABLE=1 tar -czf "$ARCHIVE_PATH" \

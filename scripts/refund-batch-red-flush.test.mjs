@@ -3,10 +3,10 @@ import fs from "node:fs";
 import test from "node:test";
 
 const schema = fs.readFileSync("db/schema.ts", "utf8");
-const migration = fs.readFileSync("migrate-v0.1.26-refund-batch-red-flush.sql", "utf8");
+const migration = fs.readFileSync("db/migrations/migrate-v0.1.26-refund-batch-red-flush.sql", "utf8");
 const service = fs.readFileSync("api/lib/refundService.ts", "utf8");
 const migrationRunner = fs.readFileSync("scripts/migrate-v0.1.26.mjs", "utf8");
-const reviewMigration = fs.readFileSync("migrate-v0.1.27-refund-review-workflow.sql", "utf8");
+const reviewMigration = fs.readFileSync("db/migrations/migrate-v0.1.27-refund-review-workflow.sql", "utf8");
 const reviewMigrationRunner = fs.readFileSync("scripts/migrate-v0.1.27.mjs", "utf8");
 const recordsPage = fs.readFileSync("src/pages/RefundRecordsPage.tsx", "utf8");
 const requestPage = fs.readFileSync("src/pages/NewRefundRequestPage.tsx", "utf8");

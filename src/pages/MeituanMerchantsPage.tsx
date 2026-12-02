@@ -26,9 +26,9 @@ export default function MeituanMerchantsPage() {
           <Link
             to={`/dashboard?year=${year}`}
             aria-label="返回数据面板"
-            className="meituan-merchants-link"
+            className="page-back-button"
           >
-            <ArrowLeft className="icon-medium" aria-hidden="true" />
+            <ArrowLeft className="icon-small" aria-hidden="true" />
           </Link>
           <h1 id="meituan-merchants-title" className="page-title">美团公益</h1>
         </div>
@@ -46,7 +46,7 @@ export default function MeituanMerchantsPage() {
         className="meituan-merchants-input"
       />
       <div className="meituan-merchant-detail-table-frame">
-        <table aria-label="美团公益商户列表" className="meituan-merchants-table">
+        <table aria-label="美团公益商户列表" className="meituan-merchants-table business-list-table">
           <colgroup>
             <col className="merchant-id-column" />
             <col className="merchant-name-column" />

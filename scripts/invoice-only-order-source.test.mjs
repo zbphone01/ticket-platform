@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const migration = readFileSync("migrate-v0.1.23-invoice-only-order-source.sql", "utf8");
+const migration = readFileSync("db/migrations/migrate-v0.1.23-invoice-only-order-source.sql", "utf8");
 const runner = readFileSync("scripts/migrate-v0.1.23.mjs", "utf8");
 const schema = readFileSync("db/schema.ts", "utf8");
 

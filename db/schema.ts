@@ -197,6 +197,11 @@ export const invoiceOrderClaims = mysqlTable("invoice_order_claims", {
   requestStatusIdx: index("iocla_request_status_idx").on(table.requestId, table.status, table.sourceType, table.billDetailId),
 }));
 
+export const invoiceRequestDailySequences = mysqlTable("invoice_request_daily_sequences", {
+  requestDate: char("request_date", { length: 8 }).primaryKey(),
+  lastSequence: int("last_sequence", { unsigned: true }).notNull(),
+});
+
 export const invoiceRequests = mysqlTable("invoice_requests", {
   id: serial("id").primaryKey(),
   requestNo: varchar("request_no", { length: 40 }).notNull(),

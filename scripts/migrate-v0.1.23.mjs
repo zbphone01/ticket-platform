@@ -2,12 +2,21 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse as parseEnv } from "dotenv";
 import mysql from "mysql2/promise";
 
+function isLocalSandbox(parsed) {
+  return process.argv.includes("--local-sandbox")
+    && parsed.protocol === "mysql:"
+    && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)
+    && parsed.username === "finance_sandbox"
+    && parsed.pathname === "/finance_recon_sandbox"
+    && !parsed.search;
+}
+
 const action = process.argv[2] ?? "--check";
 if (!['--check', '--migrate'].includes(action)) {
   throw new Error("用法：node scripts/migrate-v0.1.23.mjs [--check|--migrate]");
 }
 
-const migrationPath = "migrate-v0.1.23-invoice-only-order-source.sql";
+const migrationPath = "db/migrations/migrate-v0.1.23-invoice-only-order-source.sql";
 const requiredTables = [
   "invoice_order_candidates",
   "invoice_order_allocations",
@@ -72,7 +81,7 @@ function parseDatabaseUrl(rawValue) {
   if (parsed.protocol !== "mysql:") throw new Error("DATABASE_URL 必须使用 mysql:// 协议");
   const username = decodeURIComponent(parsed.username);
   const databaseName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
-  if (username !== "finance_user" || databaseName !== "finance_recon") {
+  if (!isLocalSandbox(parsed) && (username !== "finance_user" || databaseName !== "finance_recon")) {
     throw new Error(
       `只允许迁移 finance_user / finance_recon，当前为 ${username || "-"} / ${databaseName || "-"}`,
     );

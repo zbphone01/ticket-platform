@@ -3,6 +3,15 @@ import process from "node:process";
 import { parse as parseEnv } from "dotenv";
 import mysql from "mysql2/promise";
 
+function isLocalSandbox(parsed) {
+  return process.argv.includes("--local-sandbox")
+    && parsed.protocol === "mysql:"
+    && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)
+    && parsed.username === "finance_sandbox"
+    && parsed.pathname === "/finance_recon_sandbox"
+    && !parsed.search;
+}
+
 const action = process.argv[2] ?? "--check";
 if (!["--check", "--migrate"].includes(action)) {
   throw new Error("用法：node scripts/migrate-v0.1.16.mjs [--check|--migrate]");
@@ -16,8 +25,8 @@ try {
   process.exit(1);
 }
 
-const mainMigrationPath = "migrate-v0.1.16-order-fact-lookup.sql";
-const cleanupMigrationPath = "migrate-v0.1.16-drop-recognized-invoice-projection.sql";
+const mainMigrationPath = "db/migrations/migrate-v0.1.16-order-fact-lookup.sql";
+const cleanupMigrationPath = "db/migrations/migrate-v0.1.16-drop-recognized-invoice-projection.sql";
 const databaseUrl = fileEnv.DATABASE_URL?.trim();
 const legacyTicketDatabaseUrl = (
   process.env.LEGACY_TICKET_DATABASE_URL
@@ -40,7 +49,7 @@ function parseDatabaseUrl(rawValue, variableName) {
   if (!username || !databaseName) {
     throw new Error(`${variableName} 缺少数据库用户或数据库名`);
   }
-  if (/sandbox/i.test(databaseName)) {
+  if (/sandbox/i.test(databaseName) && !(variableName === "DATABASE_URL" && isLocalSandbox(parsed))) {
     throw new Error(`${variableName} 指向沙盒数据库 ${databaseName}`);
   }
   return { rawValue, parsed, username, databaseName };
@@ -208,7 +217,7 @@ function classifySharedState(state) {
 
 async function main() {
   const sharedConfig = parseDatabaseUrl(databaseUrl, "DATABASE_URL");
-  if (sharedConfig.username !== "finance_user" || sharedConfig.databaseName !== "finance_recon") {
+  if (!isLocalSandbox(sharedConfig.parsed) && (sharedConfig.username !== "finance_user" || sharedConfig.databaseName !== "finance_recon")) {
     throw new Error(
       `DATABASE_URL 必须指向 finance_user / finance_recon，当前为 `
         + `${sharedConfig.username} / ${sharedConfig.databaseName}`,
@@ -221,6 +230,7 @@ async function main() {
     ? legacyConfig
     : null;
 
+  if (distinctLegacyDatabase && isLocalSandbox(sharedConfig.parsed)) throw new Error("本机沙盒模式不支持独立旧库");
   const sharedConnection = await mysql.createConnection(sharedConfig.rawValue);
   let sharedState;
   let sharedStateKind;

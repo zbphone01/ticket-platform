@@ -15,7 +15,7 @@ if (unknownArguments.length > 0 || argumentsList.filter((argument) => ["--check"
   );
 }
 
-const migrationPath = "migrate-v0.1.26-refund-batch-red-flush.sql";
+const migrationPath = "db/migrations/migrate-v0.1.26-refund-batch-red-flush.sql";
 const oldRefundTables = [
   "invoice_refund_requests",
   "invoice_refund_lookup_tasks",

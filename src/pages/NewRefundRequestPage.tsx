@@ -51,8 +51,8 @@ export default function NewRefundRequestPage() {
   return (
     <section className="ui-mx-auto-max-w-3xl" aria-labelledby="refund-request-title">
       <div className="page-heading page-heading-spaced">
-        <Button type="button" variant="ghost" size="icon" className="new-refund-request-button" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
-          <ArrowLeft className="icon-small" />
+        <Button type="button" variant="ghost" size="icon" className="page-back-button" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
+          <ArrowLeft className="icon-small" aria-hidden="true" />
         </Button>
         <h1 id="refund-request-title" className="page-title">批量退款</h1>
         <p className="page-heading-description">单笔退款按只填写一个订单号的批量任务处理，查找完成后按匹配票据直接进入待审核。</p>

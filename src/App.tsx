@@ -106,7 +106,7 @@ function TicketLayout() {
               ].join(" ")}
             >
               <Settings className="icon-small" aria-hidden="true" />
-              系统设置
+              <span className="sr-only">系统设置</span>
             </NavLink>
           ) : null}
 

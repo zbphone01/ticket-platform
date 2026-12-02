@@ -19,8 +19,8 @@ export default function MeituanMerchantDetailPage() {
   return (
     <section className="ui-space-y-4" aria-labelledby="merchant-detail-title">
       <header className="page-heading">
-        <Link to={`/dashboard/meituan?year=${year}`} aria-label="返回美团公益门店列表" className="meituan-merchant-detail-link">
-          <ArrowLeft className="icon-medium" aria-hidden="true" />
+        <Link to={`/dashboard/meituan?year=${year}`} aria-label="返回美团公益门店列表" className="page-back-button">
+          <ArrowLeft className="icon-small" aria-hidden="true" />
         </Link>
         <h1 id="merchant-detail-title" className="page-title">门店认账明细</h1>
       </header>

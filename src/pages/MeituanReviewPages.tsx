@@ -33,6 +33,7 @@ function BatchPage({ review }: { review: boolean }) {
     setPage(1);
   }
   const confirmDialog = useRef<HTMLDialogElement>(null);
+  const cancelDialog = useRef<HTMLDialogElement>(null);
   const valid = Number.isSafeInteger(requestId) && requestId > 0;
   const detail = trpc.invoice.detail.useQuery({ id: requestId }, { enabled: valid });
   const update = trpc.invoice.processMeituanRequest.useMutation({
@@ -65,7 +66,8 @@ function BatchPage({ review }: { review: boolean }) {
   if (review !== (invoice.status === "pending_review")) return <Navigate to={base + (review ? "/meituan-confirm" : "/meituan-review")} replace />;
   const good = invoice.meituanLines.filter(line => !line.reason && !line.excluded);
   const bad = invoice.meituanLines.filter(line => line.reason || line.excluded);
-  const lines = !review && blocked ? bad : good;
+  const showBlocked = !review && blocked;
+  const lines = showBlocked ? bad : good;
   const pageLines = lines.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE);
   const eligibleAmount = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" }).format(
     good.reduce((cents, line) => cents + Math.round(Number(line.amount) * 100), 0) / 100,
@@ -75,9 +77,9 @@ function BatchPage({ review }: { review: boolean }) {
   const act = (action: "submit" | "cancel" | "issue" | "reject") => update.mutate({ requestId, action });
 
   const BadgeIcon = review ? Clock3 : ShieldQuestion;
-  return <section className="ui-w-full">
+  return <section className="ui-w-full page-horizontal-scroll">
     <header className="page-heading page-heading-spaced">
-      <Button asChild variant="ghost" size="icon"><Link to="/invoices" aria-label="返回开票记录"><ArrowLeft className="icon-small" /></Link></Button>
+      <Button asChild variant="ghost" size="icon" className="page-back-button"><Link to="/invoices" aria-label="返回开票记录"><ArrowLeft className="icon-small" aria-hidden="true" /></Link></Button>
       <div className="page-heading-title-row">
         <h1 className="page-title">美团统计开票</h1>
         <span className={`invoice-records-badge-inline-flex ${review ? "status-pending-review" : "invoice-order-confirmation-label"}`}><BadgeIcon className="ui-size-3-5-shrink-0" aria-hidden="true" />{review ? "待审核" : "待确认"}</span>
@@ -98,25 +100,29 @@ function BatchPage({ review }: { review: boolean }) {
         </div>
         <span className="invoice-review-badge-rounded-full">共 {lines.length} 条明细</span>
       </div>
-      <div className="table-scroll">
-        <table className="invoice-review-table">
+      <div>
+        <table className={`invoice-review-table business-list-table${showBlocked ? " [overflow-wrap:anywhere]" : ""}`}>
           <thead className="table-heading ui-border-b-border-slate-100">
             <tr>
-              {["美团发票ID", "门店ID", "捐款人/单位", "开票金额", "纳税人识别号", "项目", "状态"].map(label => (
-                <th key={label} scope="col" className={label === "开票金额" ? "invoice-review-th" : "table-cell"}>{label}</th>
-              ))}
+              <th scope="col" className="table-cell min-w-[125px]">美团发票ID</th>
+              <th scope="col" className="table-cell min-w-[80px]">门店ID</th>
+              <th scope="col" className="table-cell min-w-[125px]">捐款人/单位</th>
+              <th scope="col" className="invoice-review-th min-w-[100px]">开票金额</th>
+              <th scope="col" className="table-cell min-w-[125px]">纳税人识别号</th>
+              <th scope="col" className="table-cell min-w-[125px]">项目</th>
+              <th scope="col" className="table-cell min-w-[80px]">状态</th>
             </tr>
           </thead>
           <tbody className="ui-divide-y-divide-slate-100">
             {pageLines.map(line => (
               <tr key={line.invoiceId} className="ui-text-slate-600">
-                <td className="table-cell-id table-cell">{line.invoiceId}</td>
+                <td className="table-cell-id table-cell whitespace-normal [overflow-wrap:anywhere]">{line.invoiceId}</td>
                 <td className="table-cell-id table-cell whitespace-pre-line">{line.storeIds.join("\n") || "—"}</td>
                 <td className="table-name table-cell">{line.donor || "—"}</td>
                 <td className="table-value table-cell">{line.amount}</td>
-                <td className="table-cell-id table-cell">{line.taxNo || "—"}</td>
+                <td className="table-cell-id table-cell whitespace-normal [overflow-wrap:anywhere]">{line.taxNo || "—"}</td>
                 <td className="table-cell">{line.project || "—"}</td>
-                <td className="table-cell">{displayReason(line.reason) || (review ? "待审核" : "可开票")}</td>
+                <td className="table-cell text-xs">{displayReason(line.reason) || (review ? "待审核" : "可开票")}</td>
               </tr>
             ))}
             {!lines.length && <tr><td colSpan={7} className="meituan-review-td">暂无此类开票请求</td></tr>}
@@ -150,23 +156,32 @@ function BatchPage({ review }: { review: boolean }) {
         disabled={!owner}
         confirmDisabled={!good.length}
         error={update.error?.message}
-        onCancel={() => act("cancel")}
+        onCancel={() => cancelDialog.current?.showModal()}
         onConfirm={() => confirmDialog.current?.showModal()}
       />
     )}
-    {!review && (
+      <dialog ref={cancelDialog} className="meituan-invoice-uploads-dialog" aria-labelledby="cancel-meituan-title">
+        <h2 id="cancel-meituan-title" className="section-title">{review ? "确认需要驳回开票请求？" : "取消开票无法恢复开票任务，确认取消吗？"}</h2>
+        <div className="meituan-confirm-dialog-actions">
+          <Button type="button" variant="outline" onClick={() => cancelDialog.current?.close()}>取消</Button>
+          <Button type="button" variant="destructive" disabled={update.isPending || !(review ? finance : owner)} onClick={() => {
+            if (!cancelDialog.current?.open) return;
+            cancelDialog.current.close();
+            act(review ? "reject" : "cancel");
+          }}>{review ? "驳回开票" : "取消开票"}</Button>
+        </div>
+      </dialog>
       <dialog ref={confirmDialog} className="meituan-invoice-uploads-dialog" aria-labelledby="confirm-meituan-title">
-        <h2 id="confirm-meituan-title" className="section-title">确认开票？</h2>
+        <h2 id="confirm-meituan-title" className="section-title">{review ? "请确认开票" : "确认开票？"}</h2>
         <div className="meituan-confirm-dialog-actions">
           <Button type="button" variant="outline" onClick={() => confirmDialog.current?.close()}>取消</Button>
-          <Button type="button" disabled={!owner || !good.length || update.isPending} onClick={() => {
+          <Button type="button" disabled={update.isPending || !(review ? finance : owner && good.length > 0)} onClick={() => {
             if (!confirmDialog.current?.open) return;
             confirmDialog.current.close();
-            act("submit");
+            act(review ? "issue" : "submit");
           }}>确认</Button>
         </div>
       </dialog>
-    )}
     {review && (
       <InvoiceApplicantInformation
         requestId={requestId}
@@ -186,8 +201,8 @@ function BatchPage({ review }: { review: boolean }) {
         rejecting={update.isPending && update.variables.action === "reject"}
         issuing={update.isPending && update.variables.action === "issue"}
         error={update.error?.message}
-        onReject={() => act("reject")}
-        onIssue={() => act("issue")}
+        onReject={() => cancelDialog.current?.showModal()}
+        onIssue={() => confirmDialog.current?.showModal()}
       />
     )}
   </section>;

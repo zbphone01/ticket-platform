@@ -119,7 +119,12 @@ test("数据库部署步骤统一调用版本化脚本检查入口", () => {
     assert.equal((deployDoc.match(new RegExp(`${escapedRunner} --migrate`, "g")) ?? []).length, 2);
   } else {
     assert.doesNotMatch(deployDoc, /scripts\/migrate-v[^\s]+\.mjs --migrate/);
-    assert.equal((deployDoc.match(/本版本不执行 SQL/g) ?? []).length, 2);
+    const migrations = fs.readdirSync("db/migrations").filter(name => name.startsWith(`migrate-v${version}-`) && name.endsWith(".sql"));
+    if (migrations.length) {
+      for (const migration of migrations) assert.equal(deployDoc.split(migration).length - 1, 2);
+    } else {
+      assert.equal((deployDoc.match(/本版本不执行 SQL/g) ?? []).length, 2);
+    }
   }
 });
 

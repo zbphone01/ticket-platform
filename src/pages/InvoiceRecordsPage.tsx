@@ -288,7 +288,7 @@ export default function InvoiceRecordsPage() {
   }));
 
   return (
-    <section className="invoice-records-page" aria-label="开票记录">
+    <section className="page-horizontal-scroll" aria-label="开票记录">
       <div className="invoice-records-row">
         <Button asChild className="invoice-records-button-h-10">
           <Link to="/invoices/new">人工开票</Link>
@@ -307,18 +307,18 @@ export default function InvoiceRecordsPage() {
       ) : null}
 
       <div className="invoice-applicant-information-section">
-        <table className="invoice-records-table">
+        <table className="invoice-records-table business-list-table">
           <thead>
             <tr className="table-heading ui-border-b-border-sky-100">
-              <th className="list-cell">ID</th>
-              <th className="list-cell">请求时间</th>
-              <th className="list-cell">开票来源</th>
-              <th className="list-cell">开票方式</th>
-              <th className="list-cell">流水号</th>
-              <th className="list-cell">订单号</th>
-              <th className="invoice-records-th">开票金额</th>
-              <th className="list-cell">开票信息</th>
-              <th className="invoice-records-th-px-5">状态</th>
+              <th className="list-cell min-w-[50px]">ID</th>
+              <th className="list-cell min-w-[50px]">请求时间</th>
+              <th className="list-cell min-w-[50px]">开票来源</th>
+              <th className="list-cell min-w-[50px]">开票方式</th>
+              <th className="list-cell min-w-[120px]">流水号</th>
+              <th className="list-cell min-w-[120px]">订单号</th>
+              <th className="invoice-records-th min-w-[100px]">开票金额</th>
+              <th className="list-cell min-w-[120px]">开票信息</th>
+              <th className="invoice-records-th-px-5 min-w-[100px]">状态</th>
             </tr>
           </thead>
           <tbody className="ui-divide-y-divide-slate-100">
@@ -335,11 +335,11 @@ export default function InvoiceRecordsPage() {
                       className="ui-after-absolute-after-inset-0">{record.id}</Link>
                   ) : record.id}
                 </td>
-                <td className="table-date record-time-cell">
-                  {record.requestTime}
+                <td className="invoice-records-td-px-5 tabular-nums">
+                  <span className="block whitespace-pre">{record.requestTime.replace(/^(\d{4}-\d{2}-\d{2})[ T]/, "$1\n")}</span>
                 </td>
-                <td className="summary-number-cell">{record.source}</td>
-                <td className="summary-number-cell">{record.method}</td>
+                <td className="invoice-records-td-px-5">{record.source}</td>
+                <td className="invoice-records-td-px-5">{record.method}</td>
                 <td className="invoice-records-td-px-5">
                   {record.flowInfo ? (
                     <div className="ui-space-y-1-leading-5">

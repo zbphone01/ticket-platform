@@ -1,5 +1,5 @@
 import { LIST_PAGE_SIZE } from "../../src/lib/listPagination";
-import { randomUUID } from "node:crypto";
+import { allocateInvoiceRequestNo, InvoiceRequestSequenceExhaustedError } from "./invoiceRequestNo";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
 import {
@@ -270,15 +270,6 @@ function cleanOptional(value: string | null | undefined) {
   return cleaned || null;
 }
 
-function formatRequestNo(now = new Date()) {
-  const datePart = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("");
-  return `INV-${datePart}-${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
-}
-
 function addDays(date: string, days: number) {
   const [year, month, day] = date.split("-").map(Number);
   const value = new Date(Date.UTC(year, month - 1, day + days));
@@ -489,8 +480,6 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
   const requestedAmount = amountMode === "full_available" || amountMode === "unspecified"
     ? "0.00"
     : formatCents(toCents(input.requestedAmount));
-  const requestNo = formatRequestNo();
-
   try {
     await connection.beginTransaction();
     const [existingRows] = await connection.query<InvoiceRequestRow[]>(
@@ -545,6 +534,7 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
 
     const settingsSnapshot = await loadTicketInformationSettingsSnapshot(connection);
 
+    const requestNo = await allocateInvoiceRequestNo(connection);
     const [insertResult] = await connection.execute<ResultSetHeader>(
       `INSERT INTO invoice_requests (
          request_no,
@@ -624,7 +614,7 @@ export async function createInvoiceRequest(input: CreateInvoiceRequestInput) {
     return publicRequest(created);
   } catch (error) {
     await connection.rollback();
-    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
+    if ((error as { code?: string }).code === "ER_DUP_ENTRY" || error instanceof InvoiceRequestSequenceExhaustedError) {
       const existing = await selectRequestByIdempotencyKey(connection, input.idempotencyKey);
       if (existing) return publicRequest(existing);
     }

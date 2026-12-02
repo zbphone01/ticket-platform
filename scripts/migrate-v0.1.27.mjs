@@ -9,7 +9,7 @@ if (argumentsList.some((argument) => !["--check", "--migrate"].includes(argument
   throw new Error("用法：node scripts/migrate-v0.1.27.mjs [--check|--migrate]");
 }
 
-const migrationPath = "migrate-v0.1.27-refund-review-workflow.sql";
+const migrationPath = "db/migrations/migrate-v0.1.27-refund-review-workflow.sql";
 const requiredTables = [
   "invoice_refund_tasks",
   "invoice_refund_results",

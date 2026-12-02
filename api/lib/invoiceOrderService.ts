@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { allocateInvoiceRequestNo, InvoiceRequestSequenceExhaustedError } from "./invoiceRequestNo";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
 import { formatCents, toCents } from "./invoiceAmounts";
@@ -247,15 +247,6 @@ function jsonArray(value: unknown): unknown[] {
   } catch {
     return [];
   }
-}
-
-function formatRequestNo(now = new Date()) {
-  const datePart = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("");
-  return `INV-${datePart}-${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
 }
 
 function assertDetailTable(tableName: string) {
@@ -1046,7 +1037,7 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
        ) VALUES (?, ?, 'manual', 'order', 'exact', 'order_numbers', 'specified', 0.00,
          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
       [
-        formatRequestNo(),
+        await allocateInvoiceRequestNo(connection),
         input.idempotencyKey,
         input.title.trim(),
         input.taxNo.trim().toUpperCase(),
@@ -1101,7 +1092,7 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
     };
   } catch (error) {
     await connection.rollback();
-    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
+    if ((error as { code?: string }).code === "ER_DUP_ENTRY" || error instanceof InvoiceRequestSequenceExhaustedError) {
       const [rows] = await connection.query<Array<RowDataPacket & { id: number }>>(
         `SELECT id FROM invoice_requests WHERE idempotency_key = ? LIMIT 1`,
         [input.idempotencyKey],

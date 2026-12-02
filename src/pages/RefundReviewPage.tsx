@@ -89,8 +89,8 @@ export default function RefundReviewPage() {
     <section className="ui-mx-auto-max-w--1280px" aria-labelledby="refund-review-title">
       <div className="invoice-flow-confirmation-row">
         <div className="page-heading">
-          <Button type="button" variant="ghost" size="icon" className="new-refund-request-button" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
-            <ArrowLeft className="icon-small" />
+          <Button type="button" variant="ghost" size="icon" className="page-back-button" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
+            <ArrowLeft className="icon-small" aria-hidden="true" />
           </Button>
           <div className="page-heading-title-row">
             <h1 id="refund-review-title" className="page-title">退款红冲审核</h1>
