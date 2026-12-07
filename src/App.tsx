@@ -16,6 +16,7 @@ import MeituanMerchantDetailPage from "./pages/MeituanMerchantDetailPage";
 import MeituanMerchantsPage from "./pages/MeituanMerchantsPage";
 import InvoiceFlowConfirmationPage from "./pages/InvoiceFlowConfirmationPage";
 import { MeituanConfirmationPage, MeituanReviewPage } from "./pages/MeituanReviewPages";
+import MeituanInvoiceDetailPage from "./pages/MeituanInvoiceDetailPage";
 import MeituanInvoiceUploadsPage from "./pages/MeituanInvoiceUploadsPage";
 import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
 import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
@@ -149,13 +150,14 @@ export default function App() {
         <Route path="/invoices" element={<InvoiceRecordsPage />} />
         <Route path="/invoices/:invoiceId/meituan-confirm" element={<MeituanConfirmationPage />} />
         <Route path="/invoices/:invoiceId/meituan-review" element={<MeituanReviewPage />} />
+        <Route path="/invoices/:invoiceId/meituan-review/preview/:meituanId" element={<MeituanInvoiceDetailPage />} />
         <Route path="/invoices/meituan" element={<MeituanInvoiceUploadsPage />} />
         <Route path="/invoices/new" element={<ManualInvoicePage />} />
         <Route path="/invoices/:invoiceId/request-confirmation" element={<InvoiceRequestConfirmationPage />} />
         <Route path="/invoices/:invoiceId/confirm" element={<InvoiceFlowConfirmationPage />} />
         <Route path="/invoices/:invoiceId/order-confirm" element={<InvoiceOrderConfirmationPage />} />
         <Route path="/invoices/:invoiceId/review" element={<InvoiceReviewPage />} />
-        <Route path="/invoices/:invoiceId/success/meituan/:meituanId" element={<InvoiceSuccessPage />} />
+        <Route path="/invoices/:invoiceId/success/meituan/:meituanId" element={<MeituanInvoiceDetailPage />} />
         <Route path="/invoices/:invoiceId/success" element={<InvoiceSuccessPage />} />
         <Route path="/refunds" element={<RefundRecordsPage />} />
         <Route path="/refunds/new" element={<NewRefundRequestPage />} />

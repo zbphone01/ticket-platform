@@ -1,4 +1,4 @@
-import { processMeituanRequest, getMeituanLines, listMeituanUploads, uploadMeituanFile } from "./lib/meituanUploads";
+import { retryMeituanLookup, snapshotToken, processMeituanRequest, getMeituanLines, listMeituanUploads, uploadMeituanFile } from "./lib/meituanUploads";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -198,8 +198,8 @@ export const invoiceRouter = createRouter({
         ? await getInvoiceOrderRequestDetail(input.id)
         : await getInvoiceRequestDetail(input.id);
       if (!detail) throw new TRPCError({ code: "NOT_FOUND", message: "开票申请不存在" });
-      const lines = method === "meituan" ? await getMeituanLines(input.id) : null;
-      return { ...detail, meituanLines: detail.status === "invoice_success" && lines
+      const lines = method === "meituan" ? await getMeituanLines(input.id, detail.status) : null;
+      return { ...detail, meituanSnapshot: lines && detail.status === "pending_confirmation" ? snapshotToken(lines) : undefined, meituanLines: detail.status === "invoice_success" && lines
         ? lines.filter(line => !line.excluded && !line.reason) : lines };
     }),
 
@@ -249,8 +249,9 @@ export const invoiceRouter = createRouter({
     .mutation(async ({ input, ctx }) => {
       try {
         const method = await getInvoiceRequestMethod(input.requestId);
-        if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "美团开票不使用匹配队列" });
-        if (method === "order") {
+        if (method === "meituan") {
+          await retryMeituanLookup(input.requestId, Number(ctx.user.id));
+        } else if (method === "order") {
           await retryInvoiceOrderMatch(input.requestId, Number(ctx.user.id));
           wakeInvoiceOrderLookupWorker();
         } else {

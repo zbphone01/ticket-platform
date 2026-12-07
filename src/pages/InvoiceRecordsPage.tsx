@@ -1,31 +1,10 @@
 import { useState } from "react";
 import ListPagination from "../components/ListPagination";
-import {
-  AlertCircle,
-  CircleCheckBig,
-  Clock3,
-  LoaderCircle,
-  RefreshCw,
-  RotateCcw,
-  ShieldCheck,
-  ShieldQuestion,
-} from "lucide-react";
+import InvoiceStatusBadge, { CannotInvoiceBadge, getInvoiceStatusLabel, type InvoiceStatus } from "../components/InvoiceStatusBadge";
 import { Link } from "react-router";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
 import { trpc } from "../providers/trpc";
-
-type InvoiceStatus =
-  | "queued"
-  | "waiting_recognition"
-  | "matching"
-  | "pending_confirmation"
-  | "pending_review"
-  | "invoicing"
-  | "invoice_success"
-  | "match_failed"
-  | "cancelled"
-  | "red_flushed";
 
 type DisplayRecord = {
   id: number;
@@ -42,67 +21,11 @@ type DisplayRecord = {
   title: string;
   taxNo: string;
   status: InvoiceStatus;
+  failureMessage: string | null;
   amountMode: "specified" | "full_available" | "unspecified";
   applicantId: number;
   invoiceMethod: "bank_flow" | "order" | "meituan";
   refundResultId: number | null;
-};
-
-const statusStyles: Record<InvoiceStatus, {
-  label: string;
-  icon: typeof Clock3;
-  className: string;
-}> = {
-  queued: {
-    label: "排队中",
-    icon: Clock3,
-    className: "invoice-records-class-name",
-  },
-  waiting_recognition: {
-    label: "等待认账",
-    icon: Clock3,
-    className: "status-pending-review",
-  },
-  matching: {
-    label: "排队中",
-    icon: Clock3,
-    className: "invoice-records-class-name",
-  },
-  pending_confirmation: {
-    label: "待确认",
-    icon: ShieldQuestion,
-    className: "invoice-order-confirmation-label",
-  },
-  pending_review: {
-    label: "待审核",
-    icon: ShieldCheck,
-    className: "invoice-flow-confirmation-label-bg-emerald-50",
-  },
-  invoicing: {
-    label: "开票中",
-    icon: LoaderCircle,
-    className: "invoice-records-class-name-bg-indigo-50",
-  },
-  invoice_success: {
-    label: "开票成功",
-    icon: CircleCheckBig,
-    className: "invoice-records-class-name-bg-green-50",
-  },
-  match_failed: {
-    label: "匹配失败",
-    icon: AlertCircle,
-    className: "invoice-flow-confirmation-label-bg-rose-50",
-  },
-  cancelled: {
-    label: "已取消",
-    icon: AlertCircle,
-    className: "invoice-flow-confirmation-label-bg-slate-100",
-  },
-  red_flushed: {
-    label: "已红冲",
-    icon: RotateCcw,
-    className: "invoice-flow-confirmation-label-bg-rose-50",
-  },
 };
 
 function formatAmount(amount: number) {
@@ -114,8 +37,8 @@ function formatAmount(amount: number) {
 }
 
 function recordDestination(record: DisplayRecord) {
-  if (record.status === "match_failed" && record.invoiceMethod === "order") return `/invoices/${record.id}/order-confirm`;
-  if (record.status === "match_failed" || record.status === "waiting_recognition") return `/invoices/${record.id}/request-confirmation`;
+  if (record.status === "match_failed") return undefined;
+  if (record.status === "waiting_recognition") return `/invoices/${record.id}/request-confirmation`;
   const meituan = record.invoiceMethod === "meituan";
   return record.status === "pending_confirmation"
     ? record.invoiceMethod === "order"
@@ -130,7 +53,7 @@ function recordDestination(record: DisplayRecord) {
       : undefined;
 }
 
-function StatusBadge({
+function InvoiceRecordStatus({
   record,
   canRecheckRecognition,
   recheckPending,
@@ -147,96 +70,44 @@ function StatusBadge({
   retryPending: boolean;
   onRetryMatch: () => void;
 }) {
-  const config = statusStyles[record.status];
-  const Icon = config.icon;
-  const content = (
-    <>
-      <Icon
-        className={`ui-size-3-5-shrink-0 ${record.status === "invoicing" ? "ui-animate-spin" : ""}`}
-        aria-hidden="true"
-      />
-      {config.label}
-    </>
-  );
+  if (record.status === "cannot_invoice") {
+    return <CannotInvoiceBadge reason={record.failureMessage || "暂无无法开票原因"} />;
+  }
+
   if (record.status === "waiting_recognition") {
-    const RecognitionIcon = recheckPending ? LoaderCircle : RefreshCw;
-    const waitingContent = (
-      <>
-        <RecognitionIcon
-          className={`ui-size-3-5-shrink-0 ${recheckPending ? "ui-animate-spin" : ""}`}
-          aria-hidden="true"
-        />
-        {recheckPending ? "启动复查中" : config.label}
-      </>
-    );
-    if (canRecheckRecognition) {
-      return (
-        <button
-          type="button"
-          aria-label={recheckPending ? "正在启动认账复查" : "等待认账，点击启动认账复查"}
-          disabled={recheckPending}
-          onClick={onRecheckRecognition}
-          className={`invoice-records-button ${config.className}`}
-          title={recheckPending ? "正在启动认账复查" : "点击启动认账复查"}
-        >
-          {waitingContent}
-        </button>
-      );
-    }
     return (
-      <span
-        className={`invoice-records-badge ${config.className}`}
+      <InvoiceStatusBadge
+        status={record.status}
         title="等待申请人手动复查"
-      >
-        {waitingContent}
-      </span>
+        action={canRecheckRecognition ? {
+          onClick: onRecheckRecognition,
+          pending: recheckPending,
+          pendingLabel: "启动复查中",
+          pendingDescription: "正在启动认账复查",
+          title: "点击启动认账复查",
+          ariaLabel: "等待认账，点击启动认账复查",
+        } : undefined}
+      />
     );
   }
 
-  if (record.status === "match_failed") {
-    const RetryIcon = retryPending ? LoaderCircle : AlertCircle;
-    const failedContent = (
-      <>
-        <RetryIcon
-          className={`ui-size-3-5-shrink-0 ${retryPending ? "ui-animate-spin" : ""}`}
-          aria-hidden="true"
-        />
-        {retryPending ? "重新入队中" : config.label}
-      </>
-    );
-    if (canRetryMatch) {
-      return (
-        <button
-          type="button"
-          aria-label={retryPending ? "正在重新进入查找队列" : "匹配失败，点击进行重试"}
-          disabled={retryPending}
-          onClick={onRetryMatch}
-          className={`invoice-records-button ${config.className}`}
-          title={retryPending ? "正在重新进入查找队列" : "点击进行重试"}
-        >
-          {failedContent}
-        </button>
-      );
-    }
+  if (record.status === "match_failed" && canRetryMatch) {
     return (
-      <span
-        className={`invoice-records-badge ${config.className}`}
-        title={config.label}
-      >
-        {failedContent}
-      </span>
+      <InvoiceStatusBadge
+        status={record.status}
+        action={{
+          onClick: onRetryMatch,
+          pending: retryPending,
+          pendingLabel: "重新入队中",
+          pendingDescription: "正在重新进入查找队列",
+          title: "点击进行重试",
+          ariaLabel: "匹配失败，点击进行重试",
+        }}
+      />
     );
   }
 
-
-  return (
-    <span
-      className={`invoice-records-badge-inline-flex ${config.className}`}
-      title={config.label}
-    >
-      {content}
-    </span>
-  );
+  return <InvoiceStatusBadge status={record.status} />;
 }
 
 export default function InvoiceRecordsPage() {
@@ -282,13 +153,14 @@ export default function InvoiceRecordsPage() {
     title: record.title || "-",
     taxNo: record.taxNo || "-",
     status: record.refundResultId ? "red_flushed" : record.status,
+    failureMessage: record.failureMessage,
     applicantId: record.applicantId,
     invoiceMethod: record.invoiceMethod,
     refundResultId: record.refundResultId,
   }));
 
   return (
-    <section className="page-horizontal-scroll" aria-label="开票记录">
+    <section aria-label="开票记录">
       <div className="invoice-records-row">
         <Button asChild className="invoice-records-button-h-10">
           <Link to="/invoices/new">人工开票</Link>
@@ -307,18 +179,18 @@ export default function InvoiceRecordsPage() {
       ) : null}
 
       <div className="invoice-applicant-information-section">
-        <table className="invoice-records-table business-list-table">
+        <table className="invoice-records-table">
           <thead>
             <tr className="table-heading ui-border-b-border-sky-100">
               <th className="list-cell min-w-[50px]">ID</th>
-              <th className="list-cell min-w-[50px]">请求时间</th>
-              <th className="list-cell min-w-[50px]">开票来源</th>
-              <th className="list-cell min-w-[50px]">开票方式</th>
-              <th className="list-cell min-w-[120px]">流水号</th>
-              <th className="list-cell min-w-[120px]">订单号</th>
-              <th className="invoice-records-th min-w-[100px]">开票金额</th>
-              <th className="list-cell min-w-[120px]">开票信息</th>
-              <th className="invoice-records-th-px-5 min-w-[100px]">状态</th>
+              <th className="list-cell min-w-[100px]">请求时间</th>
+              <th className="list-cell min-w-[80px]">开票来源</th>
+              <th className="list-cell min-w-[80px]">开票方式</th>
+              <th className="list-cell min-w-[130px]">流水号</th>
+              <th className="list-cell min-w-[130px]">订单号</th>
+              <th className="invoice-records-th min-w-[130px]">开票金额</th>
+              <th className="list-cell min-w-[130px]">开票信息</th>
+              <th className="invoice-records-th-px-5 min-w-[138px]">状态</th>
             </tr>
           </thead>
           <tbody className="ui-divide-y-divide-slate-100">
@@ -331,7 +203,7 @@ export default function InvoiceRecordsPage() {
               >
                 <td className="table-cell-id summary-number-cell">
                   {destination ? (
-                    <Link to={destination} aria-label={`查看开票记录 ${record.id} 的${statusStyles[record.status].label}详情`}
+                    <Link to={destination} aria-label={`查看开票记录 ${record.id} 的${getInvoiceStatusLabel(record.status)}详情`}
                       className="ui-after-absolute-after-inset-0">{record.id}</Link>
                   ) : record.id}
                 </td>
@@ -343,14 +215,16 @@ export default function InvoiceRecordsPage() {
                 <td className="invoice-records-td-px-5">
                   {record.flowInfo ? (
                     <div className="ui-space-y-1-leading-5">
-                      <p>{record.flowInfo.bankName}</p>
-                      <p className="ui-font-mono">{record.flowInfo.referenceNo}</p>
-                      <p>{record.flowInfo.accountName}</p>
+                      <p><span className="invoice-records-selectable">{record.flowInfo.bankName}</span></p>
+                      <p className="ui-font-mono"><span className="invoice-records-selectable">{record.flowInfo.referenceNo}</span></p>
+                      <p><span className="invoice-records-selectable">{record.flowInfo.accountName}</span></p>
                     </div>
                   ) : "-"}
                 </td>
                 <td className="invoice-records-td-px-5">
-                  <span className="invoice-records-label">{record.orderNo}</span>
+                  <div className="invoice-records-label">
+                    {record.orderNo === "-" ? "-" : <span className="invoice-records-selectable">{record.orderNo}</span>}
+                  </div>
                 </td>
                 <td className="table-value summary-number-cell">
                   {record.amountMode === "unspecified"
@@ -360,11 +234,11 @@ export default function InvoiceRecordsPage() {
                     : formatAmount(record.amount)}
                 </td>
                 <td className="list-cell">
-                  <p className="ui-font-medium-text-slate-700">{record.title}</p>
-                  <p className="help-text ui-mt-1-font-mono">{record.taxNo}</p>
+                  <p className="ui-font-medium-text-slate-700"><span className="invoice-records-selectable">{record.title}</span></p>
+                  <p className="help-text ui-mt-1-font-mono"><span className="invoice-records-selectable">{record.taxNo}</span></p>
                 </td>
                 <td className="invoice-records-th-px-5">
-                  <StatusBadge
+                  <InvoiceRecordStatus
                     record={record}
                     canRecheckRecognition={record.applicantId === user?.id}
                     recheckPending={recognitionRecheckMutation.isPending

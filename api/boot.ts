@@ -1,3 +1,4 @@
+import { startMeituanLookupWorker } from "./lib/meituanUploads";
 import fs from "node:fs";
 import path from "node:path";
 import type { HttpBindings } from "@hono/node-server";
@@ -15,6 +16,7 @@ import { appRouter } from "./router";
 const app = new Hono<{ Bindings: HttpBindings }>();
 
 if (env.databaseUrl) {
+  startMeituanLookupWorker();
   startInvoiceMatchWorker();
   startInvoiceOrderLookupWorker();
   startRefundLookupWorker();

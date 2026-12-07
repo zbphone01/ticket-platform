@@ -68,10 +68,11 @@ test("订单匹配失败由申请人点击状态胶囊重新入队", () => {
   assert.match(orderServiceSource, /"人工重新查找订单"/);
   assert.match(routerSource, /method === "order"/);
   assert.match(routerSource, /retryInvoiceOrderMatch\(input\.requestId/);
-  assert.match(recordsPageSource, /const RetryIcon = retryPending \? LoaderCircle : AlertCircle/);
+  const badge = readFileSync(new URL("../../src/components/InvoiceStatusBadge.tsx", import.meta.url), "utf8");
+  assert.match(badge, /action\?\.pending \? LoaderCircle : StatusIcon/);
   assert.match(recordsPageSource, /匹配失败，点击进行重试/);
-  assert.match(recordsPageSource, /title=\{retryPending \? "正在重新进入查找队列" : "点击进行重试"\}/);
-  assert.doesNotMatch(recordsPageSource, /record\.failureMessage/);
+  assert.match(badge, /action.pending \? action.pendingDescription : action.title/);
+  assert.match(recordsPageSource, /pendingDescription: "正在重新进入查找队列"/);
 });
 
 test("订单部分匹配失败可查看并提交已成功候选", () => {
@@ -92,13 +93,13 @@ test("订单部分匹配失败可查看并提交已成功候选", () => {
   assert.match(orderServiceSource, /isInvoiceOrderConfirmationStatus\(request\.status\)/);
   assert.ok(
     orderServiceSource.indexOf("INSERT INTO invoice_order_candidates")
-      < orderServiceSource.indexOf("if (matchDecision.missingInputs.length > 0)"),
-    "应先保存已找到的订单候选，再将整条申请标记为匹配失败",
+      < orderServiceSource.indexOf("SET status = 'pending_confirmation', failure_code = NULL"),
+    "应先保存已找到的订单候选，再将申请转入待确认",
   );
-  assert.match(recordsPageSource, /record\.status === "match_failed" && record\.invoiceMethod === "order"/);
+  assert.match(recordsPageSource, /if \(record\.status === "match_failed"\) return undefined;/);
   assert.match(recordsPageSource, /\/invoices\/\$\{record\.id\}\/order-confirm/);
   assert.match(confirmationPageSource, /confirmation\.status !== "match_failed"/);
-  assert.match(confirmationPageSource, /未匹配到最近 24 个月内的订单明细/);
+  assert.match(confirmationPageSource, /该订单明细无匹配结果/);
   assert.match(confirmationPageSource, /确认成功订单并提交审核/);
 });
 
@@ -137,12 +138,14 @@ test("开票成功状态进入只包含票据预览和申请人信息的成功�
   assert.match(recordsPageSource, /\/invoices\/\$\{record\.id\}\/success/);
   assert.match(appSource, /path="\/invoices\/:invoiceId\/success" element=\{<InvoiceSuccessPage \/>\}/);
   const previewSection = readFileSync(new URL("../../src/components/InvoicePreviewSection.tsx", import.meta.url), "utf8");
-  assert.match(successPageSource, /<InvoicePreviewSection stage="success"/);
+  const detail = readFileSync(new URL("../../src/components/InvoiceDetailPageContent.tsx", import.meta.url), "utf8");
+  assert.match(successPageSource, /<InvoiceDetailPageContent/);
+  assert.match(detail, /stage=\{pending \? "review" : "success"\}/);
   assert.match(previewSection, />\s*票据预览\s*</);
   assert.match(previewSection, /<span[^>]*>\s*查看真票\s*<\/span>/);
   assert.doesNotMatch(successPageSource, />\s*实际开票金额\s*</);
-  assert.match(successPageSource, /<InvoiceApplicantInformation/);
-  assert.match(previewSection, /maskIdentifiers=\{pending\}/);
+  assert.match(detail, /<InvoiceApplicantInformation/);
+  assert.match(previewSection, /maskIdentifiers=\{false\}/);
   assert.doesNotMatch(successPageSource, /InvoiceRequestMatchResult/);
   assert.doesNotMatch(successPageSource, /驳回开票|确认开票/);
   for (const label of ["申请人姓名", "申请人手机号", "申请人邮箱", "邮寄地址", "备注", "支付凭证"]) {

@@ -252,6 +252,7 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
     "invoice_success",
     "match_failed",
     "cancelled",
+    "cannot_invoice",
   ]).default("queued").notNull(),
   failureCode: varchar("failure_code", { length: 80 }),
   failureMessage: varchar("failure_message", { length: 500 }),
@@ -499,6 +500,9 @@ export const invoiceStatusEvents = mysqlTable("invoice_status_events", {
 
 export type MeituanInvoiceLine = {
   shares?: { storeId: string; amount: string }[];
+  availableShares?: { storeId: string; amount: string }[];
+  availableAmount?: string;
+  submittedShares?: { storeId: string; amount: string }[];
   reason?: string;
   excluded?: boolean;
   invoiceId: string;
@@ -508,6 +512,19 @@ export type MeituanInvoiceLine = {
   taxNo: string;
   project: string;
 };
+
+export const meituanLookupTasks = mysqlTable("meituan_lookup_tasks", {
+  requestId: bigint("request_id", { mode: "number", unsigned: true }).primaryKey().references(() => invoiceRequests.id),
+  attempts: int("attempts", { unsigned: true }).default(0).notNull(),
+});
+
+export const meituanIssuedInvoices = mysqlTable("meituan_issued_invoices", {
+  invoiceId: varchar("invoice_id", { length: 255 }).primaryKey(),
+  invoiceRequestId: bigint("invoice_request_id", { mode: "number", unsigned: true }).notNull().references(() => invoiceRequests.id),
+  invoiceAmount: decimal("invoice_amount", { precision: 18, scale: 2 }).notNull(),
+  status: mysqlEnum("status", ["invoiced", "pending_review"]).default("invoiced").notNull(),
+  invoicedAt: timestamp("invoiced_at"),
+});
 
 export const meituanInvoiceUploads = mysqlTable("meituan_invoice_uploads", {
   id: serial("id").primaryKey(),

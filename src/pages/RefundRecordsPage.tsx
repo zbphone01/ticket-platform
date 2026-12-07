@@ -43,49 +43,47 @@ export default function RefundRecordsPage() {
       {listQuery.error ? <div className="invoice-records-container">退款红冲记录加载失败：{listQuery.error.message}</div> : null}
 
       <div className="new-refund-request-form">
-        <div className="table-scroll">
-          <table className="refund-records-table">
-            <thead><tr className="table-heading ui-border-b-border-rose-100">
-              <th className="list-cell">任务ID</th><th className="list-cell">提交时间</th><th className="list-cell">订单号</th>
-              <th className="list-cell">票据结果</th><th className="list-cell">最后操作</th><th className="list-cell">任务状态</th>
-            </tr></thead>
-            <tbody className="ui-divide-y-divide-rose-50">
-              {(listQuery.data?.items ?? []).map((task) => (
-                <tr key={task.id} className="refund-records-tr">
-                  <td className="table-cell-id summary-number-cell">{task.id}</td>
-                  <td className="table-date record-time-cell">{task.submittedAt}</td>
-                  <td className="refund-records-td">
-                    <p>{task.inputCount} 个订单号{task.status === "pending_review" ? `（其中${task.matchedInputCount}个已开票）` : ""}</p>
-                    <div className="refund-records-container">
-                      {task.orderNos.slice(0, 3).map((orderNo) => <p key={orderNo} className="ui-break-all">{orderNo}</p>)}
-                      {task.orderNos.length > 3 ? (
-                        <button type="button" className="refund-records-button-block" onClick={() => setVisibleOrderTask({ id: task.id, orderNos: task.orderNos })} aria-label={`查看任务 ${task.id} 的全部订单号`}>…</button>
-                      ) : null}
-                    </div>
-                  </td>
-                  <td className="refund-records-td-px-5">
-                    {task.results.map((result) => {
-                      const resultStatus = result.status === "red_flushed" ? "已红冲" : result.status === "rejected" ? "已驳回" : "待审核";
-                      const resultClassName = result.status === "red_flushed" ? "ui-text-rose-600" : result.status === "rejected" ? "ui-text-slate-500" : "ui-text-amber-600";
-                      return (
-                        <p key={result.id}>
-                          <Link to={`/refunds/results/${result.id}/review`} className="refund-records-link">{result.invoiceNo}</Link>
-                          <span className="ui-ml-2-text-slate-400">退款 {result.refundedOrderCount} 单 / {formatAmount(result.refundedAmount)}</span>
-                          <span className={`ui-ml-2 ${resultClassName}`}>{resultStatus}</span>
-                        </p>
-                      );
-                    })}
-                    {task.results.length === 0 ? "-" : null}
-                  </td>
-                  <td className="refund-records-td-px-5-py-4"><p>{task.lastOperatorAccount}</p><p className="ui-tabular-nums-text-slate-400">{task.lastOperatedAt}</p></td>
-                  <td className="list-cell"><StatusBadge status={task.status} /></td>
-                </tr>
-              ))}
-              {!listQuery.isLoading && (listQuery.data?.items.length ?? 0) === 0 ? <tr><td colSpan={6} className="invoice-records-td-px-5-py-14">暂无退款红冲任务</td></tr> : null}
-              {listQuery.isLoading ? <tr><td colSpan={6} className="invoice-records-td-px-5-py-14">正在加载退款红冲记录...</td></tr> : null}
-            </tbody>
-          </table>
-        </div>
+        <table className="refund-records-table">
+          <thead><tr className="table-heading ui-border-b-border-rose-100">
+            <th className="list-cell">任务ID</th><th className="list-cell">提交时间</th><th className="list-cell">订单号</th>
+            <th className="list-cell">票据结果</th><th className="list-cell">最后操作</th><th className="list-cell">任务状态</th>
+          </tr></thead>
+          <tbody className="ui-divide-y-divide-rose-50">
+            {(listQuery.data?.items ?? []).map((task) => (
+              <tr key={task.id} className="refund-records-tr">
+                <td className="table-cell-id summary-number-cell">{task.id}</td>
+                <td className="table-date record-time-cell">{task.submittedAt}</td>
+                <td className="refund-records-td">
+                  <p>{task.inputCount} 个订单号{task.status === "pending_review" ? `（其中${task.matchedInputCount}个已开票）` : ""}</p>
+                  <div className="refund-records-container">
+                    {task.orderNos.slice(0, 3).map((orderNo) => <p key={orderNo} className="ui-break-all">{orderNo}</p>)}
+                    {task.orderNos.length > 3 ? (
+                      <button type="button" className="refund-records-button-block" onClick={() => setVisibleOrderTask({ id: task.id, orderNos: task.orderNos })} aria-label={`查看任务 ${task.id} 的全部订单号`}>…</button>
+                    ) : null}
+                  </div>
+                </td>
+                <td className="refund-records-td-px-5">
+                  {task.results.map((result) => {
+                    const resultStatus = result.status === "red_flushed" ? "已红冲" : result.status === "rejected" ? "已驳回" : "待审核";
+                    const resultClassName = result.status === "red_flushed" ? "ui-text-rose-600" : result.status === "rejected" ? "ui-text-slate-500" : "ui-text-amber-600";
+                    return (
+                      <p key={result.id}>
+                        <Link to={`/refunds/results/${result.id}/review`} className="refund-records-link">{result.invoiceNo}</Link>
+                        <span className="ui-ml-2-text-slate-400">退款 {result.refundedOrderCount} 单 / {formatAmount(result.refundedAmount)}</span>
+                        <span className={`ui-ml-2 ${resultClassName}`}>{resultStatus}</span>
+                      </p>
+                    );
+                  })}
+                  {task.results.length === 0 ? "-" : null}
+                </td>
+                <td className="refund-records-td-px-5-py-4"><p>{task.lastOperatorAccount}</p><p className="ui-tabular-nums-text-slate-400">{task.lastOperatedAt}</p></td>
+                <td className="list-cell"><StatusBadge status={task.status} /></td>
+              </tr>
+            ))}
+            {!listQuery.isLoading && (listQuery.data?.items.length ?? 0) === 0 ? <tr><td colSpan={6} className="invoice-records-td-px-5-py-14">暂无退款红冲任务</td></tr> : null}
+            {listQuery.isLoading ? <tr><td colSpan={6} className="invoice-records-td-px-5-py-14">正在加载退款红冲记录...</td></tr> : null}
+          </tbody>
+        </table>
       </div>
       <ListPagination page={page} total={listQuery.data?.total} loading={listQuery.isLoading} onPageChange={setPage} />
 

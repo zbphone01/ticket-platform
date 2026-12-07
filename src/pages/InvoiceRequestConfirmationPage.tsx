@@ -1,7 +1,6 @@
+import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
 import {
-  AlertCircle,
   ArrowLeft,
-  Clock3,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -104,10 +103,7 @@ export default function InvoiceRequestConfirmationPage() {
             >
               {failed ? "匹配失败详情" : "开票请求确认"}
             </h1>
-            {failed ? <span className="invoice-request-confirmation-badge"><AlertCircle className="ui-size-3-5" />匹配失败</span> : <span className="invoice-request-confirmation-badge-inline-flex">
-              <Clock3 className="ui-size-3-5" aria-hidden="true" />
-              等待认账
-            </span>}
+            <InvoiceStatusBadge status={request.status} />
           </div>
           <p className="page-heading-description">
             {failed ? request.failureMessage || "暂无匹配失败原因" : "查看当前匹配问题；如需复查，请返回开票记录点击“等待认账”状态图标。"}

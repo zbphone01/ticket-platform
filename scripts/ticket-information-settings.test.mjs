@@ -80,11 +80,11 @@ test("系统设置前后端都只允许管理员", () => {
 test("待审、成功和红冲票据预览统一使用申请快照", () => {
   for (const pagePath of [
     "src/pages/InvoiceReviewPage.tsx",
-    "src/pages/InvoiceSuccessPage.tsx",
+    "src/components/InvoiceDetailPageContent.tsx",
     "src/pages/RefundReviewPage.tsx",
   ]) {
     const page = readFileSync(pagePath, "utf8");
-    assert.match(page, /<InvoicePreviewSection /);
+    assert.match(page, /<InvoicePreviewSection\s/);
   }
   const section = readFileSync("src/components/InvoicePreviewSection.tsx", "utf8");
   for (const rule of ["buildInvoiceTicketInformation", "autoFillProjectInfoSnapshot", "autoFillDonationDateSnapshot",

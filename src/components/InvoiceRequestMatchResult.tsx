@@ -223,7 +223,7 @@ export function InvoiceRequestMatchResult({
 
                   {isWaiting ? (
                     <div className="invoice-request-match-result-row-mt-4">
-                      <AlertTriangle className="invoice-request-match-result-alert-triangle-mt-0-5" aria-hidden="true" />
+                      <AlertTriangle className="warning-icon-small" aria-hidden="true" />
                       <p>{waitingReason(candidate)}</p>
                     </div>
                   ) : null}

@@ -1,4 +1,6 @@
+import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
 import { InvoiceConfirmationActions } from "../components/InvoiceConfirmationActions";
+import { InvoiceConfirmationDialog } from "../components/InvoiceConfirmationDialog";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -6,7 +8,7 @@ import {
   ReceiptText,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { Button } from "../components/ui/button";
 import { trpc } from "../providers/trpc";
@@ -46,6 +48,8 @@ export default function InvoiceOrderConfirmationPage() {
   const requestId = Number(invoiceId);
   const utils = trpc.useUtils();
   const [selectedByInput, setSelectedByInput] = useState<Record<number, string[]>>({});
+  const cancelDialog = useRef<HTMLDialogElement>(null);
+  const confirmDialog = useRef<HTMLDialogElement>(null);
   const detailQuery = trpc.invoice.detail.useQuery(
     { id: requestId },
     { enabled: Number.isInteger(requestId) && requestId > 0 },
@@ -55,13 +59,13 @@ export default function InvoiceOrderConfirmationPage() {
   const isMatchFailed = confirmation?.status === "match_failed";
   const confirmMutation = trpc.invoice.confirmOrders.useMutation({
     onSuccess: async (confirmed) => {
+      navigate(isMatchFailed && confirmed?.status === "pending_review"
+        ? `/invoices/${requestId}/review`
+        : "/invoices", { replace: true });
       await Promise.all([
         utils.invoice.list.invalidate(),
         utils.invoice.detail.invalidate({ id: requestId }),
       ]);
-      navigate(confirmed?.status === "pending_review"
-        ? `/invoices/${requestId}/review`
-        : "/invoices", { replace: true });
     },
   });
   const cancelMutation = trpc.invoice.cancelRequest.useMutation({
@@ -151,9 +155,20 @@ export default function InvoiceOrderConfirmationPage() {
 
   const mutationPending = confirmMutation.isPending || cancelMutation.isPending;
   const hasAnyCandidates = confirmation.candidates.length > 0;
+  const submitForReview = () => {
+    if (!selectionComplete || mutationPending) return;
+    confirmMutation.mutate({
+      requestId,
+      selections: selectedCandidates.map((candidate) => ({
+        inputOrderNo: candidate.inputOrderNo,
+        sourceType: candidate.sourceType,
+        billDetailId: candidate.billDetailId,
+      })),
+    });
+  };
 
   return (
-    <section className="ui-mx-auto-max-w-6xl" aria-labelledby="order-confirmation-title">
+    <section aria-labelledby="order-confirmation-title">
       <div className="invoice-flow-confirmation-row">
         <div className="page-heading">
           <Button
@@ -168,21 +183,15 @@ export default function InvoiceOrderConfirmationPage() {
           </Button>
           <div className="page-heading-title-row">
             <h1 id="order-confirmation-title" className="page-title">
-              订单明细确认
+              {isMatchFailed ? "订单明细确认" : "订单明细开票"}
             </h1>
-            <span className={`invoice-flow-confirmation-badge-rounded-full-px-2-5 ${
-              isMatchFailed
-                ? "invoice-flow-confirmation-label-bg-rose-50"
-                : "invoice-order-confirmation-label"
-            }`}>
-              {isMatchFailed ? "匹配失败" : "待确认"}
-            </span>
+            <InvoiceStatusBadge status={confirmation.status} />
           </div>
-          <p className="page-heading-description">
-            {isMatchFailed
-              ? "部分订单未匹配成功，可勾选已匹配成功的订单明细继续提交审核。"
-              : "系统已按填写的订单号匹配候选，请为每个输入选择一条或多条实际订单明细。"}
-          </p>
+          {isMatchFailed && (
+            <p className="page-heading-description">
+              部分订单未匹配成功，可勾选已匹配成功的订单明细继续提交审核。
+            </p>
+          )}
         </div>
         <div className="invoice-flow-confirmation-container-rounded-lg">
           申请单号：<span className="invoice-flow-confirmation-label-ml-1">{confirmation.requestNo}</span>
@@ -206,20 +215,22 @@ export default function InvoiceOrderConfirmationPage() {
                   <p className="invoice-order-confirmation-p">填写的订单号 {inputIndex + 1}</p>
                   <p className="invoice-order-confirmation-p-mt-1">{input.inputOrderNo}</p>
                 </div>
-                <span className="ui-text-xs-text-slate-500">
-                  {candidates.length > 0
-                    ? `匹配到 ${candidates.length} 条明细，可多选`
-                    : "未匹配到可提交明细"}
-                </span>
+                {(candidates.length > 0 || isMatchFailed) && (
+                  <span className="ui-text-xs-text-slate-500">
+                    {candidates.length > 0
+                      ? `匹配到 ${candidates.length} 条明细，可多选`
+                      : "未匹配到可提交明细"}
+                  </span>
+                )}
               </div>
               {candidates.length === 0 ? (
                 <div className="ui-p-4">
                   <div className="invoice-order-confirmation-row-flex-items-start">
                     <CircleAlert className="invoice-order-confirmation-circle-alert-mt-1" aria-hidden="true" />
                     <p>
-                      {hasAnyCandidates
-                        ? "未匹配到最近 24 个月内的订单明细。"
-                        : "本次未保存可提交候选，请返回开票记录重新查找。"}
+                      {isMatchFailed && !hasAnyCandidates
+                        ? "本次未保存可提交候选，请返回开票记录重新查找。"
+                        : "该订单明细无匹配结果"}
                     </p>
                   </div>
                 </div>
@@ -306,25 +317,41 @@ export default function InvoiceOrderConfirmationPage() {
       </div>
 
       <InvoiceConfirmationActions
-        description="按唯一订单明细去重后的开票金额"
-        amount={formatAmount(totalAmount)}
-        confirmLabel={isMatchFailed ? "确认成功订单并提交审核" : "确认并提交审核"}
+        description={isMatchFailed
+          ? "按唯一订单明细去重后的开票金额"
+          : "选中订单明细后将预占本次开票金额，并进入待审核状态。"}
+        amount={isMatchFailed ? formatAmount(totalAmount) : undefined}
+        cancelLabel="取消开票"
+        confirmLabel={isMatchFailed ? "确认成功订单并提交审核" : "送审开票请求"}
         confirming={confirmMutation.isPending}
         cancelling={cancelMutation.isPending}
         confirmDisabled={!selectionComplete}
         error={confirmMutation.error?.message || cancelMutation.error?.message}
         onCancel={isMatchFailed ? undefined : () => {
-          if (window.confirm("确认取消这笔订单开票申请？")) cancelMutation.mutate({ requestId });
+          cancelMutation.reset();
+          cancelDialog.current?.showModal();
         }}
-        onConfirm={() => confirmMutation.mutate({
-          requestId,
-          selections: selectedCandidates.map((candidate) => ({
-            inputOrderNo: candidate.inputOrderNo,
-            sourceType: candidate.sourceType,
-            billDetailId: candidate.billDetailId,
-          })),
-        })}
+        onConfirm={isMatchFailed ? submitForReview : () => {
+          confirmMutation.reset();
+          confirmDialog.current?.showModal();
+        }}
       />
+      {!isMatchFailed && (
+        <>
+          <InvoiceConfirmationDialog
+            dialogRef={cancelDialog}
+            action="cancel"
+            busy={mutationPending}
+            onConfirm={() => cancelMutation.mutate({ requestId })}
+          />
+          <InvoiceConfirmationDialog
+            dialogRef={confirmDialog}
+            action="submit"
+            busy={mutationPending}
+            onConfirm={submitForReview}
+          />
+        </>
+      )}
     </section>
   );
 }

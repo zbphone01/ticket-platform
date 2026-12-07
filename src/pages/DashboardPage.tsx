@@ -103,7 +103,7 @@ function SummaryTable({
       </header>
 
       <div className="table-scroll">
-        <table className="dashboard-table business-list-table">
+        <table className="dashboard-table">
           <thead>
             <tr className="table-heading">
               <th className="ui-px-6-py-3-5">{firstColumnLabel}</th>

@@ -6,6 +6,7 @@ type Invoice = Pick<InvoiceTicketIdentityInput, "ticketCodeSnapshot" | "reviewer
   "customReviewerSnapshot" | "payeeSnapshot" | "reviewerAccount"> & {
   autoFillProjectInfoSnapshot: boolean;
   autoFillDonationDateSnapshot: boolean;
+  invoiceMethod: string;
   recognitionProjectNames: string[];
   applicantName: string;
   title: string | null;
@@ -15,6 +16,8 @@ type Invoice = Pick<InvoiceTicketIdentityInput, "ticketCodeSnapshot" | "reviewer
   requestedAmount: number;
   invoiceAmount: number;
 };
+
+const shanghaiDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 
 type Props = {
   invoice: Invoice;
@@ -31,12 +34,14 @@ export function InvoicePreviewSection({
 }: Props) {
   const pending = stage === "review";
   const refund = stage === "refund";
+  const recordedDate = invoice.invoicedAt?.slice(0, 10) || (refund ? "xxxx-xx-xx" : "-");
+  const invoiceDate = pending ? shanghaiDate.format(new Date()) : recordedDate;
   const amount = line ? line.amount : (
     pending || invoice.invoiceAmount <= 0 ? invoice.requestedAmount : invoice.invoiceAmount
   ).toFixed(2);
   const info = buildInvoiceTicketInformation({
     autoFillProjectInfo: invoice.autoFillProjectInfoSnapshot,
-    autoFillDonationDate: invoice.autoFillDonationDateSnapshot,
+    autoFillDonationDate: !line && invoice.invoiceMethod !== "meituan" && invoice.autoFillDonationDateSnapshot,
     recognitionProjectNames: line ? [line.project] : invoice.recognitionProjectNames,
     donationDate,
   });
@@ -49,9 +54,9 @@ export function InvoicePreviewSection({
     ...identity,
     payerName: (line ? line.donor : invoice.title) || "-",
     payerCreditCode: (line ? line.taxNo : invoice.taxNo) || "-",
-    ticketNo: pending ? "xxxxxxxxxx" : (line ? null : invoice.invoiceNo) || refundInvoiceNo || "-",
-    verificationCode: "xxxxxx",
-    invoiceDate: pending ? "xxxx-xx-xx" : invoice.invoicedAt?.slice(0, 10) || (refund ? "xxxx-xx-xx" : "-"),
+    ticketNo: refund ? (line ? null : invoice.invoiceNo) || refundInvoiceNo || "-" : "-",
+    verificationCode: refund ? "xxxxxx" : "-",
+    invoiceDate,
     items: [{ projectCode: "997001", projectName: "公益性捐赠款", unit: "元", quantity: "1",
       standard: amount, amount, remarks: info.remarks }],
     amountUppercase: formatRmbUppercase(Number(amount)),
@@ -64,17 +69,18 @@ export function InvoicePreviewSection({
       <div className={`invoice-preview-section-row ${refund ? "ui-border-rose-100-bg-rose-50-50" : "ui-border-sky-100-bg-sky-50-50"}`}>
         <div>
           <h2 className="section-title">票据预览</h2>
-          {!refund && <p className="invoice-applicant-information-p">{pending ? "票据号码等字段将在实际开票后生成。" : "展示已记录的票据号码、开票日期和实际开票金额。"}</p>}
+          {pending && <p className="invoice-applicant-information-p">票据号码等字段将在实际开票后生成。</p>}
+          {stage === "success" && <p className="invoice-applicant-information-p">票面为仿真内容</p>}
         </div>
-        {pending && <div className="invoice-preview-section-row-flex">本次实际开票金额
+        {pending && !line && <div className="invoice-preview-section-row-flex">本次实际开票金额
           <span className="invoice-preview-section-label">
             {Number(amount).toLocaleString("zh-CN", { style: "currency", currency: "CNY" })}
           </span>
         </div>}
         {stage === "success" && <span className="invoice-preview-section-badge">查看真票</span>}
       </div>
-      <div className="invoice-preview-modal-table-frame">
-        <InvoiceTicketPreview data={preview} maskIdentifiers={pending} />
+      <div className="invoice-preview-section-frame">
+        <InvoiceTicketPreview data={preview} maskIdentifiers={false} />
       </div>
     </section>
   );

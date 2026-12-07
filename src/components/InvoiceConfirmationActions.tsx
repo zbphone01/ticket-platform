@@ -2,7 +2,7 @@ import { CheckCircle2, X } from "lucide-react";
 import { Button } from "./ui/button";
 
 type Props = {
-  description: string;
+  description?: string;
   amount?: string;
   confirmLabel: string;
   cancelLabel?: string;
@@ -13,19 +13,22 @@ type Props = {
   error?: string;
   onCancel?: () => void;
   onConfirm?: () => void;
+  secondaryConfirm?: { label: string; disabled: boolean; pending: boolean; onClick: () => void };
 };
 
 export function InvoiceConfirmationActions({
   description, amount, confirmLabel, cancelLabel = "取消申请", confirming, cancelling,
-  disabled, confirmDisabled, error, onCancel, onConfirm,
+  disabled, confirmDisabled, error, onCancel, onConfirm, secondaryConfirm,
 }: Props) {
-  const busy = confirming || cancelling || disabled;
+  const busy = confirming || cancelling || secondaryConfirm?.pending || disabled;
   return (
     <div className="review-actions">
-      <div>
-        <p className="help-text">{description}</p>
-        {amount && <p className="confirmation-amount">{amount}</p>}
-      </div>
+      {(description || amount) && (
+        <div>
+          {description && <p className="help-text">{description}</p>}
+          {amount && <p className="confirmation-amount">{amount}</p>}
+        </div>
+      )}
       <div className="confirmation-buttons">
         {onCancel && (
           <Button type="button" variant="outline" className="invoice-flow-confirmation-button-h-10"
@@ -39,6 +42,13 @@ export function InvoiceConfirmationActions({
           <CheckCircle2 className="icon-small" aria-hidden="true" />
           {confirming ? "确认中..." : confirmLabel}
         </Button>
+        {secondaryConfirm && (
+          <Button type="button" className="confirmation-submit-available"
+            disabled={busy || secondaryConfirm.disabled} onClick={secondaryConfirm.onClick}>
+            <CheckCircle2 className="icon-small" aria-hidden="true" />
+            {secondaryConfirm.pending ? "确认中..." : secondaryConfirm.label}
+          </Button>
+        )}
       </div>
       {error && <p role="alert" className="invoice-review-actions-p">{error}</p>}
     </div>

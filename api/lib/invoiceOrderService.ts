@@ -1358,18 +1358,6 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         }
       }
 
-      if (matchDecision.missingInputs.length > 0) {
-        await completeOrderMatchFailure(
-          connection,
-          taskId,
-          lockedRequest,
-          "ORDER_NOT_FOUND",
-          `未找到最近 24 个月内的订单号：${matchDecision.missingInputs.join("、")}`,
-        );
-        await connection.commit();
-        return;
-      }
-
       await connection.execute(
         `UPDATE invoice_requests
          SET status = 'pending_confirmation', failure_code = NULL, failure_message = NULL, matched_at = NOW()

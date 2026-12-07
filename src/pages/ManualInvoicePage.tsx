@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { ArrivalDatePicker } from "../components/ArrivalDatePicker";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -134,6 +135,13 @@ export default function ManualInvoicePage() {
     const formData = new FormData(event.currentTarget);
     const selectedPaymentVoucher = paymentVoucher;
     const isFuzzyLookup = method === "bank_flow" && bankFlowLookupMode === "fuzzy";
+    const needsArrivalDate = method === "bank_flow" && !isFuzzyLookup && bankFlowLookupMethod === "account_name";
+    const arrivalDate = needsArrivalDate ? String(formData.get("arrivalDate") || "") : undefined;
+    if (needsArrivalDate && !arrivalDate) {
+      setSubmitError("请选择到账日期");
+      event.currentTarget.querySelector<HTMLButtonElement>("#arrivalDate")?.focus();
+      return;
+    }
     const amountInput = String(formData.get("amount") || "").trim();
     const orderNos = method === "order"
       ? Array.from(new Set(
@@ -166,9 +174,7 @@ export default function ManualInvoicePage() {
             : bankFlowLookupMethod === "account_name"
               ? "account_name_date"
               : "bank_reference",
-          arrivalDate: !isFuzzyLookup && bankFlowLookupMethod === "account_name"
-            ? String(formData.get("arrivalDate") || "")
-            : undefined,
+          arrivalDate,
           arrivalMonth: isFuzzyLookup
             ? String(formData.get("arrivalMonth") || "")
             : undefined,
@@ -269,7 +275,7 @@ export default function ManualInvoicePage() {
   }
 
   return (
-    <section className="ui-mx-auto-max-w-5xl" aria-labelledby="manual-invoice-title">
+    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="manual-invoice-title">
       <div className="page-heading page-heading-spaced">
         <Button
           type="button"
@@ -410,10 +416,7 @@ export default function ManualInvoicePage() {
                     {bankFlowLookupMethod === "account_name" ? (
                       <>
                         <FormField id="arrivalDate" label="到账日期">
-                          <div className="ui-relative">
-                            <CalendarClock className="invoice-flow-confirmation-building2" aria-hidden="true" />
-                            <Input id="arrivalDate" name="arrivalDate" type="date" required className={`${fieldClassName} ui-pl-9`} />
-                          </div>
+                          <ArrivalDatePicker className={fieldClassName} />
                         </FormField>
                         <FormField id="accountName" label="到账户名">
                           <Input id="accountName" name="accountName" required maxLength={200} placeholder="请输入银行流水中的对方户名" className={fieldClassName} />

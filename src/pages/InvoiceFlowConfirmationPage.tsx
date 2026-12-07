@@ -1,4 +1,6 @@
+import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
 import { InvoiceConfirmationActions } from "../components/InvoiceConfirmationActions";
+import { InvoiceConfirmationDialog } from "../components/InvoiceConfirmationDialog";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -12,11 +14,9 @@ import {
   MessageSquareText,
   ReceiptText,
   Search,
-  ShieldQuestion,
   UserRound,
-  X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -95,7 +95,8 @@ export default function InvoiceFlowConfirmationPage() {
   );
   const [selectedBankFlowId, setSelectedBankFlowId] = useState<number | null>(null);
   const [confirmErrorMessage, setConfirmErrorMessage] = useState<string | null>(null);
-  const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
+  const cancelDialog = useRef<HTMLDialogElement>(null);
+  const confirmDialog = useRef<HTMLDialogElement>(null);
   const [cancelErrorMessage, setCancelErrorMessage] = useState("");
   const confirmMutation = trpc.invoice.confirmFlow.useMutation({
     onMutate: () => {
@@ -123,7 +124,6 @@ export default function InvoiceFlowConfirmationPage() {
       setCancelErrorMessage("");
     },
     onSuccess: async () => {
-      setShowCancelConfirmation(false);
       navigate("/invoices", { replace: true });
       await Promise.all([
         utils.invoice.list.invalidate(),
@@ -138,19 +138,21 @@ export default function InvoiceFlowConfirmationPage() {
   const confirmation = detail?.invoiceMethod === "bank_flow" ? detail : undefined;
   const isFuzzyLookup = confirmation?.lookupMode === "fuzzy";
   const candidates = confirmation?.candidates ?? [];
+  const pendingSubmission = useRef<Parameters<typeof confirmMutation.mutate>[0]>(null);
 
   function handleConfirm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedBankFlowId || !confirmation) return;
+    if (!selectedBankFlowId || !confirmation || confirmMutation.isPending || cancelMutation.isPending) return;
 
     if (!isFuzzyLookup) {
-      confirmMutation.mutate({ requestId, bankFlowId: selectedBankFlowId });
+      pendingSubmission.current = { requestId, bankFlowId: selectedBankFlowId };
+      confirmDialog.current?.showModal();
       return;
     }
 
     const formData = new FormData(event.currentTarget);
     const amountInput = String(formData.get("amount") || "").trim();
-    confirmMutation.mutate({
+    pendingSubmission.current = {
       requestId,
       bankFlowId: selectedBankFlowId,
       supplement: {
@@ -163,7 +165,8 @@ export default function InvoiceFlowConfirmationPage() {
         mailingAddress: String(formData.get("mailingAddress") || ""),
         remarks: String(formData.get("remarks") || ""),
       },
-    });
+    };
+    confirmDialog.current?.showModal();
   }
 
   useEffect(() => {
@@ -183,18 +186,6 @@ export default function InvoiceFlowConfirmationPage() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [confirmErrorMessage]);
-
-  useEffect(() => {
-    if (!showCancelConfirmation) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !cancelMutation.isPending) {
-        setShowCancelConfirmation(false);
-        setCancelErrorMessage("");
-      }
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [cancelMutation.isPending, showCancelConfirmation]);
 
   if (!Number.isInteger(requestId) || requestId <= 0) {
     return <Navigate to="/invoices" replace />;
@@ -221,7 +212,7 @@ export default function InvoiceFlowConfirmationPage() {
   }
 
   return (
-    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="flow-confirmation-title">
+    <section aria-labelledby="flow-confirmation-title">
       <div className="invoice-flow-confirmation-row">
         <div className="page-heading">
           <Button
@@ -239,18 +230,10 @@ export default function InvoiceFlowConfirmationPage() {
               id="flow-confirmation-title"
               className="page-title"
             >
-              银行流水确认
+              银行流水开票
             </h1>
-            <span className="invoice-flow-confirmation-badge">
-              <ShieldQuestion className="ui-size-3-5" aria-hidden="true" />
-              待确认
-            </span>
+            <InvoiceStatusBadge status={confirmation.status} />
           </div>
-          <p className="page-heading-description">
-            {confirmation.lookupMode === "fuzzy"
-              ? "流水查找已完成，请核对候选记录并补录票据申请信息。"
-              : "当前申请匹配到多条可用银行流水，请人工核对并选择对应记录。"}
-          </p>
         </div>
         <div className="invoice-flow-confirmation-container-rounded-lg">
           确认单号：
@@ -359,16 +342,12 @@ export default function InvoiceFlowConfirmationPage() {
                 </>
               )}
             </dl>
-            <div className="invoice-flow-confirmation-row-mt-5">
-              <AlertTriangle className="invoice-flow-confirmation-alert-triangle" aria-hidden="true" />
-              <p>
-                {confirmation.lookupMode === "fuzzy"
-                  ? "银行流水查找已完成，请在下方选择对应流水并补录票据申请信息。"
-                  : `多条银行流水符合条件，请在下方选择。确认时系统会重新校验剩余可开票金额${
-                    confirmation.amountMode === "full_available" ? "，并按该余额全额预占。" : "。"
-                  }`}
-              </p>
-            </div>
+            {candidates.length > 1 && (
+              <div className="invoice-flow-confirmation-row-mt-5">
+                <AlertTriangle className="warning-icon-small" aria-hidden="true" />
+                <p>多条银行流水符合条件，请在下方「候选银行流水」列表选择开票对应的流水。</p>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -646,85 +625,35 @@ export default function InvoiceFlowConfirmationPage() {
             : confirmation.amountMode === "full_available"
               ? "选中流水后将按当前剩余可开票金额全额预占，并进入待审核状态。"
               : "选中流水后将预占本次申请金额，并进入待审核状态。"}
-          confirmLabel="确认所选流水"
+          cancelLabel="取消开票"
+          confirmLabel="送审开票请求"
           confirming={confirmMutation.isPending}
           cancelling={cancelMutation.isPending}
           confirmDisabled={!selectedBankFlowId}
+          error={cancelErrorMessage}
           onCancel={() => {
             setCancelErrorMessage("");
-            setShowCancelConfirmation(true);
+            cancelDialog.current?.showModal();
           }}
         />
       </form>
 
-      {showCancelConfirmation ? (
-        <div
-          className="invoice-flow-confirmation-row-fixed"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !cancelMutation.isPending) {
-              setShowCancelConfirmation(false);
-              setCancelErrorMessage("");
-            }
-          }}
-        >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="cancel-invoice-request-title"
-            aria-describedby="cancel-invoice-request-description"
-            className="invoice-flow-confirmation-container-w-full"
-          >
-            <div className="invoice-flow-confirmation-row-flex-items-start">
-              <span className="invoice-flow-confirmation-badge-flex">
-                <X className="icon-medium" aria-hidden="true" />
-              </span>
-              <div className="ui-min-w-0">
-                <h2
-                  id="cancel-invoice-request-title"
-                  className="section-title"
-                >
-                  取消票据申请
-                </h2>
-                <p
-                  id="cancel-invoice-request-description"
-                  className="invoice-flow-confirmation-p-mt-2"
-                >
-                  取消后该申请仍会保留在开票记录中，并标记为“已取消”。
-                </p>
-              </div>
-            </div>
-            {cancelErrorMessage ? (
-              <p className="invoice-flow-confirmation-p-mt-4">
-                {cancelErrorMessage}
-              </p>
-            ) : null}
-            <div className="invoice-flow-confirmation-row-mt-6">
-              <Button
-                type="button"
-                variant="outline"
-                autoFocus
-                disabled={cancelMutation.isPending}
-                onClick={() => {
-                  setShowCancelConfirmation(false);
-                  setCancelErrorMessage("");
-                }}
-                className="invoice-flow-confirmation-button-h-10"
-              >
-                暂不取消
-              </Button>
-              <Button
-                type="button"
-                disabled={cancelMutation.isPending}
-                onClick={() => cancelMutation.mutate({ requestId })}
-                className="invoice-flow-confirmation-button-h-10-min-w-24"
-              >
-                <X className="icon-small" aria-hidden="true" />
-                {cancelMutation.isPending ? "取消中..." : "确认取消"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <InvoiceConfirmationDialog
+        dialogRef={cancelDialog}
+        action="cancel"
+        busy={confirmMutation.isPending || cancelMutation.isPending}
+        onConfirm={() => cancelMutation.mutate({ requestId })}
+      />
+      <InvoiceConfirmationDialog
+        dialogRef={confirmDialog}
+        action="submit"
+        busy={confirmMutation.isPending || cancelMutation.isPending}
+        onConfirm={() => {
+          const submission = pendingSubmission.current;
+          pendingSubmission.current = null;
+          if (submission) confirmMutation.mutate(submission);
+        }}
+      />
 
       {confirmErrorMessage ? (
         <div

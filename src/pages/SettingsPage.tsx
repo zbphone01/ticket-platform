@@ -62,7 +62,7 @@ export default function SettingsPage() {
   const customReviewerMissing = reviewerMode === "custom" && !customReviewer.trim();
 
   return (
-    <section className="ui-mx-auto-max-w-4xl" aria-labelledby="settings-title">
+    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="settings-title">
       <div className="manual-invoice-row" style={{ flexWrap: "wrap" }}>
         <span className="settings-row">
           <Settings2 className="icon-medium" aria-hidden="true" />

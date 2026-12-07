@@ -31,6 +31,7 @@ export type InvoiceRequestStatus =
   | "pending_review"
   | "invoicing"
   | "invoice_success"
+  | "cannot_invoice"
   | "match_failed"
   | "cancelled";
 
@@ -1538,6 +1539,7 @@ export async function processInvoiceMatchTask(
       || request.status === "pending_review"
       || request.status === "invoicing"
       || request.status === "invoice_success"
+      || request.status === "cannot_invoice"
       || request.status === "match_failed"
       || request.status === "cancelled"
     ) {
@@ -1695,15 +1697,16 @@ export async function processInvoiceMatchTask(
     );
     const firstFailure = evaluatedRows.find((row) => row.exclusionMessage);
     const failureCode = firstFailure?.exclusionCode || "FLOW_NOT_FOUND";
+    const failureStatus = failureCode === "FLOW_DETAIL_RECOGNITION" ? "cannot_invoice" : "match_failed";
     const failureMessage = firstFailure?.exclusionMessage || "未找到符合条件且可开票金额充足的银行流水";
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE invoice_requests
-       SET status = 'match_failed',
+       SET status = ?,
            failure_code = ?,
            failure_message = ?
        WHERE id = ?`,
-      [failureCode, failureMessage, requestId],
+      [failureStatus, failureCode, failureMessage, requestId],
     );
     await connection.execute(
       `UPDATE invoice_match_tasks
@@ -1716,7 +1719,7 @@ export async function processInvoiceMatchTask(
        WHERE id = ?`,
       [failureMessage, taskId],
     );
-    await addStatusEvent(connection, requestId, request.status, "match_failed", null, failureMessage);
+    await addStatusEvent(connection, requestId, request.status, failureStatus, null, failureMessage);
     await connection.commit();
   } finally {
     if (!connectionClosed) {

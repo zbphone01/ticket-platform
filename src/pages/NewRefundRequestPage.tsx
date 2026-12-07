@@ -49,7 +49,7 @@ export default function NewRefundRequestPage() {
   };
 
   return (
-    <section className="ui-mx-auto-max-w-3xl" aria-labelledby="refund-request-title">
+    <section className="ui-mx-auto-max-w--1280px" aria-labelledby="refund-request-title">
       <div className="page-heading page-heading-spaced">
         <Button type="button" variant="ghost" size="icon" className="page-back-button" onClick={() => navigate("/refunds")} aria-label="返回退款红冲列表">
           <ArrowLeft className="icon-small" aria-hidden="true" />

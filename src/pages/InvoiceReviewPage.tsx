@@ -1,6 +1,6 @@
+import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
 import {
   ArrowLeft,
-  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
@@ -91,6 +91,8 @@ export default function InvoiceReviewPage() {
     );
   }
 
+  const isPendingReview = review.status === "pending_review";
+  const pendingReviewTitle = review.invoiceMethod === "order" ? "订单明细开票" : "银行流水开票";
   const canIssue = user?.role === "finance" || user?.role === "admin";
   const previewAmount = review.requestedAmount;
   const fundraisingPlatformOptions = review.fundraisingPlatformOptions || [];
@@ -147,16 +149,15 @@ export default function InvoiceReviewPage() {
               id="invoice-review-title"
               className="page-title"
             >
-              开票审核
+              {isPendingReview ? pendingReviewTitle : "开票审核"}
             </h1>
-            <span className="status-pending-review invoice-review-badge">
-              <ShieldCheck className="ui-size-3-5" aria-hidden="true" />
-              待审核
-            </span>
+            <InvoiceStatusBadge status={review.status} />
           </div>
-          <p className="page-heading-description">
-            核对票据内容、{review.invoiceMethod === "order" ? "订单明细" : "流水余额"}和本次实际开票金额。
-          </p>
+          {!isPendingReview && (
+            <p className="page-heading-description">
+              核对票据内容、{review.invoiceMethod === "order" ? "订单明细" : "流水余额"}和本次实际开票金额。
+            </p>
+          )}
         </div>
         <div className="invoice-flow-confirmation-container-rounded-lg">
           审核单号：
@@ -182,7 +183,7 @@ export default function InvoiceReviewPage() {
             </span>
           </div>
           <div className="table-scroll">
-            <table className="invoice-review-table">
+            <table className="invoice-review-table min-w-[820px]">
               <thead className="table-heading ui-border-b-border-slate-100">
                 <tr>
                   <th className="table-cell">明细 ID</th>
@@ -285,7 +286,6 @@ export default function InvoiceReviewPage() {
       />
 
       <InvoiceReviewActions
-        description={`驳回后将释放当前${review.invoiceMethod === "order" ? "订单明细占用" : "流水预占"}并返回待确认；开票成功后将永久记录实际开票金额。`}
         canIssue={canIssue}
         rejecting={rejectReviewMutation.isPending}
         issuing={markIssuedMutation.isPending}
