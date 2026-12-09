@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { InvoiceConfirmationDialog } from "../components/InvoiceConfirmationDialog";
 import ListPagination from "../components/ListPagination";
 import InvoiceStatusBadge, { CannotInvoiceBadge, getInvoiceStatusLabel, type InvoiceStatus } from "../components/InvoiceStatusBadge";
 import { Link } from "react-router";
@@ -10,7 +11,7 @@ type DisplayRecord = {
   id: number;
   requestTime: string;
   source: string;
-  method: "流水开票" | "订单开票" | "美团统计开票";
+  method: "流水开票" | "订单开票" | "美团统计开票" | "字节统计开票";
   flowInfo: {
     bankName: string;
     referenceNo: string;
@@ -24,7 +25,7 @@ type DisplayRecord = {
   failureMessage: string | null;
   amountMode: "specified" | "full_available" | "unspecified";
   applicantId: number;
-  invoiceMethod: "bank_flow" | "order" | "meituan";
+  invoiceMethod: "bank_flow" | "order" | "meituan" | "bytedance";
   refundResultId: number | null;
 };
 
@@ -39,6 +40,9 @@ function formatAmount(amount: number) {
 function recordDestination(record: DisplayRecord) {
   if (record.status === "match_failed") return undefined;
   if (record.status === "waiting_recognition") return `/invoices/${record.id}/request-confirmation`;
+  if (record.invoiceMethod === "bytedance" && record.status === "pending_confirmation") {
+    return `/invoices/${record.id}/bytedance-confirm`;
+  }
   const meituan = record.invoiceMethod === "meituan";
   return record.status === "pending_confirmation"
     ? record.invoiceMethod === "order"
@@ -61,6 +65,7 @@ function InvoiceRecordStatus({
   canRetryMatch,
   retryPending,
   onRetryMatch,
+  onRestartBytedance,
 }: {
   record: DisplayRecord;
   canRecheckRecognition: boolean;
@@ -69,6 +74,7 @@ function InvoiceRecordStatus({
   canRetryMatch: boolean;
   retryPending: boolean;
   onRetryMatch: () => void;
+  onRestartBytedance?: () => void;
 }) {
   if (record.status === "cannot_invoice") {
     return <CannotInvoiceBadge reason={record.failureMessage || "暂无无法开票原因"} />;
@@ -107,13 +113,27 @@ function InvoiceRecordStatus({
     );
   }
 
-  return <InvoiceStatusBadge status={record.status} />;
+  return (
+    <InvoiceStatusBadge
+      status={record.status}
+      action={onRestartBytedance ? {
+        onClick: onRestartBytedance,
+        pending: retryPending,
+        pendingLabel: "重启中",
+        pendingDescription: "正在重启字节统计开票",
+        title: "点击重启开票",
+        ariaLabel: "已取消，点击重启开票",
+      } : undefined}
+    />
+  );
 }
 
 export default function InvoiceRecordsPage() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const [page, setPage] = useState(1);
+  const restartDialog = useRef<HTMLDialogElement>(null);
+  const [restartRequestId, setRestartRequestId] = useState<number | null>(null);
   const listQuery = trpc.invoice.list.useQuery({ page }, {
     refetchInterval: (query) => query.state.data?.items.some((record) =>
       ["queued", "matching"].includes(record.status),
@@ -139,7 +159,7 @@ export default function InvoiceRecordsPage() {
     id: record.id,
     requestTime: record.submittedAt,
     source: record.source === "platform" ? "平台操作" : "人工开票",
-    method: record.invoiceMethod === "meituan" ? "美团统计开票" : record.invoiceMethod === "order" ? "订单开票" : "流水开票",
+    method: record.invoiceMethod === "bytedance" ? "字节统计开票" : record.invoiceMethod === "meituan" ? "美团统计开票" : record.invoiceMethod === "order" ? "订单开票" : "流水开票",
     flowInfo: record.invoiceMethod !== "bank_flow" ? null : {
       bankName: record.bankName || "-",
       referenceNo: record.referenceNo || "-",
@@ -167,6 +187,9 @@ export default function InvoiceRecordsPage() {
         </Button>
         <Button asChild className="invoice-records-button-h-10">
           <Link to="/invoices/meituan">美团统计开票</Link>
+        </Button>
+        <Button asChild className="invoice-records-button-h-10">
+          <Link to="/invoices/bytedance">字节统计开票</Link>
         </Button>
       </div>
 
@@ -196,6 +219,8 @@ export default function InvoiceRecordsPage() {
           <tbody className="ui-divide-y-divide-slate-100">
             {records.map((record, index) => {
               const destination = recordDestination(record);
+              const canRestartBytedance = record.invoiceMethod === "bytedance"
+                && record.status === "cancelled" && record.applicantId === user?.id;
               return (
               <tr
                 key={`${record.id}-${index}`}
@@ -248,6 +273,10 @@ export default function InvoiceRecordsPage() {
                     retryPending={retryMutation.isPending
                       && retryMutation.variables?.requestId === record.id}
                     onRetryMatch={() => retryMutation.mutate({ requestId: record.id })}
+                    onRestartBytedance={canRestartBytedance ? () => {
+                      setRestartRequestId(record.id);
+                      restartDialog.current?.showModal();
+                    } : undefined}
                   />
                   {record.status === "waiting_recognition"
                     && recognitionRecheckMutation.error
@@ -256,7 +285,7 @@ export default function InvoiceRecordsPage() {
                         {recognitionRecheckMutation.error.message}
                       </p>
                     ) : null}
-                  {record.status === "match_failed"
+                  {(record.status === "match_failed" || canRestartBytedance)
                     && retryMutation.error
                     && retryMutation.variables?.requestId === record.id ? (
                       <p className="invoice-records-p">
@@ -285,6 +314,17 @@ export default function InvoiceRecordsPage() {
         </table>
       </div>
       <ListPagination page={page} total={listQuery.data?.total} loading={listQuery.isLoading} onPageChange={setPage} />
+      <InvoiceConfirmationDialog
+        dialogRef={restartDialog}
+        action="submit"
+        busy={retryMutation.isPending}
+        title="是否重启开票？"
+        confirmLabel="重启"
+        onConfirm={() => {
+          if (restartRequestId === null) return;
+          retryMutation.mutate({ requestId: restartRequestId, restartBytedance: true });
+        }}
+      />
     </section>
   );
 }

@@ -41,12 +41,20 @@ test("迁移建立默认开启的系统设置和申请快照", () => {
 });
 
 test("流水和订单都在幂等检查后、创建申请前读取设置快照", () => {
-  for (const source of [flowService, orderService]) {
-    const existingAt = source.indexOf("if (existingRows[0])");
-    const snapshotAt = source.indexOf("loadTicketInformationSettingsSnapshot(connection)", existingAt);
+  const createOrderAt = orderService.indexOf("export async function createInvoiceOrderRequest(");
+  const insertOrderAt = orderService.indexOf("export async function insertInvoiceOrderTask(");
+  assert.ok(insertOrderAt >= 0 && createOrderAt > insertOrderAt);
+  const createOrder = orderService.slice(createOrderAt);
+  const existingOrderAt = createOrder.indexOf("if (existingRows[0])");
+  assert.ok(existingOrderAt >= 0);
+  assert.ok(createOrder.indexOf("await insertInvoiceOrderTask(") > existingOrderAt);
+  const existingFlowAt = flowService.indexOf("if (existingRows[0])");
+  assert.ok(existingFlowAt >= 0);
+
+  for (const source of [flowService.slice(existingFlowAt), orderService.slice(insertOrderAt, createOrderAt)]) {
+    const snapshotAt = source.indexOf("loadTicketInformationSettingsSnapshot(connection)");
     const insertAt = source.indexOf("INSERT INTO invoice_requests", snapshotAt);
-    assert.ok(existingAt >= 0);
-    assert.ok(snapshotAt > existingAt);
+    assert.ok(snapshotAt >= 0);
     assert.ok(insertAt > snapshotAt);
     assert.match(source, /auto_fill_project_info_snapshot/);
     assert.match(source, /auto_fill_donation_date_snapshot/);

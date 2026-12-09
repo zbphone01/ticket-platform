@@ -174,16 +174,16 @@ export default function MeituanInvoiceUploadsPage() {
               <th scope="col" className="table-cell">
                 上传时间
               </th>
-              <th scope="col" className="table-cell text-center">
+              <th scope="col" className="table-cell text-right">
                 申请开票明细数
               </th>
-              <th scope="col" className="table-cell text-center">
+              <th scope="col" className="table-cell text-right">
                 申请开票金额
               </th>
-              <th scope="col" className="table-cell text-center">
+              <th scope="col" className="table-cell text-right">
                 捐赠账单明细数
               </th>
-              <th scope="col" className="table-cell text-center">
+              <th scope="col" className="table-cell text-right">
                 捐赠账单金额
               </th>
               <th scope="col" className="table-cell text-center">
@@ -197,10 +197,10 @@ export default function MeituanInvoiceUploadsPage() {
                 <td className="table-cell text-xs">
                   {row.uploadedAt.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}
                 </td>
-                <td className="table-cell text-center">{row.invoiceCount}</td>
-                <td className="table-cell text-center">¥{row.invoiceAmount}</td>
-                <td className="table-cell text-center">{row.donationCount}</td>
-                <td className="table-cell text-center">¥{row.donationAmount}</td>
+                <td className="table-cell text-right">{row.invoiceCount}</td>
+                <td className="table-cell text-right">¥{row.invoiceAmount}</td>
+                <td className="table-cell text-right">{row.donationCount}</td>
+                <td className="table-cell text-right">¥{row.donationAmount}</td>
                 <td className="meituan-invoice-uploads-td text-center">上传成功</td>
               </tr>
             ))}

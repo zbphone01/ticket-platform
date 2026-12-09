@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { allocateInvoiceRequestNo, InvoiceRequestSequenceExhaustedError } from "./invoiceRequestNo";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { createMysqlConnection } from "../queries/connection";
@@ -60,7 +61,7 @@ type OrderRequestRow = RowDataPacket & {
   id: number;
   requestNo: string;
   idempotencyKey: string;
-  invoiceMethod: "order";
+  invoiceMethod: "order" | "bytedance";
   lookupMode: "exact";
   lookupMethod: "order_numbers";
   amountMode: "specified";
@@ -427,7 +428,7 @@ async function selectOrderRequest(connection: Connection, requestId: number, for
        matched_at AS matchedAt,
        invoiced_at AS invoicedAt
      FROM invoice_requests
-     WHERE id = ? AND invoice_method = 'order'
+     WHERE id = ? AND invoice_method IN ('order', 'bytedance')
      LIMIT 1${forUpdate ? " FOR UPDATE" : ""}`,
     [requestId],
   );
@@ -438,7 +439,7 @@ function publicRequest(row: OrderRequestRow) {
   return {
     id: Number(row.id),
     requestNo: row.requestNo,
-    invoiceMethod: "order" as const,
+    invoiceMethod: row.invoiceMethod,
     lookupMode: row.lookupMode,
     lookupMethod: row.lookupMethod,
     amountMode: row.amountMode,
@@ -482,6 +483,18 @@ function publicRequest(row: OrderRequestRow) {
     invoicedFlowAmount: 0,
     availableAmount: 0,
   };
+}
+
+async function loadBytedanceDonations(connection: Connection, requestId: number) {
+  type Donation = { donationNo: string; amount: string };
+  const [bills] = await connection.query<Array<RowDataPacket & { billId: string; donations: Donation[] | string }>>(
+    `SELECT bill_id AS billId, donations FROM bytedance_invoice_bill_details WHERE request_id = ? ORDER BY bill_id`,
+    [requestId],
+  );
+  return bills.flatMap(bill => {
+    const lines: Donation[] = typeof bill.donations === "string" ? JSON.parse(bill.donations) : bill.donations;
+    return lines.map(line => ({ ...line, billId: bill.billId }));
+  });
 }
 
 async function loadInputs(connection: Connection, requestId: number, forUpdate = false) {
@@ -840,6 +853,9 @@ async function reserveSelections(
         eligibility.exclusionMessage || `订单明细 ${candidate.billDetailId} 当前不可开票`,
       );
     }
+    if (request.invoiceMethod === "bytedance" && toCents(candidate.orderAmount) !== eligibility.amountCents) {
+      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单金额已经变化，请重新核对");
+    }
     liveFacts.set(invoiceOrderDetailKey(candidate.sourceType, candidate.billDetailId), fact);
   }
 
@@ -997,7 +1013,7 @@ async function reserveSelections(
 export async function getInvoiceRequestMethod(requestId: number) {
   const connection = await createMysqlConnection();
   try {
-    const [rows] = await connection.query<Array<RowDataPacket & { invoiceMethod: "bank_flow" | "order" | "meituan" }>>(
+    const [rows] = await connection.query<Array<RowDataPacket & { invoiceMethod: "bank_flow" | "order" | "meituan" | "bytedance" }>>(
       `SELECT invoice_method AS invoiceMethod FROM invoice_requests WHERE id = ? LIMIT 1`,
       [requestId],
     );
@@ -1005,6 +1021,65 @@ export async function getInvoiceRequestMethod(requestId: number) {
   } finally {
     await connection.end();
   }
+}
+
+export async function insertInvoiceOrderTask(
+  connection: Connection, input: CreateInvoiceOrderRequestInput, orderNos: string[],
+  method: "order" | "bytedance", amount: string,
+) {
+  const settingsSnapshot = await loadTicketInformationSettingsSnapshot(connection);
+
+  const [insertResult] = await connection.execute<ResultSetHeader>(
+    `INSERT INTO invoice_requests (
+       request_no, idempotency_key, source, invoice_method, lookup_mode, lookup_method,
+       amount_mode, requested_amount, title, tax_no, applicant_id, applicant_name,
+       applicant_phone, applicant_email, mailing_address, remarks,
+       auto_fill_project_info_snapshot, auto_fill_donation_date_snapshot,
+       ticket_code_snapshot, reviewer_mode_snapshot, custom_reviewer_snapshot,
+       payee_snapshot, status
+     ) VALUES (?, ?, ?, ?, 'exact', 'order_numbers', 'specified', ?,
+       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
+    [
+      await allocateInvoiceRequestNo(connection),
+      input.idempotencyKey,
+      method === "bytedance" ? "platform" : "manual",
+      method,
+      amount,
+      input.title.trim(),
+      input.taxNo.trim().toUpperCase(),
+      input.applicantId,
+      input.applicantName.trim(),
+      input.applicantPhone.trim(),
+      cleanOptional(input.applicantEmail),
+      cleanOptional(input.mailingAddress),
+      cleanOptional(input.remarks),
+      settingsSnapshot.autoFillProjectInfo,
+      settingsSnapshot.autoFillDonationDate,
+      settingsSnapshot.ticketCode,
+      settingsSnapshot.reviewerMode,
+      settingsSnapshot.customReviewer,
+      settingsSnapshot.payee,
+    ],
+  );
+  const requestId = Number(insertResult.insertId);
+  for (let start = 0; start < orderNos.length; start += 500) {
+    const values = orderNos.slice(start, start + 500).map((no, index) => [requestId, no, start + index]);
+    await connection.query("INSERT INTO invoice_order_request_inputs (request_id, input_order_no, rank_order) VALUES ?", [values]);
+  }
+  await connection.execute(
+    `INSERT INTO invoice_order_lookup_tasks (request_id, status, available_at)
+     VALUES (?, 'queued', NOW())`,
+    [requestId],
+  );
+  await addStatusEvent(
+    connection,
+    requestId,
+    null,
+    "queued",
+    input.applicantId,
+    method === "bytedance" ? "字节统计开票，进入订单查找队列" : "提交订单开票申请，进入查找队列",
+  );
+  return requestId;
 }
 
 export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequestInput) {
@@ -1024,61 +1099,10 @@ export async function createInvoiceOrderRequest(input: CreateInvoiceOrderRequest
       return getInvoiceOrderRequestDetail(Number(existingRows[0].id));
     }
 
-    const settingsSnapshot = await loadTicketInformationSettingsSnapshot(connection);
-
-    const [insertResult] = await connection.execute<ResultSetHeader>(
-      `INSERT INTO invoice_requests (
-         request_no, idempotency_key, source, invoice_method, lookup_mode, lookup_method,
-         amount_mode, requested_amount, title, tax_no, applicant_id, applicant_name,
-         applicant_phone, applicant_email, mailing_address, remarks,
-         auto_fill_project_info_snapshot, auto_fill_donation_date_snapshot,
-         ticket_code_snapshot, reviewer_mode_snapshot, custom_reviewer_snapshot,
-         payee_snapshot, status
-       ) VALUES (?, ?, 'manual', 'order', 'exact', 'order_numbers', 'specified', 0.00,
-         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
-      [
-        await allocateInvoiceRequestNo(connection),
-        input.idempotencyKey,
-        input.title.trim(),
-        input.taxNo.trim().toUpperCase(),
-        input.applicantId,
-        input.applicantName.trim(),
-        input.applicantPhone.trim(),
-        cleanOptional(input.applicantEmail),
-        cleanOptional(input.mailingAddress),
-        cleanOptional(input.remarks),
-        settingsSnapshot.autoFillProjectInfo,
-        settingsSnapshot.autoFillDonationDate,
-        settingsSnapshot.ticketCode,
-        settingsSnapshot.reviewerMode,
-        settingsSnapshot.customReviewer,
-        settingsSnapshot.payee,
-      ],
-    );
-    const requestId = Number(insertResult.insertId);
-    const createdInputs: Array<{ id: number; inputOrderNo: string; rankOrder: number }> = [];
-    for (const [rankOrder, orderNo] of orderNos.entries()) {
-      const [inputResult] = await connection.execute<ResultSetHeader>(
-        `INSERT INTO invoice_order_request_inputs
-           (request_id, input_order_no, rank_order)
-         VALUES (?, ?, ?)`,
-        [requestId, orderNo, rankOrder],
-      );
-      createdInputs.push({ id: Number(inputResult.insertId), inputOrderNo: orderNo, rankOrder });
-    }
-    await connection.execute(
-      `INSERT INTO invoice_order_lookup_tasks (request_id, status, available_at)
-       VALUES (?, 'queued', NOW())`,
-      [requestId],
-    );
-    await addStatusEvent(
-      connection,
-      requestId,
-      null,
-      "queued",
-      input.applicantId,
-      "提交订单开票申请，进入查找队列",
-    );
+    const requestId = await insertInvoiceOrderTask(connection, input, orderNos, "order", "0.00");
+    const createdInputs = (await loadInputs(connection, requestId)).map(({ id, inputOrderNo, rankOrder }) => ({
+      id: Number(id), inputOrderNo, rankOrder: Number(rankOrder),
+    }));
     const created = await selectOrderRequest(connection, requestId);
     if (!created) throw new Error("订单开票申请创建后读取失败");
     await connection.commit();
@@ -1150,7 +1174,13 @@ async function lookupConnectionStage(
   }
 }
 
-export async function processInvoiceOrderMatchTask(taskId: number, requestId: number) {
+function bytedanceSelectionToken(candidates: CandidateRow[]) {
+  const keys = candidates.filter(row => row.isEligible)
+    .map(row => JSON.stringify([row.inputOrderNo, row.sourceType, Number(row.billDetailId), row.orderAmount])).sort();
+  return createHash("sha256").update(JSON.stringify(keys)).digest("hex");
+}
+
+export async function processInvoiceOrderMatchTask(taskId: number, requestId: number, refreshActor?: number) {
   const lookupConnection = await createMysqlConnection();
   let request: OrderRequestRow | null;
   let orderNos: string[] = [];
@@ -1166,7 +1196,11 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       );
       return;
     }
-    if (["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
+    if (refreshActor !== undefined && (request.invoiceMethod !== "bytedance" || request.status !== "pending_confirmation" ||
+        Number(request.applicantId) !== refreshActor)) {
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "只能送审本人待确认的字节开票任务");
+    }
+    if (refreshActor === undefined && ["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
       .includes(request.status)) {
       await lookupConnection.execute(
         `UPDATE invoice_order_lookup_tasks
@@ -1185,7 +1219,15 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
   await lookupConnectionStage(taskId, "claim_lookup");
   const claimHints = await lookupInvoiceOrderClaimHints(orderNos);
   await lookupConnectionStage(taskId, "fact_lookup");
-  const lookup = await lookupInvoiceOrders(orderNos);
+  // 批量文件可能超过单次候选查询上限，逐组完成查找再统一核对订单身份。
+  const chunkSize = request.invoiceMethod === "bytedance" ? 100 : Math.max(1, orderNos.length);
+  type OrderMatch = Awaited<ReturnType<typeof lookupInvoiceOrders>>["matches"][number];
+  const lookup: { truncated: boolean; matches: OrderMatch[] } = { truncated: false, matches: [] };
+  for (let start = 0; start < orderNos.length; start += chunkSize) {
+    const part = await lookupInvoiceOrders(orderNos.slice(start, start + chunkSize));
+    lookup.matches.push(...part.matches);
+    if (part.truncated) { lookup.truncated = true; break; }
+  }
   await lookupConnectionStage(taskId, "finalize");
   await runWithCrossAppDbHeavyLock("invoice-order-match-finalize", async () => {
     const connection = await createMysqlConnection();
@@ -1203,7 +1245,10 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
         await connection.commit();
         return;
       }
-      if (["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
+      if (refreshActor !== undefined && lockedRequest.status !== "pending_confirmation") {
+        throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "任务状态已变更，请刷新");
+      }
+      if (refreshActor === undefined && ["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
         .includes(lockedRequest.status)) {
         await connection.execute(
           `UPDATE invoice_order_lookup_tasks
@@ -1216,6 +1261,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       }
 
       if (lookup.truncated) {
+        if (refreshActor !== undefined) throw new InvoiceOrderConflictError("ORDER_SELECTION_INVALID", "匹配结果过多，请核实捐赠编号");
         await completeOrderMatchFailure(
           connection,
           taskId,
@@ -1308,6 +1354,36 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             : { order, eligibility };
         }),
       }));
+      if (lockedRequest.invoiceMethod === "bytedance") {
+        const donations = await loadBytedanceDonations(connection, requestId);
+        const amounts = new Map<string, string | null>();
+        for (const line of donations) {
+          amounts.set(line.donationNo, amounts.has(line.donationNo) ? null : line.amount);
+        }
+        const seen = new Set<string>();
+        const repeated = new Set<string>();
+        for (const { orders } of evaluatedMatches) {
+          for (const { order } of orders) {
+            const key = invoiceOrderDetailKey(order.sourceType, order.id);
+            if (seen.has(key)) repeated.add(key);
+            seen.add(key);
+          }
+        }
+        for (const { input, orders } of evaluatedMatches) {
+          for (const { order, eligibility } of orders) {
+            if (!eligibility.isEligible) continue;
+            let reason: string | undefined;
+            if (orders.length !== 1) reason = "匹配到多条订单明细";
+            else if (!amounts.get(input) || repeated.has(invoiceOrderDetailKey(order.sourceType, order.id))) reason = "订单重复";
+            else if (amounts.get(input) !== formatCents(eligibility.amountCents)) reason = "金额不一致";
+            if (reason) {
+              eligibility.isEligible = false;
+              eligibility.exclusionCode = "BYTEDANCE_ORDER_MISMATCH";
+              eligibility.exclusionMessage = reason;
+            }
+          }
+        }
+      }
       const matchDecision = decideInvoiceOrderMatchFinalization(evaluatedMatches);
       const inputs = await loadInputs(connection, requestId, true);
       const inputIds = new Map(inputs.map((item) => [item.inputOrderNo, Number(item.id)]));
@@ -1374,7 +1450,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
           }
           : null;
       });
-      if (matchDecision.canAutomaticallyConfirm
+      if (lockedRequest.invoiceMethod !== "bytedance" && matchDecision.canAutomaticallyConfirm
         && automaticSelections.every((selection): selection is InvoiceOrderSelection => Boolean(selection))) {
         const totalCents = await reserveSelections(
           connection,
@@ -1392,7 +1468,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             invoiceOrderDetailKey(item.sourceType, item.billDetailId)
           ))).size} 条明细，合计 ¥${formatCents(totalCents)}`,
         );
-      } else {
+      } else if (refreshActor === undefined) {
         await addStatusEvent(
           connection,
           requestId,
@@ -1457,6 +1533,8 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         : snapshotRemarkNames;
     return {
       ...publicRequest(request),
+      bytedanceSnapshot: request.invoiceMethod === "bytedance" ? bytedanceSelectionToken(candidates) : "",
+      bytedanceDonations: request.invoiceMethod === "bytedance" ? await loadBytedanceDonations(connection, requestId) : [],
       orderNos: inputs.map((input) => input.inputOrderNo),
       fundraisingPlatformOptions,
       orderInputs: inputs.map((input) => ({
@@ -1537,7 +1615,7 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
 
 export async function confirmInvoiceOrderCandidates(
   requestId: number,
-  selections: InvoiceOrderSelection[],
+  selections: InvoiceOrderSelection[] | { bytedanceSnapshot: string },
   actorId: number,
 ) {
   const connection = await createMysqlConnection();
@@ -1551,7 +1629,22 @@ export async function confirmInvoiceOrderCandidates(
     if (!isInvoiceOrderConfirmationStatus(request.status)) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不能确认，请刷新后重试");
     }
-    const totalCents = await reserveSelections(connection, requestId, selections, actorId);
+    if ((!Array.isArray(selections)) !== (request.invoiceMethod === "bytedance")) {
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "开票方式与送审操作不一致");
+    }
+    let selected: InvoiceOrderSelection[];
+    if (Array.isArray(selections)) {
+      selected = selections;
+    } else {
+      const candidates = await loadCandidates(connection, requestId, true);
+      if (request.status !== "pending_confirmation" || bytedanceSelectionToken(candidates) !== selections.bytedanceSnapshot) {
+        throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "可开票订单已变化，请核对更新后的明细再送审");
+      }
+      selected = candidates.filter(row => row.isEligible).map(row => ({
+        inputOrderNo: row.inputOrderNo, sourceType: row.sourceType, billDetailId: Number(row.billDetailId),
+      }));
+    }
+    const totalCents = await reserveSelections(connection, requestId, selected, actorId);
     await addStatusEvent(
       connection,
       requestId,
@@ -1570,7 +1663,26 @@ export async function confirmInvoiceOrderCandidates(
   return getInvoiceOrderRequestDetail(requestId);
 }
 
-export async function retryInvoiceOrderMatch(requestId: number, actorId: number) {
+export async function refreshBytedanceCandidates(requestId: number, actorId: number) {
+  const db = await createMysqlConnection();
+  let taskId: number;
+  try {
+    const [rows] = await db.execute<RowDataPacket[]>(
+      "SELECT id FROM invoice_order_lookup_tasks WHERE request_id = ?", [requestId],
+    );
+    if (!rows.length) throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "找不到订单查找任务");
+    taskId = Number(rows[0].id);
+  } finally {
+    await db.end();
+  }
+  await processInvoiceOrderMatchTask(taskId, requestId, actorId);
+}
+
+export async function retryInvoiceOrderMatch(
+  requestId: number,
+  actorId: number,
+  mode: "retry" | "refreshBytedance" | "restartBytedance" = "retry",
+) {
   const connection = await createMysqlConnection();
   try {
     await connection.beginTransaction();
@@ -1579,7 +1691,12 @@ export async function retryInvoiceOrderMatch(requestId: number, actorId: number)
     if (Number(request.applicantId) !== actorId) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "只能重新查找本人提交的订单开票申请");
     }
-    if (request.status !== "match_failed") {
+    const canRetry = mode === "restartBytedance"
+      ? request.invoiceMethod === "bytedance" && request.status === "cancelled"
+      : request.status === "match_failed" || (
+        mode === "refreshBytedance" && request.invoiceMethod === "bytedance" && request.status === "pending_confirmation"
+      );
+    if (!canRetry) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不需要重新查找");
     }
 
@@ -1604,8 +1721,8 @@ export async function retryInvoiceOrderMatch(requestId: number, actorId: number)
     await connection.execute(
       `UPDATE invoice_requests
        SET status = 'queued', failure_code = NULL, failure_message = NULL
-       WHERE id = ? AND status = 'match_failed'`,
-      [requestId],
+       WHERE id = ? AND status = ?`,
+      [requestId, request.status],
     );
     await connection.execute(
       `UPDATE invoice_order_lookup_tasks
@@ -1627,7 +1744,7 @@ export async function retryInvoiceOrderMatch(requestId: number, actorId: number)
       request.status,
       "queued",
       actorId,
-      "人工重新查找订单",
+      mode === "restartBytedance" ? "申请人重启字节统计开票" : "人工重新查找订单",
     );
     await connection.commit();
   } catch (error) {

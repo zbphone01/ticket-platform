@@ -207,7 +207,7 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
   requestNo: varchar("request_no", { length: 40 }).notNull(),
   idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
   source: mysqlEnum("source", ["manual", "platform"]).default("manual").notNull(),
-  invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order", "meituan"]).default("bank_flow").notNull(),
+  invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order", "meituan", "bytedance"]).default("bank_flow").notNull(),
   lookupMode: mysqlEnum("lookup_mode", ["exact", "fuzzy"]).default("exact").notNull(),
   lookupMethod: mysqlEnum("lookup_method", [
     "account_name_date",
@@ -525,6 +525,26 @@ export const meituanIssuedInvoices = mysqlTable("meituan_issued_invoices", {
   status: mysqlEnum("status", ["invoiced", "pending_review"]).default("invoiced").notNull(),
   invoicedAt: timestamp("invoiced_at"),
 });
+
+export const bytedanceInvoiceBillDetails = mysqlTable("bytedance_invoice_bill_details", {
+  billId: varchar("bill_id", { length: 128 }).primaryKey(),
+  requestId: bigint("request_id", { mode: "number", unsigned: true }),
+  taxNo: varchar("tax_no", { length: 18 }).notNull(),
+  donations: json("donations").$type<{ donationNo: string; amount: string }[]>().notNull(),
+}, table => [index("idx_bytedance_bill_request").on(table.requestId)]);
+
+export const bytedanceInvoiceUploads = mysqlTable("bytedance_invoice_uploads", {
+  id: serial("id").primaryKey(),
+  billId: varchar("bill_id", { length: 128 }).notNull().unique(),
+  merchantName: varchar("merchant_name", { length: 255 }).notNull(),
+  uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
+  uploadedBy: bigint("uploaded_by", { mode: "number", unsigned: true }).notNull(),
+  requestKey: char("request_key", { length: 36 }).notNull(),
+  declaredCount: int("declared_count", { unsigned: true }).notNull(),
+  declaredAmount: decimal("declared_amount", { precision: 18, scale: 2 }).notNull(),
+  actualCount: int("actual_count", { unsigned: true }).notNull(),
+  actualAmount: decimal("actual_amount", { precision: 18, scale: 2 }).notNull(),
+}, table => [index("idx_bytedance_upload_time").on(table.uploadedAt, table.id)]);
 
 export const meituanInvoiceUploads = mysqlTable("meituan_invoice_uploads", {
   id: serial("id").primaryKey(),

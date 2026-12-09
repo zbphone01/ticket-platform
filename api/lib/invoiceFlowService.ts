@@ -81,7 +81,7 @@ type InvoiceRequestRow = RowDataPacket & {
   id: number;
   requestNo: string;
   idempotencyKey: string;
-  invoiceMethod?: "bank_flow" | "order" | "meituan";
+  invoiceMethod?: "bank_flow" | "order" | "meituan" | "bytedance";
   lookupMode: LookupMode;
   lookupMethod: StoredLookupMethod;
   arrivalDate: string | null;

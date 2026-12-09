@@ -1,4 +1,5 @@
 import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
+import { BytedanceReviewDetails } from "../components/BytedanceInvoiceDetails";
 import {
   ArrowLeft,
 } from "lucide-react";
@@ -68,6 +69,7 @@ export default function InvoiceReviewPage() {
   }
   if (review?.meituanLines) return <Navigate to={`/invoices/${requestId}/meituan-review`} replace />;
   if (review?.status === "pending_confirmation") {
+    if (review.invoiceMethod === "bytedance") return <Navigate to={`/invoices/${requestId}/bytedance-confirm`} replace />;
     return <Navigate to={review.invoiceMethod === "order"
       ? `/invoices/${requestId}/order-confirm`
       : `/invoices/${requestId}/confirm`} replace />;
@@ -82,7 +84,7 @@ export default function InvoiceReviewPage() {
     detailQuery.error
     || !review
     || (review.invoiceMethod === "bank_flow" && !selectedCandidate)
-    || (review.invoiceMethod === "order" && review.orderAllocations.filter((item) => item.status !== "released").length === 0)
+    || (review.invoiceMethod !== "bank_flow" && review.orderAllocations.filter((item) => item.status !== "released").length === 0)
   ) {
     return (
       <div className="feedback-error">
@@ -92,7 +94,7 @@ export default function InvoiceReviewPage() {
   }
 
   const isPendingReview = review.status === "pending_review";
-  const pendingReviewTitle = review.invoiceMethod === "order" ? "订单明细开票" : "银行流水开票";
+  const pendingReviewTitle = review.invoiceMethod === "bytedance" ? "字节统计开票" : review.invoiceMethod === "order" ? "订单明细开票" : "银行流水开票";
   const canIssue = user?.role === "finance" || user?.role === "admin";
   const previewAmount = review.requestedAmount;
   const fundraisingPlatformOptions = review.fundraisingPlatformOptions || [];
@@ -120,13 +122,13 @@ export default function InvoiceReviewPage() {
       }))
       .filter((allocation) => allocation.amount > 0);
   };
-  const activeOrderAllocations = review.invoiceMethod === "order"
+  const activeOrderAllocations = review.invoiceMethod !== "bank_flow"
     ? review.orderAllocations.filter((allocation) => allocation.status !== "released")
     : [];
   const orderCandidateByBillDetailId = review.invoiceMethod === "order"
     ? new Map(review.candidates.map((candidate) => [candidate.billDetailId, candidate] as const))
     : new Map();
-  const donationDate = review.invoiceMethod === "order"
+  const donationDate = review.invoiceMethod !== "bank_flow"
     ? formatOrderDonationDateRange(activeOrderAllocations.map((allocation) => allocation.billDate))
     : formatDonationDate(selectedCandidate!.transactionTime);
 
@@ -165,7 +167,7 @@ export default function InvoiceReviewPage() {
         </div>
       </div>
 
-      {review.invoiceMethod === "bank_flow" ? (
+      {review.invoiceMethod === "bytedance" ? <BytedanceReviewDetails key={review.id} invoice={review} /> : review.invoiceMethod === "bank_flow" ? (
         <InvoiceRequestMatchResult
           request={review}
           candidates={[selectedCandidate!]}

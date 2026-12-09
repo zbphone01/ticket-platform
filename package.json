@@ -1,7 +1,7 @@
 {
   "name": "ticket-platform",
   "private": true,
-  "version": "0.1.30",
+  "version": "0.1.31",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -12,6 +12,7 @@
     "start": "NODE_ENV=production PORT=3002 node dist/ticketBoot.js"
   },
   "dependencies": {
+    "@fast-csv/parse": "4.3.6",
     "@hono/node-server": "^1.14.3",
     "@radix-ui/react-label": "^2.1.8",
     "@radix-ui/react-slot": "^1.2.4",

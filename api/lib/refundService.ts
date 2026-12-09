@@ -533,7 +533,7 @@ async function scanRefundCandidates(orderNos: string[]) {
             AND allocation.source_type = claim.source_type
             AND allocation.bill_detail_id = claim.bill_detail_id AND allocation.status = 'invoiced'
            INNER JOIN invoice_requests invoice
-             ON invoice.id = claim.request_id AND invoice.invoice_method = 'order'
+             ON invoice.id = claim.request_id AND invoice.invoice_method IN ('order', 'bytedance')
             AND invoice.status = 'invoice_success' AND invoice.invoice_no IS NOT NULL
            LEFT JOIN invoice_refund_results existing_result
              ON existing_result.invoice_request_id = claim.request_id
@@ -604,7 +604,7 @@ async function createRefundResultsFromMatches(
       [invoiceRequestId],
     );
     const invoice = invoiceRows[0];
-    if (!invoice || invoice.status !== "invoice_success" || invoice.invoiceMethod !== "order" || !invoice.invoiceNo) {
+    if (!invoice || invoice.status !== "invoice_success" || !["order", "bytedance"].includes(invoice.invoiceMethod) || !invoice.invoiceNo) {
       throw new RefundConflictError("INVOICE_STATE_CHANGED", "原票据状态已经变化，正在重新查找");
     }
     const [activeRows] = await connection.query<Array<RowDataPacket & { id: number }>>(
@@ -776,7 +776,7 @@ export async function getRefundResultDetail(resultId: number) {
   }
   if (!result || !task) return null;
   const method = await getInvoiceRequestMethod(Number(result.invoiceRequestId));
-  const invoice = method === "order" ? await getInvoiceOrderRequestDetail(Number(result.invoiceRequestId)) : null;
+  const invoice = method === "order" || method === "bytedance" ? await getInvoiceOrderRequestDetail(Number(result.invoiceRequestId)) : null;
   return { ...publicResult(result), task: publicTask(task), refundOrders: refundOrders.map(publicRefundOrder), operations, invoice };
 }
 

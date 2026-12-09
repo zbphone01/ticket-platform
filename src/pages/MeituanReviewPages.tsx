@@ -35,6 +35,7 @@ function displayReason(reason?: string) {
 type Category = "full" | "partial" | "blocked";
 type SubmitAction = "submit" | "submit_available";
 
+const REVIEW_PREVIEW_SIZE = 2;
 const amountInCents = (amount: string) => BigInt(amount.replace(".", ""));
 const displayAmount = (cents: bigint, group = false) =>
   `${group ? (cents / 100n).toLocaleString("zh-CN") : cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
@@ -50,6 +51,7 @@ function BatchPage({ review }: { review: boolean }) {
     amount: 0n,
   });
   const [page, setPage] = useState(1);
+  const [expandedReviewId, setExpandedReviewId] = useState<number | null>(null);
   function selectCategory(next: Category) {
     if (next === category) return;
     setCategory(next);
@@ -119,7 +121,11 @@ function BatchPage({ review }: { review: boolean }) {
   ] as const;
   const showPartial = !review && category === "partial";
   const lines = review ? good : categories.find((tab) => tab.id === category)!.lines;
-  const pageLines = lines.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE);
+  const canExpandReview = review && lines.length > REVIEW_PREVIEW_SIZE;
+  const reviewExpanded = expandedReviewId === requestId;
+  const pageLines = review && !reviewExpanded
+    ? lines.slice(0, REVIEW_PREVIEW_SIZE)
+    : lines.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE);
 
   // 送审金额按整批可开明细汇总，切换分类或翻页只影响展示。
   const fullAmount = good.reduce((sum, line) => sum + amountInCents(line.amount), 0n);
@@ -191,9 +197,24 @@ function BatchPage({ review }: { review: boolean }) {
               以下明细为美团开票请求信息，开票不与订单明细对应
             </p>
           </div>
-          <span className="invoice-review-badge-rounded-full">共 {lines.length} 条明细</span>
+          {canExpandReview ? (
+            <button
+              type="button"
+              className="invoice-review-badge-rounded-full cursor-pointer hover:bg-emerald-100"
+              aria-expanded={reviewExpanded}
+              aria-controls="meituan-review-details"
+              onClick={() => {
+                setExpandedReviewId(reviewExpanded ? null : requestId);
+                setPage(1);
+              }}
+            >
+              {reviewExpanded ? "收起" : `展开共${lines.length}条明细`}
+            </button>
+          ) : (
+            <span className="invoice-review-badge-rounded-full">共 {lines.length} 条明细</span>
+          )}
         </div>
-        <div>
+        <div id={review ? "meituan-review-details" : undefined}>
           <table
             className={`invoice-review-table${review ? " meituan-invoice-results-table" : " meituan-confirmation-table"}`}
           >
@@ -263,7 +284,7 @@ function BatchPage({ review }: { review: boolean }) {
           </table>
         </div>
       </section>
-      {review && <ListPagination page={page} total={lines.length} loading={false} onPageChange={setPage} />}
+      {review && reviewExpanded && <ListPagination page={page} total={lines.length} loading={false} onPageChange={setPage} />}
       {review && (
         <section className="invoice-flow-confirmation-section">
           <div className="invoice-applicant-information-container">

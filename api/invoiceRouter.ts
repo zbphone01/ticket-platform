@@ -1,3 +1,4 @@
+import { listBytedanceUploads, uploadBytedanceFile } from "./lib/bytedanceUploads";
 import { retryMeituanLookup, snapshotToken, processMeituanRequest, getMeituanLines, listMeituanUploads, uploadMeituanFile } from "./lib/meituanUploads";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -23,6 +24,7 @@ import {
   markInvoiceOrderIssued,
   rejectInvoiceOrderReview,
   retryInvoiceOrderMatch,
+  refreshBytedanceCandidates,
 } from "./lib/invoiceOrderService";
 import { wakeInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { wakeInvoiceOrderLookupWorker } from "./lib/invoiceOrderLookupQueue";
@@ -155,6 +157,8 @@ function businessError(error: unknown): never {
 export const invoiceRouter = createRouter({
   processMeituanRequest,
   listMeituanUploads,
+  listBytedanceUploads,
+  uploadBytedanceFile,
   uploadMeituanFile,
   create: authedQuery
     .input(createInput)
@@ -194,7 +198,7 @@ export const invoiceRouter = createRouter({
     .input(z.object({ id: z.number().int().positive() }))
     .query(async ({ input }) => {
       const method = await getInvoiceRequestMethod(input.id);
-      const detail = method === "order"
+      const detail = method === "order" || method === "bytedance"
         ? await getInvoiceOrderRequestDetail(input.id)
         : await getInvoiceRequestDetail(input.id);
       if (!detail) throw new TRPCError({ code: "NOT_FOUND", message: "开票申请不存在" });
@@ -227,6 +231,22 @@ export const invoiceRouter = createRouter({
       }
     }),
 
+  submitBytedance: authedQuery.input(z.object({ requestId: z.number().int().positive(), snapshot: z.string().length(64) })).mutation(async ({ input, ctx }) => {
+    const actor = Number(ctx.user.id);
+    try {
+      await refreshBytedanceCandidates(input.requestId, actor);
+      await confirmInvoiceOrderCandidates(input.requestId, { bytedanceSnapshot: input.snapshot }, actor);
+    } catch (error) {
+      if (error instanceof InvoiceOrderConflictError && ["ORDER_ALREADY_CLAIMED", "ORDER_NOT_ELIGIBLE"].includes(error.code)) {
+        await retryInvoiceOrderMatch(input.requestId, actor, "refreshBytedance");
+        wakeInvoiceOrderLookupWorker();
+        throw new TRPCError({ code: "CONFLICT", message: "订单状态已变化，正在重新查询，请核对更新后的明细再送审。" });
+      }
+      businessError(error);
+    }
+    return { success: true };
+  }),
+
   confirmOrders: authedQuery
     .input(confirmOrderInput)
     .mutation(async ({ input, ctx }) => {
@@ -245,13 +265,18 @@ export const invoiceRouter = createRouter({
     }),
 
   retryMatch: authedQuery
-    .input(z.object({ requestId: z.number().int().positive() }))
+    .input(z.object({ requestId: z.number().int().positive(), restartBytedance: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
       try {
+        if (input.restartBytedance) {
+          await retryInvoiceOrderMatch(input.requestId, Number(ctx.user.id), "restartBytedance");
+          wakeInvoiceOrderLookupWorker();
+          return { success: true };
+        }
         const method = await getInvoiceRequestMethod(input.requestId);
         if (method === "meituan") {
           await retryMeituanLookup(input.requestId, Number(ctx.user.id));
-        } else if (method === "order") {
+        } else if (method === "order" || method === "bytedance") {
           await retryInvoiceOrderMatch(input.requestId, Number(ctx.user.id));
           wakeInvoiceOrderLookupWorker();
         } else {
@@ -268,7 +293,7 @@ export const invoiceRouter = createRouter({
     .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       try {
-        if (await getInvoiceRequestMethod(input.requestId) === "order") {
+        if (await getInvoiceRequestMethod(input.requestId) !== "bank_flow") {
           throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "订单开票申请不使用认账复查");
         }
         await recheckInvoiceRecognition(input.requestId, Number(ctx.user.id));
@@ -285,7 +310,7 @@ export const invoiceRouter = createRouter({
       try {
         const method = await getInvoiceRequestMethod(input.requestId);
         if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "请使用美团开票页面" });
-        return method === "order"
+        return method === "order" || method === "bytedance"
           ? await cancelInvoiceOrderRequest(input.requestId, Number(ctx.user.id))
           : await cancelInvoiceRequest(input.requestId, Number(ctx.user.id));
       } catch (error) {
@@ -302,7 +327,7 @@ export const invoiceRouter = createRouter({
       try {
         const method = await getInvoiceRequestMethod(input.requestId);
         if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "请使用美团开票页面" });
-        return method === "order"
+        return method === "order" || method === "bytedance"
           ? await rejectInvoiceOrderReview(input.requestId, Number(ctx.user.id))
           : await rejectInvoiceReview(input.requestId, Number(ctx.user.id));
       } catch (error) {
@@ -325,7 +350,7 @@ export const invoiceRouter = createRouter({
       try {
         const method = await getInvoiceRequestMethod(input.requestId);
         if (method === "meituan") throw new TRPCError({ code: "CONFLICT", message: "请使用美团开票页面" });
-        return method === "order"
+        return method === "order" || method === "bytedance"
           ? await markInvoiceOrderIssued(
             input.requestId,
             Number(ctx.user.id),

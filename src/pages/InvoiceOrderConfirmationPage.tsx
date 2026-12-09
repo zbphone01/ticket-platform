@@ -131,6 +131,7 @@ export default function InvoiceOrderConfirmationPage() {
   if (!Number.isInteger(requestId) || requestId <= 0) {
     return <Navigate to="/invoices" replace />;
   }
+  if (detail?.invoiceMethod === "bytedance") return <Navigate to={`/invoices/${requestId}/bytedance-confirm`} replace />;
   if (detail?.invoiceMethod === "bank_flow") {
     return <Navigate to={`/invoices/${requestId}/confirm`} replace />;
   }

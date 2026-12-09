@@ -111,7 +111,7 @@ export default function RefundReviewPage() {
         <dl className="refund-review-dl">
           {[
             ["票据号码", invoice.invoiceNo || result.invoiceNo || "-"],
-            ["开票方式", invoice.invoiceMethod === "order" ? "订单开票" : "流水开票"],
+            ["开票方式", invoice.invoiceMethod === "bytedance" ? "字节统计开票" : invoice.invoiceMethod === "order" ? "订单开票" : "流水开票"],
             ["开票金额", formatAmount(invoiceAmount)],
             ["票据抬头", invoice.title || "-"],
             ["统一社会信用代码", invoice.taxNo || "-"],

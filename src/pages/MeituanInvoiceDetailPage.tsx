@@ -11,7 +11,7 @@ export default function MeituanInvoiceDetailPage() {
   const detail = trpc.invoice.detail.useQuery({ id: requestId }, { enabled: valid });
 
   if (!valid) return <Navigate to="/invoices" replace />;
-  if (detail.isLoading) return <p className="feedback-loading">正在加载美团票据…</p>;
+  if (detail.isLoading) return <p className="feedback-loading">正在加载票据…</p>;
 
   const invoice = detail.data;
   if (detail.error || !invoice?.meituanLines) {
