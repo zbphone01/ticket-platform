@@ -81,7 +81,7 @@ type InvoiceRequestRow = RowDataPacket & {
   id: number;
   requestNo: string;
   idempotencyKey: string;
-  invoiceMethod?: "bank_flow" | "order" | "meituan" | "bytedance";
+  invoiceMethod?: "bank_flow" | "order" | "meituan" | "bytedance" | "gongyi_baobei";
   lookupMode: LookupMode;
   lookupMethod: StoredLookupMethod;
   arrivalDate: string | null;
@@ -683,6 +683,7 @@ export async function listInvoiceRequests(page: number) {
          selected_candidate.transaction_time AS selectedTransactionTime,
          selected_candidate.counterparty_name AS selectedCounterpartyName,
          mu.donation_count AS meituanOrderCount,
+         gu.main_count AS gongyiMainCount,
          refund.id AS refundResultId,
          refund.red_flushed_at AS redFlushedAt
        FROM invoice_requests ir
@@ -690,6 +691,7 @@ export async function listInvoiceRequests(page: number) {
          ON selected_candidate.request_id = ir.id
         AND selected_candidate.is_selected = 1
        LEFT JOIN meituan_invoice_uploads mu ON mu.invoice_request_id = ir.id
+       LEFT JOIN gongyi_baobei_invoice_uploads gu ON gu.request_id = ir.id
        LEFT JOIN invoice_refund_results refund
          ON refund.invoice_request_id = ir.id
         AND refund.status = 'red_flushed'
@@ -702,6 +704,8 @@ export async function listInvoiceRequests(page: number) {
       source: row.source,
       invoiceMethod: row.invoiceMethod ?? "bank_flow",
       ...(row.invoiceMethod === "meituan" ? { meituanOrderCount: Number(row.meituanOrderCount) } : {}),
+      ...(row.invoiceMethod === "gongyi_baobei" && row.gongyiMainCount != null
+        ? { gongyiMainCount: Number(row.gongyiMainCount) } : {}),
     }));
     const orderRequestIds = publicRows
       .filter((row) => row.invoiceMethod === "order")

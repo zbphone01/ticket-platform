@@ -37,7 +37,7 @@ export default function MeituanMerchantDetailPage() {
         <table className="meituan-merchant-detail-table" aria-label="门店认账明细">
           <thead>
             <tr>
-              <td colSpan={3} className="merchant-detail-summary">
+              <td colSpan={4} className="merchant-detail-summary">
                 门店ID：{merchantId}（{year}年度）
               </td>
             </tr>
@@ -46,7 +46,10 @@ export default function MeituanMerchantDetailPage() {
                 银行到账日期
               </th>
               <th scope="col" className="list-cell">
-                账单明细ID
+                订单明细ID
+              </th>
+              <th scope="col" className="list-cell">
+                NC项目名称
               </th>
               <th scope="col" className="invoice-records-th">
                 认账金额
@@ -59,6 +62,7 @@ export default function MeituanMerchantDetailPage() {
                 <tr key={row.id} className="ui-border-t-border-slate-100">
                   <td className="summary-number-cell">{row.bankArrivalDate ?? "—"}</td>
                   <td className="meituan-merchant-detail-td">{row.detailId}</td>
+                  <td className="meituan-merchant-detail-td">{row.ncProjectName ?? "—"}</td>
                   <td className="table-value summary-number-cell">
                     {row.kind === "reverse" && <span className="meituan-merchant-detail-label">撤销</span>}
                     {row.amount.replace(/\B(?=(\d{3})+\.)/g, ",")}
@@ -67,7 +71,7 @@ export default function MeituanMerchantDetailPage() {
               ))
             ) : (
               <tr>
-                <td colSpan={3} className="meituan-merchant-detail-td-px-5">
+                <td colSpan={4} className="meituan-merchant-detail-td-px-5">
                   {status}
                 </td>
               </tr>

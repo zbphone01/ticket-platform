@@ -5,12 +5,11 @@ import { BytedanceInvoiceDetails } from "../components/BytedanceInvoiceDetails";
 import { InvoiceConfirmationActions } from "../components/InvoiceConfirmationActions";
 import { InvoiceConfirmationDialog } from "../components/InvoiceConfirmationDialog";
 import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
-import ListPagination from "../components/ListPagination";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
 import { trpc } from "../providers/trpc";
 
-export default function BytedanceConfirmationPage() {
+export default function BytedanceConfirmationPage({ gongyi = false }: { gongyi?: boolean }) {
   const requestId = Number(useParams().invoiceId);
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -18,10 +17,9 @@ export default function BytedanceConfirmationPage() {
   const submitDialog = useRef<HTMLDialogElement>(null);
   const cancelDialog = useRef<HTMLDialogElement>(null);
   const [eligibleTab, setEligibleTab] = useState(true);
-  const [page, setPage] = useState(1);
   const valid = Number.isSafeInteger(requestId) && requestId > 0;
   const detail = trpc.invoice.detail.useQuery({ id: requestId }, {
-    enabled: valid, refetchInterval: query => query.state.data?.status === "queued" ? 3000 : false,
+    enabled: valid, refetchInterval: query => ["queued", "matching"].includes(query.state.data?.status ?? "") ? 3000 : false,
   });
   async function returnToInvoiceRecords() {
     navigate("/invoices", { replace: true });
@@ -41,8 +39,9 @@ export default function BytedanceConfirmationPage() {
   if (!valid) return <Navigate to="/invoices" replace />;
   if (detail.isLoading) return <p className="feedback-loading">正在加载订单明细…</p>;
   const invoice = detail.data;
-  if (detail.error || invoice?.invoiceMethod !== "bytedance") return <p className="feedback-error">{detail.error?.message || "字节开票任务不存在"}</p>;
-  if (invoice.status === "queued") return <p className="feedback-loading">{submit.error?.message || "正在核对订单，请稍候…"}</p>;
+  const title = gongyi ? "公益宝贝统计开票" : "字节统计开票";
+  if (detail.error || !invoice || (invoice.invoiceMethod !== "bytedance" && invoice.invoiceMethod !== "gongyi_baobei") || gongyi !== (invoice.invoiceMethod === "gongyi_baobei")) return <p className="feedback-error">{detail.error?.message || title + "任务不存在"}</p>;
+  if (invoice.status === "queued" || invoice.status === "matching") return <p className="feedback-loading">{submit.error?.message || "正在核对订单，请稍候…"}</p>;
   if (invoice.status === "pending_review") return <Navigate to={`/invoices/${requestId}/review`} replace />;
   if (invoice.status !== "pending_confirmation") return <Navigate to="/invoices" replace />;
 
@@ -52,10 +51,10 @@ export default function BytedanceConfirmationPage() {
     group.push(candidate);
     candidates.set(candidate.inputOrderNo, group);
   }
-  const lines = invoice.bytedanceDonations.map(line => {
+  const lines = (gongyi ? invoice.gongyiLines : invoice.bytedanceDonations).map(line => {
     const matches = candidates.get(line.donationNo) ?? [];
     const match = matches.length === 1 ? matches[0] : undefined;
-    const reason = matches.length > 1 ? "匹配到多条订单明细" : !match ? "无匹配认账订单"
+    const reason = matches.length > 1 ? "匹配到多条订单明细" : !match ? ("lookupReason" in line ? String(line.lookupReason || "无匹配订单") : "无匹配认账订单")
       : match.exclusionCode === "ORDER_ALREADY_INVOICED" ? "已开票" : match.exclusionMessage;
     return { ...line, match, reason, eligible: Boolean(match?.isEligible) };
   });
@@ -77,7 +76,7 @@ export default function BytedanceConfirmationPage() {
           </Link>
         </Button>
         <div className="page-heading-title-row">
-          <h1 className="page-title">字节统计开票</h1>
+          <h1 className="page-title">{title}</h1>
           <InvoiceStatusBadge status={invoice.status} />
         </div>
       </header>
@@ -86,14 +85,19 @@ export default function BytedanceConfirmationPage() {
           aria-pressed={eligibleTab === tab} onClick={() => {
             if (eligibleTab === tab) return;
             setEligibleTab(tab);
-            setPage(1);
           }}>
           {tab ? "可开票" : "不能开票"}（{tab ? eligible.length : lines.length - eligible.length}）
         </Button>)}
       </div></div>
-      <BytedanceInvoiceDetails invoice={invoice} lines={visible} identifierLines={lines} page={page} showStatus />
+      <BytedanceInvoiceDetails
+        gongyi={gongyi}
+        invoice={invoice}
+        lines={visible}
+        identifierLines={lines}
+        key={requestId}
+        category={eligibleTab ? "eligible" : "blocked"}
+      />
       <div className="meituan-confirmation-footer">
-        <ListPagination page={page} total={visible.length} loading={false} onPageChange={setPage} />
         <InvoiceConfirmationActions
           confirmLabel="送审可开票"
           cancelLabel="取消开票"

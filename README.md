@@ -6,8 +6,8 @@
 
 - [AGENTS.md](AGENTS.md)：修改确认、Git、发版、验证和完成汇报规则。
 - [项目 Skill](docs/ticket-platform-SKILL.md)：已实现功能、关键逻辑、架构和数据库边界。
-- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.31-local.md)：`v0.1.31-local` 实际发布内容、验证结果和回滚风险。
-- [当前部署说明](docs/DEPLOY_v0.1.31-local.md)：`v0.1.31-local` 在两台测试服务器上的完整部署步骤。
+- [当前版本快照](docs/VERSION_SNAPSHOT_v0.1.32-local.md)：`v0.1.32-local` 实际发布内容、验证结果和回滚风险。
+- [当前部署说明](docs/DEPLOY_v0.1.32-local.md)：`v0.1.32-local` 在两台测试服务器上的完整部署步骤。
 
 ## 环境要求
 
@@ -18,6 +18,8 @@
 启用退款按票据直接待审、无匹配“无需红冲”和逐票驳回前，必须执行 `db/migrations/migrate-v0.1.27-refund-review-workflow.sql`，并用 `scripts/migrate-v0.1.27.mjs` 完成活动队列、遗留待确认任务、枚举和索引的迁移门禁与回读。该迁移含自动提交的 DDL，执行前必须备份四张退款表。
 
 启用人工开票支付凭证前，必须执行 `db/migrations/migrate-v0.1.19-payment-voucher.sql`。图片会在服务端压缩为最长边不超过 1200px、单张不超过 600KB 的 WebP，默认保存在项目下 `uploads/payment-vouchers/`；生产环境可通过 `INVOICE_PAYMENT_VOUCHER_DIR` 指向独立持久化目录。该目录不进入 Git 或发布包，必须单独备份并保证应用进程可写。
+
+升级到字节开票按认账规则查找的代码前，在目标业务库执行 `db/migrations/migrate-bytedance-invoice-rule-scope.sql`。首次启用字节开票的迁移顺序见 [项目维护文档](docs/ticket-platform-SKILL.md#字节统计开票文件)。
 
 启用公益平台年度收入和开票汇总前，必须执行 `db/migrations/migrate-v0.1.21-public-platform-summary.sql`。迁移只新增票据侧 `invoice_platform_allocations`，并回填能够唯一定位公益平台的历史成功开票；不会修改认账平台的公益平台、平台项目或入账结果。无法唯一归属的历史票据不作猜测。
 

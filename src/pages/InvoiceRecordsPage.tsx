@@ -25,7 +25,7 @@ type DisplayRecord = {
   failureMessage: string | null;
   amountMode: "specified" | "full_available" | "unspecified";
   applicantId: number;
-  invoiceMethod: "bank_flow" | "order" | "meituan" | "bytedance";
+  invoiceMethod: "bank_flow" | "order" | "meituan" | "bytedance" | "gongyi_baobei";
   refundResultId: number | null;
 };
 
@@ -40,6 +40,7 @@ function formatAmount(amount: number) {
 function recordDestination(record: DisplayRecord) {
   if (record.status === "match_failed") return undefined;
   if (record.status === "waiting_recognition") return `/invoices/${record.id}/request-confirmation`;
+  if (record.invoiceMethod === "gongyi_baobei" && record.status === "pending_confirmation") return `/invoices/${record.id}/gongyi-baobei-confirm`;
   if (record.invoiceMethod === "bytedance" && record.status === "pending_confirmation") {
     return `/invoices/${record.id}/bytedance-confirm`;
   }
@@ -159,13 +160,16 @@ export default function InvoiceRecordsPage() {
     id: record.id,
     requestTime: record.submittedAt,
     source: record.source === "platform" ? "平台操作" : "人工开票",
-    method: record.invoiceMethod === "bytedance" ? "字节统计开票" : record.invoiceMethod === "meituan" ? "美团统计开票" : record.invoiceMethod === "order" ? "订单开票" : "流水开票",
+    method: record.invoiceMethod === "gongyi_baobei" ? "公益宝贝统计开票" : record.invoiceMethod === "bytedance" ? "字节统计开票" : record.invoiceMethod === "meituan" ? "美团统计开票" : record.invoiceMethod === "order" ? "订单开票" : "流水开票",
     flowInfo: record.invoiceMethod !== "bank_flow" ? null : {
       bankName: record.bankName || "-",
       referenceNo: record.referenceNo || "-",
       accountName: record.selectedCounterpartyName || record.accountName || "-",
     },
-    orderNo: record.invoiceMethod === "meituan" ? `美团统计开票文件${record.meituanOrderCount}条订单` : record.invoiceMethod === "order" ? record.orderNos.join("\n") || "-" : "-",
+    orderNo: record.invoiceMethod === "gongyi_baobei" && record.gongyiMainCount != null
+      ? `公益宝贝统计开票文件${record.gongyiMainCount}条主订单`
+      : record.invoiceMethod === "meituan" ? `美团统计开票文件${record.meituanOrderCount}条订单`
+      : record.invoiceMethod === "order" ? record.orderNos.join("\n") || "-" : "-",
     amount: record.status === "invoice_success" && record.invoiceAmount > 0
       ? record.invoiceAmount
       : record.requestedAmount,
@@ -190,6 +194,9 @@ export default function InvoiceRecordsPage() {
         </Button>
         <Button asChild className="invoice-records-button-h-10">
           <Link to="/invoices/bytedance">字节统计开票</Link>
+        </Button>
+        <Button asChild className="invoice-records-button-h-10">
+          <Link to="/invoices/gongyi-baobei">公益宝贝统计开票</Link>
         </Button>
       </div>
 

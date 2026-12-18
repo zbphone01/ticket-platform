@@ -1,10 +1,11 @@
 import { parse } from "@fast-csv/parse";
+import type { RowDataPacket } from "mysql2/promise";
 import { randomUUID } from "node:crypto";
 import { insertInvoiceOrderTask } from "./invoiceOrderService";
 import { normalizeInvoiceOrderIdentifier } from "./invoiceOrderIdentifiers";
 import { wakeInvoiceOrderLookupWorker } from "./invoiceOrderLookupQueue";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import JSZip from "jszip";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -17,6 +18,22 @@ import { decimal } from "./meituanEligibility";
 
 const zipLimit = 8 * 1024 ** 2;
 const expandedLimit = 64 * 1024 ** 2;
+
+export async function loadBytedanceRules(connection: Awaited<ReturnType<typeof createMysqlConnection>>) {
+  const [rules] = await connection.query<Array<RowDataPacket & { id: number; name: string; isActive: number }>>(
+    `SELECT id, rule_name AS name, is_active AS isActive FROM recognition_rules ORDER BY created_at DESC, id DESC`,
+  );
+  return rules.map(({ id, name, isActive }) => ({ id: Number(id), name, isActive: Boolean(isActive) }));
+}
+
+export const listBytedanceRecognitionRules = authedQuery.query(async () => {
+  const connection = await createMysqlConnection();
+  try {
+    return await loadBytedanceRules(connection);
+  } finally {
+    await connection.end();
+  }
+});
 
 function moneyInCents(value: string) {
   const match = /^(\d{1,16})(?:\.(\d{1,2}))?$/.exec(value);
@@ -81,6 +98,7 @@ async function parseArchive(data: Buffer) {
   let expanded = 0;
   const bills = [];
   const seen = new Set<string>();
+  let fileCount = 0;
   for (const entry of Object.values(zip.files)) {
     if (entry.dir || !/\.csv$/i.test(entry.name) || /(?:^|\/)(?:__MACOSX\/|\._)/.test(entry.name)) continue;
     const stream = new Readable({ read() {} }).wrap(entry.nodeStream());
@@ -92,32 +110,61 @@ async function parseArchive(data: Buffer) {
       try { name = decodeURIComponent(name); } catch { /* 文件名也可以包含原始百分号。 */ }
       throw new Error(`${name}：${error instanceof Error ? error.message : "无法识别 CSV"}`);
     });
-    if (seen.has(bill.billId)) throw new Error(`上传文件中账单ID重复：${bill.billId}，已取消上传`);
+    fileCount++;
+    if (seen.has(bill.billId)) continue;
     seen.add(bill.billId);
     bills.push(bill);
   }
   if (!bills.length) throw new Error("ZIP 内未找到 CSV 账单");
-  return bills;
+  return { bills, fileCount };
 }
 
 export const uploadBytedanceFile = authedQuery.input(z.object({
   requestKey: z.string().uuid(),
   data: z.string().min(1).max(4 * Math.ceil(zipLimit / 3)),
+  ruleIds: z.array(z.number().int().positive()).min(1, "请至少选择一条认账规则"),
 })).mutation(async ({ input, ctx }) => {
-  const bills = await parseArchive(Buffer.from(input.data, "base64")).catch(error => {
+  const ruleIds = [...new Set(input.ruleIds)].sort((a, b) => a - b);
+  const { bills, fileCount } = await parseArchive(Buffer.from(input.data, "base64")).catch(error => {
     throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
   });
   const connection = await createMysqlConnection();
   try {
     await connection.beginTransaction();
-    await connection.query(
-      `INSERT INTO bytedance_invoice_uploads
-       (bill_id, merchant_name, uploaded_by, request_key, declared_count, declared_amount, actual_count, actual_amount)
-       VALUES ?`, [bills.map(b => [b.billId, b.merchantName, ctx.user.id, input.requestKey,
-        b.declaredCount, b.declaredAmount, b.actualCount, b.actualAmount])],
-    );
+    const availableRuleIds = new Set((await loadBytedanceRules(connection)).map(rule => rule.id));
+    if (ruleIds.some(id => !availableRuleIds.has(id))) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "所选明细认账规则已变更，请重新选择" });
+    }
+    // Acquire unique keys in a consistent order across overlapping ZIPs.
+    const inserted = new Set<string>();
+    const ordered = [...bills].sort((a, b) => a.billId < b.billId ? -1 : a.billId > b.billId ? 1 : 0);
+    for (const bill of ordered) {
+      try {
+        await connection.execute(
+          `INSERT INTO bytedance_invoice_uploads
+           (bill_id, merchant_name, uploaded_by, request_key, declared_count, declared_amount, actual_count, actual_amount)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [bill.billId, bill.merchantName, ctx.user.id, input.requestKey,
+            bill.declaredCount, bill.declaredAmount, bill.actualCount, bill.actualAmount],
+        );
+        inserted.add(bill.billId);
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ER_DUP_ENTRY")) throw error;
+      }
+    }
+    // A retry must report the original submission's count, without recreating its tasks.
+    let count = inserted.size;
+    if (inserted.size < bills.length) {
+      const [rows] = await connection.query<RowDataPacket[]>(
+        `SELECT bill_id FROM bytedance_invoice_uploads
+         WHERE bill_id IN (?) AND uploaded_by = ? AND request_key = ? FOR SHARE`,
+        [bills.map(bill => bill.billId), ctx.user.id, input.requestKey],
+      );
+      count = rows.length;
+    }
     const merchants = new Map<string, typeof bills>();
     for (const bill of bills) {
+      if (!inserted.has(bill.billId)) continue;
       const group = merchants.get(bill.merchantName) ?? [];
       group.push(bill);
       merchants.set(bill.merchantName, group);
@@ -133,7 +180,7 @@ export const uploadBytedanceFile = authedQuery.input(z.object({
         const amount = decimal(group.reduce((sum, b) => sum + moneyInCents(b.declaredAmount), 0n));
         requestId = await insertInvoiceOrderTask(connection, { idempotencyKey: randomUUID(), orderNos, title, taxNo,
           applicantId: Number(ctx.user.id), applicantName: ctx.user.name || ctx.user.username, applicantPhone: "" },
-          orderNos, "bytedance", amount);
+          orderNos, "bytedance", amount, ruleIds);
       }
       for (const bill of group) {
         await connection.execute(
@@ -143,19 +190,14 @@ export const uploadBytedanceFile = authedQuery.input(z.object({
       }
     }
     await connection.commit();
-    wakeInvoiceOrderLookupWorker();
+    if (inserted.size) wakeInvoiceOrderLookupWorker();
+    return { count, duplicateCount: fileCount - count };
   } catch (error) {
     await connection.rollback();
-    if (!(error instanceof Error && "code" in error && error.code === "ER_DUP_ENTRY")) throw error;
-    const existing = await getDb().select({ billId: uploads.billId, key: uploads.requestKey, user: uploads.uploadedBy })
-      .from(uploads).where(inArray(uploads.billId, bills.map(b => b.billId)));
-    const conflict = existing.find(row => row.key !== input.requestKey || row.user !== ctx.user.id);
-    if (conflict) throw new TRPCError({ code: "CONFLICT", message: `账单ID已上传：${conflict.billId}，已取消上传` });
-    if (existing.length !== bills.length) throw error;
+    throw error;
   } finally {
     await connection.end();
   }
-  return { count: bills.length };
 });
 
 export const listBytedanceUploads = authedQuery.input(z.object({

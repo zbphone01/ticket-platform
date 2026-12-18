@@ -11,6 +11,7 @@ import { startInvoiceMatchWorker } from "./lib/invoiceMatchQueue";
 import { startInvoiceOrderLookupWorker } from "./lib/invoiceOrderLookupQueue";
 import { startRefundLookupWorker } from "./lib/refundLookupQueue";
 import { registerPaymentVoucherRoutes } from "./paymentVoucherRoutes";
+import { handleGongyiBaobeiUpload } from "./lib/gongyiBaobeiUploads";
 import { appRouter } from "./router";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
@@ -23,6 +24,7 @@ if (env.databaseUrl) {
 }
 
 registerPaymentVoucherRoutes(app);
+app.post("/api/invoices/gongyi-baobei/upload", context => handleGongyiBaobeiUpload(context.req.raw));
 
 app.use("/api/trpc/*", async (context) => {
   return fetchRequestHandler({

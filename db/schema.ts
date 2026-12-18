@@ -207,7 +207,8 @@ export const invoiceRequests = mysqlTable("invoice_requests", {
   requestNo: varchar("request_no", { length: 40 }).notNull(),
   idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
   source: mysqlEnum("source", ["manual", "platform"]).default("manual").notNull(),
-  invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order", "meituan", "bytedance"]).default("bank_flow").notNull(),
+  invoiceMethod: mysqlEnum("invoice_method", ["bank_flow", "order", "meituan", "bytedance", "gongyi_baobei"]).default("bank_flow").notNull(),
+  bytedanceRuleIds: json("bytedance_rule_ids").$type<number[]>(),
   lookupMode: mysqlEnum("lookup_mode", ["exact", "fuzzy"]).default("exact").notNull(),
   lookupMethod: mysqlEnum("lookup_method", [
     "account_name_date",
@@ -525,6 +526,15 @@ export const meituanIssuedInvoices = mysqlTable("meituan_issued_invoices", {
   status: mysqlEnum("status", ["invoiced", "pending_review"]).default("invoiced").notNull(),
   invoicedAt: timestamp("invoiced_at"),
 });
+
+export const gongyiBaobeiOrderLines = mysqlTable("gongyi_baobei_order_lines", {
+  requestId: bigint("request_id", { mode: "number", unsigned: true }).notNull(),
+  lineNo: int("line_no", { unsigned: true }).notNull(),
+  mainNo: varchar("main_no", { length: 100 }).notNull(),
+  childNo: varchar("child_no", { length: 100 }).notNull(),
+  amount: decimal("amount", { precision: 18, scale: 2 }).notNull(),
+  lookupReason: varchar("lookup_reason", { length: 200 }),
+}, table => [primaryKey({ columns: [table.requestId, table.lineNo] }), uniqueIndex("uq_gongyi_line_child").on(table.requestId, table.childNo)]);
 
 export const bytedanceInvoiceBillDetails = mysqlTable("bytedance_invoice_bill_details", {
   billId: varchar("bill_id", { length: 128 }).primaryKey(),

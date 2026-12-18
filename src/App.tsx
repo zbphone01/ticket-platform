@@ -12,6 +12,7 @@ import { Button } from "./components/ui/button";
 import { useAuth } from "./hooks/useAuth";
 import Login from "./Login";
 import DashboardPage from "./pages/DashboardPage";
+import GongyiBaobeiSellersPage from "./pages/GongyiBaobeiSellersPage";
 import MeituanMerchantDetailPage from "./pages/MeituanMerchantDetailPage";
 import MeituanMerchantsPage from "./pages/MeituanMerchantsPage";
 import InvoiceFlowConfirmationPage from "./pages/InvoiceFlowConfirmationPage";
@@ -19,6 +20,7 @@ import { MeituanConfirmationPage, MeituanReviewPage } from "./pages/MeituanRevie
 import MeituanInvoiceDetailPage from "./pages/MeituanInvoiceDetailPage";
 import MeituanInvoiceUploadsPage from "./pages/MeituanInvoiceUploadsPage";
 import BytedanceInvoiceUploadsPage from "./pages/BytedanceInvoiceUploadsPage";
+import GongyiBaobeiInvoiceUploadsPage from "./pages/GongyiBaobeiInvoiceUploadsPage";
 import InvoiceRecordsPage from "./pages/InvoiceRecordsPage";
 import InvoiceOrderConfirmationPage from "./pages/InvoiceOrderConfirmationPage";
 import BytedanceConfirmationPage from "./pages/BytedanceConfirmationPage";
@@ -147,6 +149,7 @@ export default function App() {
       <Route element={<RequireAuth><TicketLayout /></RequireAuth>}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard/gongyi-baobei" element={<GongyiBaobeiSellersPage />} />
         <Route path="/dashboard/meituan/detail" element={<MeituanMerchantDetailPage />} />
         <Route path="/dashboard/meituan" element={<MeituanMerchantsPage />} />
         <Route path="/invoices" element={<InvoiceRecordsPage />} />
@@ -155,10 +158,12 @@ export default function App() {
         <Route path="/invoices/:invoiceId/meituan-review/preview/:meituanId" element={<MeituanInvoiceDetailPage />} />
         <Route path="/invoices/meituan" element={<MeituanInvoiceUploadsPage />} />
         <Route path="/invoices/bytedance" element={<BytedanceInvoiceUploadsPage />} />
+        <Route path="/invoices/gongyi-baobei" element={<GongyiBaobeiInvoiceUploadsPage />} />
         <Route path="/invoices/new" element={<ManualInvoicePage />} />
         <Route path="/invoices/:invoiceId/request-confirmation" element={<InvoiceRequestConfirmationPage />} />
         <Route path="/invoices/:invoiceId/confirm" element={<InvoiceFlowConfirmationPage />} />
         <Route path="/invoices/:invoiceId/order-confirm" element={<InvoiceOrderConfirmationPage />} />
+        <Route path="/invoices/:invoiceId/gongyi-baobei-confirm" element={<BytedanceConfirmationPage gongyi />} />
         <Route path="/invoices/:invoiceId/bytedance-confirm" element={<BytedanceConfirmationPage />} />
         <Route path="/invoices/:invoiceId/review" element={<InvoiceReviewPage />} />
         <Route path="/invoices/:invoiceId/success/meituan/:meituanId" element={<MeituanInvoiceDetailPage />} />

@@ -60,6 +60,12 @@ export type InvoiceOrderLookupRow = DetailRow & {
   recognitionProjectNames: string[];
 };
 
+type RecognitionRuleScope = {
+  includeUnrecognized?: boolean;
+  ruleIds: number[];
+  source: "detail" | "file";
+};
+
 export type InvoiceOrderClaimHint = {
   sourceType: InvoiceOrderSourceType;
   billDetailId: number;
@@ -117,10 +123,31 @@ async function scanDetailTable(
   inputs: string[],
   cutoffDate: string,
   limit: number,
+  scope?: RecognitionRuleScope,
+  afterId?: number,
 ) {
   assertDetailTable(tableName);
-  if (inputs.length === 0 || limit <= 0) return [];
+  if ((!inputs.length && afterId === undefined) || limit <= 0) return [];
   const placeholders = inputs.map(() => "?").join(", ");
+  const rules = scope?.ruleIds.map(() => "?").join(", ");
+  const fileRule = scope?.source === "file";
+  const ruleFilter = !scope ? "" : fileRule
+    ? `AND bd.rule_id IS NULL AND ofl.rule_id IN (${rules})`
+    : `AND bd.rule_id IN (${rules})`;
+  const recognizedFilter = scope && !scope.includeUnrecognized ? `AND (
+        (COALESCE(bd.operation_status, 'active') <> 'split_replaced' AND bd.match_result_id > 0)
+        OR (
+          bd.operation_status = 'split_replaced'
+          AND EXISTS (
+            SELECT 1 FROM ${tableName} child WHERE child.split_source_detail_id = bd.id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM ${tableName} child
+            WHERE child.split_source_detail_id = bd.id
+              AND (child.match_result_id IS NULL OR child.match_result_id <= 0)
+          )
+        )
+      )` : "";
   const [rows] = await connection.query<DetailSourceRow[]>(
     `SELECT
        bd.id,
@@ -146,19 +173,21 @@ async function scanDetailTable(
        ofl.detail_package_type AS detailPackageType,
        ofl.invoice_order_no_field_snapshot AS identifierFieldSnapshot
      FROM ${tableName} bd
-     LEFT JOIN order_files ofl ON ofl.id = bd.order_file_id
+     ${fileRule ? "INNER" : "LEFT"} JOIN order_files ofl ON ofl.id = bd.order_file_id
      LEFT JOIN recognition_rules rr ON rr.id = COALESCE(bd.rule_id, ofl.rule_id)
      LEFT JOIN rule_items item ON item.id = bd.rule_item_id
      WHERE bd.partition_date >= ?
        AND bd.detail_split_file_id IS NULL
-       AND (
+       ${ruleFilter}
+       ${afterId === undefined ? `AND (
          bd.bill_no IN (${placeholders})
          OR bd.invoice_other_order_no_1 IN (${placeholders})
          OR bd.invoice_other_order_no_2 IN (${placeholders})
-       )
-     ORDER BY bd.partition_date DESC, bd.id DESC
+       )` : "AND bd.id > ?"}
+       ${recognizedFilter}
+     ORDER BY ${afterId === undefined ? "bd.partition_date DESC, bd.id DESC" : "bd.id ASC"}
      LIMIT ?`,
-    [cutoffDate, ...inputs, ...inputs, ...inputs, limit],
+    [cutoffDate, ...(scope?.ruleIds ?? []), ...(afterId === undefined ? [...inputs, ...inputs, ...inputs] : [afterId]), limit],
   );
   return rows;
 }
@@ -212,6 +241,7 @@ async function scanInvoiceOnlyDetailTable(
 }
 
 async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
+  const claimedParents = new Set<number>();
   const splitByDetail = new Map<string, { childCount: number; recognizedCount: number; matchResultIds: number[] }>();
   const idsBySource = new Map<string, number[]>();
   for (const order of orders) {
@@ -226,15 +256,18 @@ async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
     const placeholders = uniqueIds.map(() => "?").join(", ");
     const rows = await runWithCrossAppDbHeavyLock("invoice-order-fact-split-lookup", async () => {
       const [result] = await connection.query<SplitRecognitionRow[]>(
-        `SELECT split_source_detail_id AS sourceDetailId, match_result_id AS matchResultId
-         FROM ${tableName}
-         WHERE split_source_detail_id IN (${placeholders})`,
+        `SELECT child.split_source_detail_id AS sourceDetailId, child.match_result_id AS matchResultId,
+                claim.status AS childClaim
+         FROM ${tableName} child LEFT JOIN invoice_order_claims claim
+           ON claim.source_type = 'recognition_order' AND claim.bill_detail_id = child.id
+         WHERE child.split_source_detail_id IN (${placeholders})`,
         uniqueIds,
       );
       return result;
     });
     for (const row of rows) {
       const detailId = Number(row.sourceDetailId);
+      if (row.childClaim) claimedParents.add(detailId);
       const detailKey = invoiceOrderDetailKey(RECOGNITION_ORDER_SOURCE, detailId);
       const summary = splitByDetail.get(detailKey) ?? { childCount: 0, recognizedCount: 0, matchResultIds: [] };
       summary.childCount += 1;
@@ -283,6 +316,7 @@ async function loadOrderMetadata(connection: Connection, orders: DetailRow[]) {
     ].filter((value): value is string => Boolean(value))));
     return {
       ...order,
+      hasClaimedChild: order.sourceType === RECOGNITION_ORDER_SOURCE && claimedParents.has(Number(order.id)),
       splitChildCount: split.childCount,
       splitRecognizedChildCount: split.recognizedCount,
       recognitionProjectNames,
@@ -319,7 +353,7 @@ export async function lookupInvoiceOrderClaimHints(orderNos: string[]) {
   }
 }
 
-export async function lookupInvoiceOrders(orderNos: string[]) {
+export async function lookupInvoiceOrders(orderNos: string[], recognitionRuleIds?: number[], includeUnrecognized = false) {
   const inputs = normalizeInvoiceOrderInputs(orderNos);
   if (inputs.length === 0) return { inputs: [], matches: [], orders: [], truncated: false };
 
@@ -329,21 +363,28 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
     const candidateLimit = Math.min(Math.max(inputs.length * 50, 200), 5_000);
     const rowsById = new Map<string, DetailSourceRow & { sourceTable: string }>();
     let truncated = false;
+    // 分开查明细规则与文件回退，避免用 COALESCE 比较规则而掩盖明细索引。
+    const scopes: Array<RecognitionRuleScope | undefined> = recognitionRuleIds
+      ? [{ includeUnrecognized, ruleIds: recognitionRuleIds, source: "detail" }, { includeUnrecognized, ruleIds: recognitionRuleIds, source: "file" }]
+      : [undefined];
     for (const tableName of await listDetailTables(connection, cutoffDate)) {
-      const remaining = candidateLimit - rowsById.size;
-      if (remaining <= 0) break;
-      const rows = await runWithCrossAppDbHeavyLock(
-        "invoice-order-fact-lookup",
-        () => scanDetailTable(connection, tableName, inputs, cutoffDate, remaining),
-      );
-      if (rows.length >= remaining) truncated = true;
-      for (const row of rows) {
-        const detailKey = invoiceOrderDetailKey(row.sourceType, row.id);
-        if (!rowsById.has(detailKey)) rowsById.set(detailKey, { ...row, sourceTable: tableName });
+      for (const scope of scopes) {
+        const remaining = candidateLimit - rowsById.size;
+        if (remaining <= 0) break;
+        const rows = await runWithCrossAppDbHeavyLock(
+          "invoice-order-fact-lookup",
+          () => scanDetailTable(connection, tableName, inputs, cutoffDate, remaining, scope),
+        );
+        if (rows.length >= remaining) truncated = true;
+        for (const row of rows) {
+          const detailKey = invoiceOrderDetailKey(row.sourceType, row.id);
+          if (!rowsById.has(detailKey)) rowsById.set(detailKey, { ...row, sourceTable: tableName });
+        }
       }
+      if (rowsById.size >= candidateLimit) break;
     }
     const remaining = candidateLimit - rowsById.size;
-    if (remaining > 0) {
+    if (!recognitionRuleIds && remaining > 0) {
       const rows = await runWithCrossAppDbHeavyLock(
         "invoice-only-order-fact-lookup",
         () => scanInvoiceOnlyDetailTable(connection, inputs, cutoffDate, remaining),
@@ -357,21 +398,8 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
       }
     }
 
-    const located = Array.from(rowsById.values()).map((row): DetailRow => {
-      const identifiers = rawIdentifiers(row);
-      const matched = identifiers.filter((identifier) => inputs.includes(identifier.value));
-      const { rawData, keywordField, ...detail } = row;
-      return {
-        ...detail,
-        descriptionFieldName: resolveInvoiceOrderDescriptionFieldName({
-          description: row.description,
-          keywordField,
-          rawData,
-        }),
-        matchedIdentifiers: labelInvoiceOrderIdentifiers(matched, row.identifierFieldSnapshot),
-        identifiers: labelInvoiceOrderIdentifiers(identifiers, row.identifierFieldSnapshot),
-      };
-    });
+    const inputSet = new Set(inputs);
+    const located = Array.from(rowsById.values(), row => formatLookupDetail(row, inputSet));
     const orders = await loadOrderMetadata(connection, located);
     return {
       inputs,
@@ -385,4 +413,112 @@ export async function lookupInvoiceOrders(orderNos: string[]) {
   } finally {
     await connection.end();
   }
+}
+
+function formatLookupDetail(row: DetailSourceRow & { sourceTable: string }, inputs: Set<string>): DetailRow {
+  const identifiers = rawIdentifiers(row);
+  const { rawData, keywordField, ...detail } = row;
+  return {
+    ...detail,
+    descriptionFieldName: resolveInvoiceOrderDescriptionFieldName({
+      description: row.description,
+      keywordField,
+      rawData,
+    }),
+    matchedIdentifiers: labelInvoiceOrderIdentifiers(identifiers.filter(identifier => inputs.has(identifier.value)), row.identifierFieldSnapshot),
+    identifiers: labelInvoiceOrderIdentifiers(identifiers, row.identifierFieldSnapshot),
+  };
+}
+
+type SplitLookupRule = RowDataPacket & {
+  id: number;
+  field: string;
+  mode: "full" | "difference" | null;
+  side: "order" | "split" | null;
+  start: number | null;
+};
+
+function cleanSplitCell(value: unknown) {
+  return String(value ?? "").replace(/^\uFEFF/, "").trim().replace(/^[`'"]+|[`'"]+$/g, "").trim();
+}
+
+function splitLookupKey(value: unknown, side: "order" | "split", rule: SplitLookupRule) {
+  const cleaned = cleanSplitCell(value);
+  if (rule.mode === "full" || side !== (rule.side ?? "order")) return cleaned;
+  return cleaned.replace(/[^a-zA-Z0-9]/g, "").slice((rule.start ?? 6) - 1);
+}
+
+function splitOrderField(rawData: unknown, field: string) {
+  const raw = typeof rawData === "string" ? JSON.parse(rawData) : rawData;
+  if (!raw || typeof raw !== "object") return "";
+  const target = cleanSplitCell(field);
+  if (String(raw[target] ?? "").trim()) return raw[target];
+  const normalized = target.replace(/\s+/g, "");
+  const key = Object.keys(raw).find(name => cleanSplitCell(name).replace(/\s+/g, "") === normalized);
+  return key ? raw[key] : "";
+}
+
+// 整批订单共用一次分页扫描，按每条规则两侧的匹配键关联，保留原始输入单号。
+export async function lookupGongyiParents(connection: Connection, inputs: string[], ruleIds: number[]) {
+  const parents = new Map<string, InvoiceOrderLookupRow[]>();
+  if (!inputs.length || !ruleIds.length) return parents;
+  const [rules] = await connection.query<SplitLookupRule[]>(
+    `SELECT id, multi_split_match_field AS field, detail_split_match_mode AS mode,
+            detail_split_match_side AS side, detail_split_match_start AS start
+     FROM recognition_rules WHERE id IN (?) AND multi_split_match_field IS NOT NULL`, [ruleIds],
+  );
+  const cutoff = getInvoiceOrderRetentionCutoffDate();
+  const tables = await listDetailTables(connection, cutoff);
+  const hits = new Map<string, Set<number>>();
+  const details = new Map<number, DetailRow>();
+  for (const rule of rules) {
+    if (!cleanSplitCell(rule.field)) continue;
+    const inputsByKey = new Map<string, string[]>();
+    for (const input of inputs) {
+      const key = splitLookupKey(input, "split", rule);
+      if (!key) continue;
+      const group = inputsByKey.get(key) ?? [];
+      group.push(input);
+      inputsByKey.set(key, group);
+    }
+    if (!inputsByKey.size) continue;
+    for (const table of tables) {
+      for (const source of ["detail", "file"] as const) {
+        let afterId = 0;
+        const pageSize = 1000;
+        while (true) {
+          const rows = await runWithCrossAppDbHeavyLock("gongyi-parent-lookup", () =>
+            scanDetailTable(connection, table, [], cutoff, pageSize,
+              { includeUnrecognized: true, ruleIds: [rule.id], source }, afterId));
+          for (const row of rows) {
+            const value = splitOrderField(row.rawData, rule.field);
+            const group = inputsByKey.get(splitLookupKey(value, "order", rule));
+            if (!group) continue;
+            const id = Number(row.id);
+            for (const input of group) {
+              const ids = hits.get(input) ?? new Set<number>();
+              // 两个不同父单已足以判定多匹配。
+              if (ids.size >= 2) continue;
+              ids.add(id);
+              hits.set(input, ids);
+              if (!details.has(id)) {
+                details.set(id, formatLookupDetail({ ...row, sourceTable: table }, new Set([cleanSplitCell(value)])));
+              }
+            }
+          }
+          if (rows.length < pageSize) break;
+          afterId = Number(rows[rows.length - 1].id);
+        }
+      }
+    }
+  }
+  const candidates = [...details.values()];
+  const orders = new Map<number, InvoiceOrderLookupRow>();
+  for (let start = 0; start < candidates.length; start += 200) {
+    for (const order of await loadOrderMetadata(connection, candidates.slice(start, start + 200))) {
+      orders.set(Number(order.id), order);
+    }
+  }
+  for (const [input, ids] of hits) parents.set(input, Array.from(ids, id => orders.get(id)!));
+  return parents;
 }

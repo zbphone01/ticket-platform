@@ -23,6 +23,7 @@ export default function InvoiceSuccessPage() {
     return <Navigate to="/invoices" replace />;
   }
   if (invoice?.status === "pending_confirmation") {
+    if (invoice.invoiceMethod === "gongyi_baobei") return <Navigate to={`/invoices/${requestId}/gongyi-baobei-confirm`} replace />;
     if (invoice.invoiceMethod === "bytedance") return <Navigate to={`/invoices/${requestId}/bytedance-confirm`} replace />;
     if (invoice.meituanLines) return <Navigate to={`/invoices/${requestId}/meituan-confirm`} replace />;
     return <Navigate to={invoice.invoiceMethod === "order"
@@ -50,12 +51,12 @@ export default function InvoiceSuccessPage() {
     const selectedFlow = invoice.invoiceMethod === "bank_flow"
       ? invoice.candidates.find((candidate) => candidate.isSelected)
       : undefined;
-    const donationDate = invoice.invoiceMethod === "order" || invoice.invoiceMethod === "bytedance"
+    const donationDate = invoice.invoiceMethod === "gongyi_baobei" || invoice.invoiceMethod === "order" || invoice.invoiceMethod === "bytedance"
       ? formatOrderDonationDateRange(invoice.orderAllocations
         .filter((allocation) => allocation.status === "invoiced")
         .map((allocation) => allocation.billDate))
       : formatDonationDate(selectedFlow?.transactionTime || invoice.selectedTransactionTime);
-    const title = invoice.invoiceMethod === "bytedance" ? "字节统计开票"
+    const title = invoice.invoiceMethod === "gongyi_baobei" ? "公益宝贝统计开票" : invoice.invoiceMethod === "bytedance" ? "字节统计开票"
       : invoice.invoiceMethod === "order" ? "订单明细开票" : "银行流水开票";
 
     return (

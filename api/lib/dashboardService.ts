@@ -239,6 +239,7 @@ export async function getBankDonationSummary(year: number) {
 type MerchantChange = RowDataPacket & {
   id: string;
   detailId: string;
+  ncProjectName: string | null;
   bankArrivalDate: string | null;
   amount: string;
   kind: "recognize" | "reverse";
@@ -254,7 +255,9 @@ export async function getMeituanMerchantChanges(input: { year: number; merchantI
     );
     const [rows] = await connection.query<MerchantChange[]>(
       `SELECT CAST(c.id AS CHAR) AS id, CAST(c.bill_detail_id AS CHAR) AS detailId,
-              NULLIF(TRIM(m.entry_time), '') AS bankArrivalDate, c.income_delta AS amount, c.change_type AS kind
+              NULLIF(TRIM(m.entry_time), '') AS bankArrivalDate,
+              NULLIF(TRIM(m.income_project), '') AS ncProjectName,
+              c.income_delta AS amount, c.change_type AS kind
          FROM meituan_invoice_income_changes c
          LEFT JOIN match_results m ON m.id = c.match_result_id
         WHERE ${filter}
@@ -263,7 +266,9 @@ export async function getMeituanMerchantChanges(input: { year: number; merchantI
     );
     return {
       total: Number(count.total),
-      items: rows.map(({ id, bankArrivalDate, detailId, amount, kind }) => ({ id, bankArrivalDate, detailId, amount, kind })),
+      items: rows.map(({ id, bankArrivalDate, detailId, ncProjectName, amount, kind }) => ({
+        id, bankArrivalDate, detailId, ncProjectName, amount, kind,
+      })),
     };
   } finally {
     await connection.end();

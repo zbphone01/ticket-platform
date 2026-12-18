@@ -1,14 +1,14 @@
 import { ArrowLeft } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { InvoiceDetailList } from "../components/InvoiceDetailList";
+import { CollapsibleItemList } from "../components/CollapsibleItemList";
 import { InvoiceApplicantInformation } from "../components/InvoiceApplicantInformation";
 import { InvoiceConfirmationActions } from "../components/InvoiceConfirmationActions";
 import { InvoiceReviewActions } from "../components/InvoiceReviewActions";
 import InvoiceStatusBadge from "../components/InvoiceStatusBadge";
-import ListPagination from "../components/ListPagination";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../hooks/useAuth";
-import { LIST_PAGE_SIZE } from "../lib/listPagination";
 import { trpc } from "../providers/trpc";
 
 export function MeituanConfirmationPage() {
@@ -35,12 +35,13 @@ function displayReason(reason?: string) {
 type Category = "full" | "partial" | "blocked";
 type SubmitAction = "submit" | "submit_available";
 
-const REVIEW_PREVIEW_SIZE = 2;
+const PREVIEW_CONFIRMATION_AUTO_COLUMNS = true;
 const amountInCents = (amount: string) => BigInt(amount.replace(".", ""));
 const displayAmount = (cents: bigint, group = false) =>
   `${group ? (cents / 100n).toLocaleString("zh-CN") : cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 
 function BatchPage({ review }: { review: boolean }) {
+  const useAutoDetailColumns = review || PREVIEW_CONFIRMATION_AUTO_COLUMNS;
   const requestId = Number(useParams().invoiceId);
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -50,12 +51,9 @@ function BatchPage({ review }: { review: boolean }) {
     action: "submit",
     amount: 0n,
   });
-  const [page, setPage] = useState(1);
-  const [expandedReviewId, setExpandedReviewId] = useState<number | null>(null);
   function selectCategory(next: Category) {
     if (next === category) return;
     setCategory(next);
-    setPage(1);
   }
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const cancelDialog = useRef<HTMLDialogElement>(null);
@@ -121,11 +119,6 @@ function BatchPage({ review }: { review: boolean }) {
   ] as const;
   const showPartial = !review && category === "partial";
   const lines = review ? good : categories.find((tab) => tab.id === category)!.lines;
-  const canExpandReview = review && lines.length > REVIEW_PREVIEW_SIZE;
-  const reviewExpanded = expandedReviewId === requestId;
-  const pageLines = review && !reviewExpanded
-    ? lines.slice(0, REVIEW_PREVIEW_SIZE)
-    : lines.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE);
 
   // 送审金额按整批可开明细汇总，切换分类或翻页只影响展示。
   const fullAmount = good.reduce((sum, line) => sum + amountInCents(line.amount), 0n);
@@ -183,40 +176,17 @@ function BatchPage({ review }: { review: boolean }) {
           </div>
         </div>
       )}
-      <section
-        className={
-          review
-            ? "invoice-applicant-information-section meituan-invoice-results-frame"
-            : "invoice-applicant-information-section"
-        }
+      <InvoiceDetailList
+        key={requestId}
+        category={category}
+        lines={lines}
+        review={review}
+        autoColumns={useAutoDetailColumns}
+        description="以下明细为美团开票请求信息，开票不与订单明细对应"
       >
-        <div className="invoice-flow-confirmation-row-flex-flex-wrap">
-          <div>
-            <h2 className="section-title">发票请求明细</h2>
-            <p className="invoice-applicant-information-p">
-              以下明细为美团开票请求信息，开票不与订单明细对应
-            </p>
-          </div>
-          {canExpandReview ? (
-            <button
-              type="button"
-              className="invoice-review-badge-rounded-full cursor-pointer hover:bg-emerald-100"
-              aria-expanded={reviewExpanded}
-              aria-controls="meituan-review-details"
-              onClick={() => {
-                setExpandedReviewId(reviewExpanded ? null : requestId);
-                setPage(1);
-              }}
-            >
-              {reviewExpanded ? "收起" : `展开共${lines.length}条明细`}
-            </button>
-          ) : (
-            <span className="invoice-review-badge-rounded-full">共 {lines.length} 条明细</span>
-          )}
-        </div>
-        <div id={review ? "meituan-review-details" : undefined}>
+        {(pageLines, preview) => (
           <table
-            className={`invoice-review-table${review ? " meituan-invoice-results-table" : " meituan-confirmation-table"}`}
+            className={`invoice-review-table${useAutoDetailColumns ? " table-auto [overflow-wrap:anywhere]" : " meituan-confirmation-table"}`}
           >
             <thead className="table-heading ui-border-b-border-slate-100">
               <tr>
@@ -248,9 +218,17 @@ function BatchPage({ review }: { review: boolean }) {
                 <tr key={line.invoiceId} className="ui-text-slate-600">
                   <td className="table-cell-id table-cell whitespace-normal">{line.invoiceId}</td>
                   <td className="table-cell-id table-cell whitespace-pre-line">
-                    {showPartial && line.availableShares?.length
-                      ? line.storeIds.map(id => `${id}（可开 ${line.availableShares?.find(share => share.storeId === id)?.amount ?? "0.00"} 元）`).join("\n")
-                      : line.storeIds.join("\n") || "—"}
+                    {preview || !line.storeIds.length ? line.storeIds.join("\n") || "—" : (
+                      <CollapsibleItemList key={requestId} moreLabel={count => `更多${count}个门店`}>
+                        {line.storeIds.map(id => (
+                          <div key={id}>
+                            {showPartial && line.availableShares?.length
+                              ? `${id}（可开 ${line.availableShares.find(share => share.storeId === id)?.amount ?? "0.00"} 元）`
+                              : id}
+                          </div>
+                        ))}
+                      </CollapsibleItemList>
+                    )}
                   </td>
                   <td className="table-name table-cell">{line.donor || "—"}</td>
                   <td className="table-value table-cell">{line.amount}</td>
@@ -282,9 +260,8 @@ function BatchPage({ review }: { review: boolean }) {
               )}
             </tbody>
           </table>
-        </div>
-      </section>
-      {review && reviewExpanded && <ListPagination page={page} total={lines.length} loading={false} onPageChange={setPage} />}
+        )}
+      </InvoiceDetailList>
       {review && (
         <section className="invoice-flow-confirmation-section">
           <div className="invoice-applicant-information-container">
@@ -301,7 +278,6 @@ function BatchPage({ review }: { review: boolean }) {
       )}
       {!review && (
         <div className="meituan-confirmation-footer">
-          <ListPagination page={page} total={lines.length} loading={false} onPageChange={setPage} />
           <InvoiceConfirmationActions
             confirmLabel={availableAmount === 0n ? "重新检查可开金额" : `${fullLabel}（${displayAmount(fullAmount, true)}元）`}
             cancelLabel="取消开票"

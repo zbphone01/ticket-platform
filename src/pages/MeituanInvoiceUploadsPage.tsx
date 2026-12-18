@@ -102,7 +102,7 @@ export default function MeituanInvoiceUploadsPage() {
                 value={year}
                 disabled={busy}
                 onChange={(event) => setYear(Number(event.target.value))}
-                className="meituan-invoice-uploads-select"
+                className="select-field meituan-invoice-uploads-select"
               >
                 {[currentYear, currentYear - 1, currentYear - 2].map((value) => (
                   <option key={value} value={value}>
@@ -110,7 +110,7 @@ export default function MeituanInvoiceUploadsPage() {
                   </option>
                 ))}
               </select>
-              <ChevronDown aria-hidden="true" className="meituan-invoice-uploads-chevron-down" />
+              <ChevronDown aria-hidden="true" className="select-field-chevron" />
             </div>
           </div>
           <div>

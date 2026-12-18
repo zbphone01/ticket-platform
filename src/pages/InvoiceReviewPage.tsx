@@ -69,6 +69,7 @@ export default function InvoiceReviewPage() {
   }
   if (review?.meituanLines) return <Navigate to={`/invoices/${requestId}/meituan-review`} replace />;
   if (review?.status === "pending_confirmation") {
+    if (review.invoiceMethod === "gongyi_baobei") return <Navigate to={`/invoices/${requestId}/gongyi-baobei-confirm`} replace />;
     if (review.invoiceMethod === "bytedance") return <Navigate to={`/invoices/${requestId}/bytedance-confirm`} replace />;
     return <Navigate to={review.invoiceMethod === "order"
       ? `/invoices/${requestId}/order-confirm`
@@ -94,7 +95,7 @@ export default function InvoiceReviewPage() {
   }
 
   const isPendingReview = review.status === "pending_review";
-  const pendingReviewTitle = review.invoiceMethod === "bytedance" ? "字节统计开票" : review.invoiceMethod === "order" ? "订单明细开票" : "银行流水开票";
+  const pendingReviewTitle = review.invoiceMethod === "gongyi_baobei" ? "公益宝贝统计开票" : review.invoiceMethod === "bytedance" ? "字节统计开票" : review.invoiceMethod === "order" ? "订单明细开票" : "银行流水开票";
   const canIssue = user?.role === "finance" || user?.role === "admin";
   const previewAmount = review.requestedAmount;
   const fundraisingPlatformOptions = review.fundraisingPlatformOptions || [];
@@ -157,7 +158,7 @@ export default function InvoiceReviewPage() {
           </div>
           {!isPendingReview && (
             <p className="page-heading-description">
-              核对票据内容、{review.invoiceMethod === "order" ? "订单明细" : "流水余额"}和本次实际开票金额。
+              核对票据内容、{review.invoiceMethod === "bank_flow" ? "流水余额" : "订单明细"}和本次实际开票金额。
             </p>
           )}
         </div>
@@ -167,7 +168,7 @@ export default function InvoiceReviewPage() {
         </div>
       </div>
 
-      {review.invoiceMethod === "bytedance" ? <BytedanceReviewDetails key={review.id} invoice={review} /> : review.invoiceMethod === "bank_flow" ? (
+      {(review.invoiceMethod === "bytedance" || review.invoiceMethod === "gongyi_baobei") ? <BytedanceReviewDetails key={review.id} invoice={review} /> : review.invoiceMethod === "bank_flow" ? (
         <InvoiceRequestMatchResult
           request={review}
           candidates={[selectedCandidate!]}

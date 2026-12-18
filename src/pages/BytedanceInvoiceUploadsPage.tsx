@@ -1,8 +1,11 @@
 import { ArrowLeft } from "lucide-react";
 import { InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
+import { InvoiceUploadDialog, InvoiceUploadResult } from "../components/InvoiceUploadDialog";
 import { useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { CollapsibleItemList } from "../components/CollapsibleItemList";
 import ListPagination from "../components/ListPagination";
+import { RecognitionRulePicker } from "../components/RecognitionRulePicker";
 import { Button } from "../components/ui/button";
 import { createClientUuid } from "../lib/clientUuid";
 import { trpc } from "../providers/trpc";
@@ -19,28 +22,16 @@ function encodeFile(file: File): Promise<string> {
 function BillIdList({ bills }: {
   bills: { billId: string; declaredCount: number; declaredAmount: string; failed: boolean }[];
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const visibleBills = expanded ? bills : bills.slice(0, 2);
   return (
-    <div className="text-xs">
-      {visibleBills.map(bill => (
+    <CollapsibleItemList className="text-xs" moreLabel={count => `更多${count}条订单`}>
+      {bills.map(bill => (
         <div key={bill.billId}>
           <span className={bill.failed ? "text-red-700" : undefined}>
             {bill.billId}{bill.failed && <span className="sr-only">，账单核对失败</span>}
           </span>（{bill.declaredCount}条/￥{bill.declaredAmount}）
         </div>
       ))}
-      {bills.length > 2 && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className="mt-1 text-sky-700 hover:underline"
-          onClick={() => setExpanded(value => !value)}
-        >
-          {expanded ? "收起" : `更多${bills.length - 2}条订单`}
-        </button>
-      )}
-    </div>
+    </CollapsibleItemList>
   );
 }
 
@@ -50,22 +41,44 @@ export default function BytedanceInvoiceUploadsPage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const requestKey = useRef("");
   const [file, setFile] = useState<File | null>(null);
+  const [ruleIds, setRuleIds] = useState<number[]>([]);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const list = trpc.invoice.listBytedanceUploads.useQuery({ page });
+  const rules = trpc.invoice.listBytedanceRecognitionRules.useQuery();
   const upload = trpc.invoice.uploadBytedanceFile.useMutation();
+  function uploadMessage({ count, duplicateCount }: { count: number; duplicateCount: number }) {
+    if (count === 0 && duplicateCount > 0) return "账单ID全部重复，未保存账单";
+    if (duplicateCount > 0) return `已保存 ${count} 个账单（丢弃 ${duplicateCount} 个重复账单），点击确定查看核对结果`;
+    return `已保存 ${count} 个账单，点击确定查看核对结果。`;
+  }
   const utils = trpc.useUtils();
+  const availableRules = rules.data ?? [];
+  const selectedRules = availableRules.filter(rule => ruleIds.includes(rule.id));
+  const selectedRuleIds = selectedRules.map(rule => rule.id);
+
+  function updateRuleIds(ids: number[]) {
+    setRuleIds(ids);
+    if (file) requestKey.current = createClientUuid();
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!file || busy || upload.isSuccess) return;
+    if (!file || selectedRuleIds.length === 0 || !rules.isSuccess || busy || upload.isSuccess) return;
+    setRulesOpen(false);
     setBusy(true);
     setError("");
     try {
       if (!/\.zip$/i.test(file.name) || file.size > 8 * 1024 * 1024) {
         throw new Error("请选择不超过 8 MB 的 .zip 文件");
       }
-      await upload.mutateAsync({ requestKey: requestKey.current, data: await encodeFile(file) });
+      await upload.mutateAsync({
+        requestKey: requestKey.current,
+        data: await encodeFile(file),
+        ruleIds: selectedRuleIds,
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "上传失败，请重试");
     } finally {
@@ -76,6 +89,7 @@ export default function BytedanceInvoiceUploadsPage() {
     if (error) {
       setError("");
       upload.reset();
+      void rules.refetch();
       dialogTitle.current?.focus();
       return;
     }
@@ -88,7 +102,10 @@ export default function BytedanceInvoiceUploadsPage() {
     dialog.current?.querySelector("form")?.reset();
     upload.reset();
     setFile(null);
+    setRuleIds([]);
+    setRulesOpen(false);
     setError("");
+    void rules.refetch();
     dialog.current?.showModal();
     dialogTitle.current?.focus();
   }
@@ -108,32 +125,34 @@ export default function BytedanceInvoiceUploadsPage() {
           上传开票文件
         </Button>
       </div>
-      <dialog
-        ref={dialog}
-        aria-labelledby="bytedance-invoice-title"
-        onCancel={(event) => {
-          if (busy || error || upload.isSuccess) event.preventDefault();
-        }}
-        className="meituan-invoice-uploads-dialog"
+      <InvoiceUploadDialog
+        dialogRef={dialog}
+        titleRef={dialogTitle}
+        title="字节统计开票"
+        preventCancel={busy || Boolean(error) || upload.isSuccess}
       >
-        <h2 ref={dialogTitle} tabIndex={-1} id="bytedance-invoice-title" className="section-title">
-          字节统计开票
-        </h2>
         {busy ? (
           <InvoiceProcessingStatus label="正在处理，请稍候…" />
         ) : upload.isSuccess || error ? (
-          <div className="ui-mt-4-space-y-5">
-            {upload.isSuccess ? (
-              <p role="status" className="text-sm">已保存 {upload.data.count} 个账单，点击确定查看核对结果。</p>
-            ) : (
-              <p role="alert" className="ui-text-sm-text-red-700">{error}</p>
-            )}
-            <div className="meituan-invoice-uploads-row-flex-justify-end">
-              <Button type="button" autoFocus onClick={confirmResult}>确定</Button>
-            </div>
-          </div>
+          <InvoiceUploadResult
+            message={upload.isSuccess ? uploadMessage(upload.data) : error}
+            failed={!upload.isSuccess}
+            confirmLabel="确定"
+            onConfirm={confirmResult}
+          />
         ) : (
           <form onSubmit={submit} className="ui-mt-4-space-y-5">
+            <RecognitionRulePicker
+              availableRules={availableRules}
+              selectedRuleIds={selectedRuleIds}
+              updateRuleIds={updateRuleIds}
+              rulesOpen={rulesOpen}
+              setRulesOpen={setRulesOpen}
+              isPending={rules.isPending}
+              isError={rules.isError}
+              isSuccess={rules.isSuccess}
+              retry={() => void rules.refetch()}
+            />
             <div>
               <p id="bytedance-file-label" className="meituan-invoice-uploads-p">
                 请选择字节账单 ZIP 文件（最大 8 MB）
@@ -173,13 +192,13 @@ export default function BytedanceInvoiceUploadsPage() {
               >
                 关闭
               </Button>
-              <Button type="submit" disabled={!file}>
+              <Button type="submit" disabled={!file || selectedRuleIds.length === 0 || !rules.isSuccess}>
                 上传
               </Button>
             </div>
           </form>
         )}
-      </dialog>
+      </InvoiceUploadDialog>
       <div className="invoice-success-section">
         <table className="meituan-invoice-uploads-table">
           <thead className="table-heading">

@@ -1,3 +1,4 @@
+import { loadGongyiLines, matchGongyiLines } from "./gongyiBaobeiOrderMatch";
 import { createHash } from "node:crypto";
 import { allocateInvoiceRequestNo, InvoiceRequestSequenceExhaustedError } from "./invoiceRequestNo";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
@@ -61,7 +62,8 @@ type OrderRequestRow = RowDataPacket & {
   id: number;
   requestNo: string;
   idempotencyKey: string;
-  invoiceMethod: "order" | "bytedance";
+  invoiceMethod: "order" | "bytedance" | "gongyi_baobei";
+  bytedanceRuleIds: number[] | null;
   lookupMode: "exact";
   lookupMethod: "order_numbers";
   amountMode: "specified";
@@ -161,6 +163,7 @@ type ClaimRow = {
 };
 
 type LiveOrderFact = {
+  parentId?: number | null;
   id: number;
   orderFileId: number;
   sourceTable: string;
@@ -325,6 +328,7 @@ async function loadLiveOrderFact(
     > & { rawData: unknown; keywordField: string | null }>>(
       `SELECT
          bd.id,
+         bd.split_source_detail_id AS parentId,
          bd.order_file_id AS orderFileId,
          bd.partition_date AS partitionDate,
          COALESCE(bd.rule_id, ofl.rule_id) AS ruleId,
@@ -399,6 +403,7 @@ async function selectOrderRequest(connection: Connection, requestId: number, for
        request_no AS requestNo,
        idempotency_key AS idempotencyKey,
        invoice_method AS invoiceMethod,
+       bytedance_rule_ids AS bytedanceRuleIds,
        lookup_mode AS lookupMode,
        lookup_method AS lookupMethod,
        amount_mode AS amountMode,
@@ -428,7 +433,7 @@ async function selectOrderRequest(connection: Connection, requestId: number, for
        matched_at AS matchedAt,
        invoiced_at AS invoicedAt
      FROM invoice_requests
-     WHERE id = ? AND invoice_method IN ('order', 'bytedance')
+     WHERE id = ? AND invoice_method IN ('order', 'bytedance', 'gongyi_baobei')
      LIMIT 1${forUpdate ? " FOR UPDATE" : ""}`,
     [requestId],
   );
@@ -803,6 +808,68 @@ async function loadCurrentOrderRemarkNames(connection: Connection, requestId: nu
     .filter(Boolean)));
 }
 
+function assertInvoiceOrderRuleScope(request: OrderRequestRow, fact: LiveOrderFact) {
+  if (request.bytedanceRuleIds && (
+    fact.sourceType !== RECOGNITION_ORDER_SOURCE || !request.bytedanceRuleIds.includes(Number(fact.ruleId))
+  )) {
+    throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单已不属于所选认账规则，请重新核对");
+  }
+}
+
+// Use the same parent row to serialize whole-order and child reservations.
+async function checkOrderFamily(connection: Connection, fact: LiveOrderFact, request: OrderRequestRow) {
+  if (fact.sourceType !== RECOGNITION_ORDER_SOURCE) return;
+  if (request.invoiceMethod === "gongyi_baobei" && !fact.parentId) {
+    const [rows] = await connection.execute<RowDataPacket[]>(
+      `SELECT l.main_no, l.child_no FROM invoice_order_candidates c
+       JOIN invoice_order_request_inputs i ON i.id = c.request_input_id
+       JOIN gongyi_baobei_order_lines l ON l.request_id = c.request_id AND l.child_no = i.input_order_no
+       WHERE c.request_id = ? AND c.bill_detail_id = ? AND c.is_eligible = 1`, [request.id, fact.id],
+    );
+    if (rows.length !== 1 || rows[0].main_no !== rows[0].child_no || fact.operationStatus === "split_replaced") {
+      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单拆分关系已变化");
+    }
+  }
+  if (!fact.parentId && !fact.splitChildCount) return;
+  const table = fact.sourceTable;
+  if (table !== "bill_details" && !/^bill_details_archive_\d{6}$/.test(table)) throw new Error("订单来源表异常");
+  const parentId = Number(fact.parentId || fact.id);
+  const [parents] = await connection.query<RowDataPacket[]>(
+    `SELECT p.operation_status, p.bill_no, p.invoice_other_order_no_1, p.invoice_other_order_no_2,
+            COALESCE(p.rule_id, f.rule_id) AS rule_id
+     FROM ${table} p LEFT JOIN order_files f ON f.id = p.order_file_id WHERE p.id = ? FOR UPDATE`, [parentId],
+  );
+  const [children] = await connection.query<RowDataPacket[]>(
+    `SELECT id, match_result_id FROM ${table} WHERE split_source_detail_id = ? FOR UPDATE`, [parentId],
+  );
+  if (fact.parentId && request.invoiceMethod === "gongyi_baobei") {
+    const parent = parents[0];
+    if (parent?.operation_status !== "split_replaced" || !request.bytedanceRuleIds?.includes(Number(parent.rule_id))
+      || !children.length || children.some(child => !Number(child.match_result_id))) {
+      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "主订单认账状态已变化");
+    }
+    const [bindings] = await connection.query<RowDataPacket[]>(`SELECT l.main_no, l.child_no, c.raw_data, f.order_no_field
+      FROM invoice_order_candidates cand JOIN invoice_order_request_inputs i ON i.id = cand.request_input_id
+      JOIN gongyi_baobei_order_lines l ON l.request_id = cand.request_id AND l.child_no = i.input_order_no
+      JOIN ${table} c ON c.id = cand.bill_detail_id JOIN detail_split_files f ON f.id = c.detail_split_file_id
+      WHERE cand.request_id = ? AND cand.bill_detail_id = ? AND cand.is_eligible = 1`, [request.id, fact.id]);
+    const binding = bindings[0];
+    const raw = typeof binding?.raw_data === "string" ? JSON.parse(binding.raw_data) : binding?.raw_data;
+    const childNo = String(raw?.[binding?.order_no_field] ?? raw?.__normalizedOrderNo ?? "").replace(/\s+/g, "").toUpperCase();
+    if (bindings.length !== 1 || ![parent.bill_no, parent.invoice_other_order_no_1, parent.invoice_other_order_no_2].includes(binding.main_no)
+      || childNo !== binding.child_no.replace(/\s+/g, "").toUpperCase()) {
+      throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "主子订单关联已变化");
+    }
+  }
+  const conflicting = fact.parentId ? [parentId] : children.map(child => child.id);
+  if (!conflicting.length) return;
+  const [claims] = await connection.query<RowDataPacket[]>(
+    "SELECT bill_detail_id FROM invoice_order_claims WHERE source_type = 'recognition_order' AND bill_detail_id IN (?) FOR UPDATE",
+    [conflicting],
+  );
+  if (claims.length) throw new InvoiceOrderConflictError("ORDER_ALREADY_CLAIMED", "主订单或拆分明细已被占用或已开票");
+}
+
 async function reserveSelections(
   connection: Connection,
   requestId: number,
@@ -846,6 +913,8 @@ async function reserveSelections(
     if (!fact) {
       throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${candidate.billDetailId} 已不存在`);
     }
+    await checkOrderFamily(connection, fact, request);
+    assertInvoiceOrderRuleScope(request, fact);
     const eligibility = evaluateInvoiceOrder(fact);
     if (!eligibility.isEligible) {
       throw new InvoiceOrderConflictError(
@@ -853,7 +922,7 @@ async function reserveSelections(
         eligibility.exclusionMessage || `订单明细 ${candidate.billDetailId} 当前不可开票`,
       );
     }
-    if (request.invoiceMethod === "bytedance" && toCents(candidate.orderAmount) !== eligibility.amountCents) {
+    if (request.invoiceMethod !== "order" && toCents(candidate.orderAmount) !== eligibility.amountCents) {
       throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", "订单金额已经变化，请重新核对");
     }
     liveFacts.set(invoiceOrderDetailKey(candidate.sourceType, candidate.billDetailId), fact);
@@ -1013,7 +1082,7 @@ async function reserveSelections(
 export async function getInvoiceRequestMethod(requestId: number) {
   const connection = await createMysqlConnection();
   try {
-    const [rows] = await connection.query<Array<RowDataPacket & { invoiceMethod: "bank_flow" | "order" | "meituan" | "bytedance" }>>(
+    const [rows] = await connection.query<Array<RowDataPacket & { invoiceMethod: "bank_flow" | "order" | "meituan" | "bytedance" | "gongyi_baobei" }>>(
       `SELECT invoice_method AS invoiceMethod FROM invoice_requests WHERE id = ? LIMIT 1`,
       [requestId],
     );
@@ -1025,7 +1094,7 @@ export async function getInvoiceRequestMethod(requestId: number) {
 
 export async function insertInvoiceOrderTask(
   connection: Connection, input: CreateInvoiceOrderRequestInput, orderNos: string[],
-  method: "order" | "bytedance", amount: string,
+  method: "order" | "bytedance" | "gongyi_baobei", amount: string, bytedanceRuleIds?: number[],
 ) {
   const settingsSnapshot = await loadTicketInformationSettingsSnapshot(connection);
 
@@ -1036,13 +1105,13 @@ export async function insertInvoiceOrderTask(
        applicant_phone, applicant_email, mailing_address, remarks,
        auto_fill_project_info_snapshot, auto_fill_donation_date_snapshot,
        ticket_code_snapshot, reviewer_mode_snapshot, custom_reviewer_snapshot,
-       payee_snapshot, status
+       payee_snapshot, bytedance_rule_ids, status
      ) VALUES (?, ?, ?, ?, 'exact', 'order_numbers', 'specified', ?,
-       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
+       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`,
     [
       await allocateInvoiceRequestNo(connection),
       input.idempotencyKey,
-      method === "bytedance" ? "platform" : "manual",
+      method !== "order" ? "platform" : "manual",
       method,
       amount,
       input.title.trim(),
@@ -1059,6 +1128,7 @@ export async function insertInvoiceOrderTask(
       settingsSnapshot.reviewerMode,
       settingsSnapshot.customReviewer,
       settingsSnapshot.payee,
+      bytedanceRuleIds ? JSON.stringify(bytedanceRuleIds) : null,
     ],
   );
   const requestId = Number(insertResult.insertId);
@@ -1077,7 +1147,7 @@ export async function insertInvoiceOrderTask(
     null,
     "queued",
     input.applicantId,
-    method === "bytedance" ? "字节统计开票，进入订单查找队列" : "提交订单开票申请，进入查找队列",
+    method === "gongyi_baobei" ? "公益宝贝统计开票，进入订单查找队列" : method === "bytedance" ? "字节统计开票，进入订单查找队列" : "提交订单开票申请，进入查找队列",
   );
   return requestId;
 }
@@ -1183,6 +1253,7 @@ function bytedanceSelectionToken(candidates: CandidateRow[]) {
 export async function processInvoiceOrderMatchTask(taskId: number, requestId: number, refreshActor?: number) {
   const lookupConnection = await createMysqlConnection();
   let request: OrderRequestRow | null;
+  let gongyiLines: Awaited<ReturnType<typeof loadGongyiLines>> = [];
   let orderNos: string[] = [];
   try {
     request = await selectOrderRequest(lookupConnection, requestId);
@@ -1196,9 +1267,9 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       );
       return;
     }
-    if (refreshActor !== undefined && (request.invoiceMethod !== "bytedance" || request.status !== "pending_confirmation" ||
+    if (refreshActor !== undefined && (request.invoiceMethod === "order" || request.status !== "pending_confirmation" ||
         Number(request.applicantId) !== refreshActor)) {
-      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "只能送审本人待确认的字节开票任务");
+      throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "只能送审本人待确认的平台开票任务");
     }
     if (refreshActor === undefined && ["pending_confirmation", "pending_review", "invoicing", "invoice_success", "match_failed", "cancelled"]
       .includes(request.status)) {
@@ -1211,20 +1282,34 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       return;
     }
     const inputs = await loadInputs(lookupConnection, requestId);
+    if (request.invoiceMethod === "gongyi_baobei") gongyiLines = await loadGongyiLines(lookupConnection, requestId);
     orderNos = inputs.map((item) => item.inputOrderNo);
   } finally {
     await lookupConnection.end();
   }
 
-  await lookupConnectionStage(taskId, "claim_lookup");
-  const claimHints = await lookupInvoiceOrderClaimHints(orderNos);
+  const recognitionRuleIds = request.bytedanceRuleIds ?? undefined;
+  if (!recognitionRuleIds) await lookupConnectionStage(taskId, "claim_lookup");
+  // 限定认账规则的任务直接按查到的明细主键核对全局占用。
+  const claimHints = recognitionRuleIds ? [] : Array.from(await lookupInvoiceOrderClaimHints(orderNos));
   await lookupConnectionStage(taskId, "fact_lookup");
   // 批量文件可能超过单次候选查询上限，逐组完成查找再统一核对订单身份。
   const chunkSize = request.invoiceMethod === "bytedance" ? 100 : Math.max(1, orderNos.length);
   type OrderMatch = Awaited<ReturnType<typeof lookupInvoiceOrders>>["matches"][number];
   const lookup: { truncated: boolean; matches: OrderMatch[] } = { truncated: false, matches: [] };
-  for (let start = 0; start < orderNos.length; start += chunkSize) {
-    const part = await lookupInvoiceOrders(orderNos.slice(start, start + chunkSize));
+  let gongyi: Awaited<ReturnType<typeof matchGongyiLines>> | undefined;
+  if (request.invoiceMethod === "gongyi_baobei") {
+    if (!recognitionRuleIds?.length || !gongyiLines.length) throw new Error("公益宝贝任务缺少规则或订单明细");
+    const connection = await createMysqlConnection();
+    try {
+      gongyi = await matchGongyiLines(connection, gongyiLines, recognitionRuleIds);
+      lookup.matches.push(...gongyi.matches);
+    } finally {
+      await connection.end();
+    }
+  }
+  for (let start = 0; !gongyi && start < orderNos.length; start += chunkSize) {
+    const part = await lookupInvoiceOrders(orderNos.slice(start, start + chunkSize), recognitionRuleIds);
     lookup.matches.push(...part.matches);
     if (part.truncated) { lookup.truncated = true; break; }
   }
@@ -1281,7 +1366,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
       const allDetailKeys = new Set(allDetailRefs.map((ref) => (
         invoiceOrderDetailKey(ref.sourceType, ref.billDetailId)
       )));
-      const claimsByDetail = new Map<string, ClaimRow>(Array.from(claimHints)
+      const claimsByDetail = new Map<string, ClaimRow>(claimHints
         .filter(([detailKey]) => allDetailKeys.has(detailKey))
         .map(([detailKey, hint]) => [detailKey, {
           sourceType: hint.sourceType,
@@ -1332,6 +1417,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             splitChildCount: order.splitChildCount as string | number | null,
             splitRecognizedChildCount: order.splitRecognizedChildCount as string | number | null,
           });
+          if (order.hasClaimedChild) Object.assign(eligibility, { isEligible: false, exclusionCode: "ORDER_ALREADY_CLAIMED", exclusionMessage: "拆分子订单已被占用或已开票" });
           const claim = claimsByDetail.get(invoiceOrderDetailKey(order.sourceType, order.id));
           return claim
             ? {
@@ -1354,6 +1440,28 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
             : { order, eligibility };
         }),
       }));
+      if (gongyi) {
+        const used = new Set<number>();
+        const repeated = new Set<number>();
+        for (const { orders } of evaluatedMatches) {
+          for (const { order } of orders) {
+            if (used.has(order.id)) repeated.add(order.id);
+            used.add(order.id);
+          }
+        }
+        for (const [index, match] of evaluatedMatches.entries()) {
+          const line = gongyiLines[index];
+          const reason = gongyi.reasons.get(line.lineNo);
+          for (const { order, eligibility } of match.orders) {
+            const exclusion = reason ?? (repeated.has(order.id) ? "订单重复" : undefined);
+            if (exclusion) Object.assign(eligibility, { isEligible: false, exclusionCode: "GONGYI_ORDER_MISMATCH", exclusionMessage: exclusion });
+          }
+          if ((reason ?? null) !== line.reason) await connection.execute(
+            "UPDATE gongyi_baobei_order_lines SET lookup_reason = ? WHERE request_id = ? AND line_no = ?",
+            [reason ?? null, requestId, line.lineNo],
+          );
+        }
+      }
       if (lockedRequest.invoiceMethod === "bytedance") {
         const donations = await loadBytedanceDonations(connection, requestId);
         const amounts = new Map<string, string | null>();
@@ -1450,7 +1558,7 @@ export async function processInvoiceOrderMatchTask(taskId: number, requestId: nu
           }
           : null;
       });
-      if (lockedRequest.invoiceMethod !== "bytedance" && matchDecision.canAutomaticallyConfirm
+      if (lockedRequest.invoiceMethod === "order" && matchDecision.canAutomaticallyConfirm
         && automaticSelections.every((selection): selection is InvoiceOrderSelection => Boolean(selection))) {
         const totalCents = await reserveSelections(
           connection,
@@ -1533,7 +1641,8 @@ export async function getInvoiceOrderRequestDetail(requestId: number) {
         : snapshotRemarkNames;
     return {
       ...publicRequest(request),
-      bytedanceSnapshot: request.invoiceMethod === "bytedance" ? bytedanceSelectionToken(candidates) : "",
+      bytedanceSnapshot: request.invoiceMethod !== "order" ? bytedanceSelectionToken(candidates) : "",
+      gongyiLines: request.invoiceMethod === "gongyi_baobei" ? (await loadGongyiLines(connection, requestId)).map(line => ({ billId: line.main, donationNo: line.child, amount: line.amount, lookupReason: line.reason })) : [],
       bytedanceDonations: request.invoiceMethod === "bytedance" ? await loadBytedanceDonations(connection, requestId) : [],
       orderNos: inputs.map((input) => input.inputOrderNo),
       fundraisingPlatformOptions,
@@ -1629,7 +1738,7 @@ export async function confirmInvoiceOrderCandidates(
     if (!isInvoiceOrderConfirmationStatus(request.status)) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不能确认，请刷新后重试");
     }
-    if ((!Array.isArray(selections)) !== (request.invoiceMethod === "bytedance")) {
+    if ((!Array.isArray(selections)) !== (request.invoiceMethod !== "order")) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "开票方式与送审操作不一致");
     }
     let selected: InvoiceOrderSelection[];
@@ -1694,7 +1803,7 @@ export async function retryInvoiceOrderMatch(
     const canRetry = mode === "restartBytedance"
       ? request.invoiceMethod === "bytedance" && request.status === "cancelled"
       : request.status === "match_failed" || (
-        mode === "refreshBytedance" && request.invoiceMethod === "bytedance" && request.status === "pending_confirmation"
+        mode === "refreshBytedance" && request.invoiceMethod !== "order" && request.status === "pending_confirmation"
       );
     if (!canRetry) {
       throw new InvoiceOrderConflictError("REQUEST_STATE_CHANGED", "当前订单申请不需要重新查找");
@@ -1910,6 +2019,8 @@ export async function markInvoiceOrderIssued(
       if (!fact) {
         throw new InvoiceOrderConflictError("ORDER_NOT_ELIGIBLE", `订单明细 ${allocation.billDetailId} 已不存在`);
       }
+      await checkOrderFamily(connection, fact, request);
+      assertInvoiceOrderRuleScope(request, fact);
       const eligibility = evaluateInvoiceOrder(fact);
       if (!eligibility.isEligible) {
         throw new InvoiceOrderConflictError(

@@ -310,10 +310,11 @@ body:has(.app-container),
   :where(:not(.ui-space-y-4)) > .list-pagination-nav { @apply mt-4; }
   .ui-text-sm-text-muted-foreground { @apply text-sm text-muted-foreground; }
   .meituan-confirmation-footer { @apply sticky bottom-4 z-10 mt-5 grid gap-2; }
-  .meituan-confirmation-footer:has(> .list-pagination-nav) { @apply mt-0; }
-  .meituan-confirmation-footer > .list-pagination-nav { @apply bg-[#f4f9fe]; }
   .meituan-confirmation-footer > .review-actions { @apply static mt-0; }
   .list-pagination-row { @apply ml-auto flex flex-wrap items-center justify-end gap-1; }
+  .select-field { @apply cursor-pointer appearance-none rounded-md border border-slate-200 bg-white pl-3 pr-10 text-sm text-slate-800 focus-visible:border-sky-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-50; }
+  .list-pagination-select { @apply h-8 bg-background dark:bg-input/30; }
+  .select-field-chevron { @apply pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-slate-500; }
 
   /* src/Login.tsx */
   .login-row { @apply flex min-h-screen items-center justify-center px-4 py-10; }
@@ -617,8 +618,7 @@ body:has(.app-container),
   .ui-mt-4-space-y-5 { @apply mt-4 space-y-5; }
   .meituan-invoice-uploads-p { @apply mb-2 text-sm font-medium text-slate-700; }
   .ui-relative-w-fit { @apply relative w-fit; }
-  .meituan-invoice-uploads-select { @apply h-9 w-28 cursor-pointer appearance-none rounded-md border border-slate-200 bg-white pl-3 pr-10 text-sm; }
-  .meituan-invoice-uploads-chevron-down { @apply pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-slate-500; }
+  .meituan-invoice-uploads-select { @apply h-9 w-28; }
   .meituan-invoice-uploads-row-flex { @apply flex flex-col items-start gap-2; }
   .ui-h-9-w-28 { @apply h-9 w-28; }
   .meituan-invoice-uploads-label { @apply max-w-full break-all text-sm text-slate-600; }

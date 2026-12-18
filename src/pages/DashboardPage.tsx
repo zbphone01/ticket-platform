@@ -24,6 +24,11 @@ type InvoiceSummaryTotals = Pick<
   "incomeAmount" | "invoicedAmount" | "invoicedCount" | "availableAmount"
 >;
 
+const publicPlatformDetailPaths = new Map([
+  ["美团公益", "/dashboard/meituan"],
+  ["公益宝贝", "/dashboard/gongyi-baobei"],
+]);
+
 const metricAccentStyles = {
   sky: {
     icon: "dashboard-icon",
@@ -182,15 +187,18 @@ export default function DashboardPage() {
   const bankDonationSummaryQuery = trpc.dashboard.bankDonationSummary.useQuery({
     year: selectedYear,
   });
-  const publicPlatformData: InvoiceSummary[] = (publicPlatformSummaryQuery.data?.items || []).map((item) => ({
-    id: item.platformId,
-    detailUrl: item.name.trim() === "美团公益" ? `/dashboard/meituan?year=${selectedYear}` : undefined,
-    name: item.name,
-    incomeAmount: item.incomeAmount,
-    invoicedAmount: item.invoicedAmount,
-    invoicedCount: item.invoicedCount,
-    availableAmount: item.availableAmount,
-  }));
+  const publicPlatformData: InvoiceSummary[] = (publicPlatformSummaryQuery.data?.items || []).map((item) => {
+    const detailPath = publicPlatformDetailPaths.get(item.name.trim());
+    return {
+      id: item.platformId,
+      detailUrl: detailPath ? `${detailPath}?year=${selectedYear}` : undefined,
+      name: item.name,
+      incomeAmount: item.incomeAmount,
+      invoicedAmount: item.invoicedAmount,
+      invoicedCount: item.invoicedCount,
+      availableAmount: item.availableAmount,
+    };
+  });
   const unmappedIncome = publicPlatformSummaryQuery.data?.unmappedIncome;
   const publicPlatformDescription = publicPlatformSummaryQuery.error
     ? "公益平台统计加载失败"
