@@ -11,7 +11,7 @@ type DisplayRecord = {
   id: number;
   requestTime: string;
   source: string;
-  method: "流水开票" | "订单开票" | "美团统计开票" | "字节统计开票";
+  method: "流水开票" | "订单开票" | "美团统计开票" | "字节统计开票" | "公益宝贝统计开票";
   flowInfo: {
     bankName: string;
     referenceNo: string;

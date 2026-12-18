@@ -122,6 +122,7 @@ test("数据库部署步骤统一调用版本化脚本检查入口", () => {
     const namedMigrations = {
       "0.1.30": ["migrate-invoice-cannot-invoice.sql", "migrate-meituan-issued-invoices.sql", "migrate-meituan-review-reservations.sql", "migrate-meituan-lookup-queue.sql"],
       "0.1.31": ["migrate-bytedance-invoice-uploads.sql", "migrate-bytedance-invoice-tasks.sql"],
+      "0.1.32": ["migrate-bytedance-invoice-rule-scope.sql","migrate-gongyi-baobei-invoice-uploads.sql","migrate-gongyi-baobei-invoice-application-id.sql","migrate-gongyi-baobei-seller-periods.sql","migrate-gongyi-baobei-order-tasks.sql","migrate-gongyi-baobei-passed-application-id.sql"],
     };
     const migrations = namedMigrations[version] ?? fs.readdirSync("db/migrations")
       .filter(name => name.startsWith(`migrate-v${version}-`) && name.endsWith(".sql"));

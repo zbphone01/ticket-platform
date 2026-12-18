@@ -228,8 +228,8 @@ export async function handleGongyiBaobeiUpload(req: Request) {
             child_count, requested_amount, actual_amount, status, application_id, seller_id, requested_by_year)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [user.id, input.requestKey, input.invoiceTitle, input.taxNo.toUpperCase(), input.shopName,
-            JSON.stringify(ruleIds), result.mainCount, result.childCount, decimal(requested), decimal(result.actual), status, result.applicationId,
-            result.multipleSellerIds ? null : result.sellerId, status === "passed" ? JSON.stringify(result.requestedByYear) : null],
+            JSON.stringify(ruleIds), result.mainCount, result.childCount, decimal(requested), decimal(result.actual), status, result.applicationId ?? null,
+            result.multipleSellerIds ? null : result.sellerId ?? null, status === "passed" ? JSON.stringify(result.requestedByYear) : null],
         );
         uploadId = insert.insertId;
       } catch (error) {
